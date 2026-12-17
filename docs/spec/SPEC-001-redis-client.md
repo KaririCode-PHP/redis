@@ -12,7 +12,7 @@ to implement and test it.
 | Package | `kariricode/redis`, namespace `KaririCode\Redis` |
 | Status | Design baseline; no release yet (§18) |
 | Conformance | KaririCode Specification 4.6.2, ARFA 1.3 level 1, OWASP ASVS 5.0 level 2 |
-| Error block | `RD` 4600–4799, claimed in kariricode/exception `CODE-BLOCKS.md`; 4500–4699 before kariricode/rest-api claimed 4500–4599 (ADR-007) |
+| Error block | `RD` 4600–4799, claimed in kariricode/exception `CODE-BLOCKS.md` (2.1.11); 4500–4699 before kariricode/rest-api claimed 4500–4599 (ADR-007) |
 | PHP | 8.4 and 8.5 |
 | Servers | Redis 6.2, 7.2, 7.4, newest two 8.x; Valkey 7.2, 8.1, newest 9.x (ADR-025) |
 

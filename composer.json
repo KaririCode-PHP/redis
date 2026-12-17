@@ -32,7 +32,7 @@
     "require": {
         "php": "^8.4",
         "kariricode/contract": "^2.16",
-        "kariricode/exception": "^2.1.8"
+        "kariricode/exception": "^2.1.11"
     },
     "suggest": {
         "ext-openssl": "TLS connections (rediss://)"

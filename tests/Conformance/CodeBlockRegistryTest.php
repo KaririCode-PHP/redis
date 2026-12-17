@@ -12,9 +12,9 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * RedisCode against the ecosystem registry of record, CODE-BLOCKS.md of
- * kariricode/exception, read from the installed package (ADR-007). No other
- * package may hold the block or the prefix, and a row for this package must
- * match the block exactly; the claim is a pull request to the registry.
+ * kariricode/exception, read from the installed package (ADR-007). The
+ * registry lists the block once, from 2.1.11 on, and no other package holds
+ * the block or the prefix.
  */
 #[CoversNothing]
 final class CodeBlockRegistryTest extends TestCase
@@ -38,7 +38,7 @@ final class CodeBlockRegistryTest extends TestCase
         self::assertSame([self::FIRST, self::LAST], [$table->block->first, $table->block->last]);
     }
 
-    /** No other package holds the block or the prefix; a row for this package, when present, is exact. */
+    /** The registry lists this package's block exactly once, and no other package holds the block or the prefix. */
     #[Test]
     public function theRegistryLeavesTheBlockToThisPackage(): void
     {
@@ -67,7 +67,7 @@ final class CodeBlockRegistryTest extends TestCase
         }
 
         self::assertGreaterThan(30, $rows, 'the registry table was read');
-        self::assertLessThanOrEqual(1, $claims, 'the registry lists the block once');
+        self::assertSame(1, $claims, 'the registry lists the block once');
     }
 
     /** SPEC-001 §9.1: each code sits in the range of its kind of cause. */

@@ -4,8 +4,8 @@
 - **Date:** 2026-12-16
 - **Component:** kariricode/redis, unreleased: milestone M1 of SPEC-001 §18
   (protocol, command catalog, key extraction, hash slots, error table);
-  kariricode/contract ^2.16 (2.16.0 locked), kariricode/exception ^2.1.8
-  (2.1.9 locked)
+  kariricode/contract ^2.16 (2.16.0 locked), kariricode/exception ^2.1.11
+  (2.1.11 locked)
 - **Standards:** KaririCode Specification 4.6.2 §29 (gates) and §32 (supply
   chain); ARFA 1.3 level 1; OWASP ASVS 5.0 level 2
 - **Authors:** Walmir Silva <walmir.silva@kariricode.org>
@@ -47,6 +47,12 @@ tests, none skipped; 866 mutants killed, 17 detected by a time-out or an
 error, the same 19 escaped; covered-code MSI 97.9 %), security and the SBOM;
 on PHP 8.5.13, the unit and conformance suites with the lowest dependencies
 the constraints allow; and the dependency review (no vulnerable package).
+
+The block RD 4600–4799 is claimed in `CODE-BLOCKS.md` of kariricode/exception
+2.1.11 (KaririCode-PHP/exception#27). It moved from 4500–4699, every code
++100, before any release, because kariricode/rest-api claimed 4500–4599 first
+(ADR-007); `CodeBlockRegistryTest` requires the row and reads it from the
+installed package.
 ## 2. End-to-End Verification
 
 The integration suite ran against Redis 8.12.2 and Valkey 9.2.2, the
@@ -122,8 +128,3 @@ found these defects, each fixed with a regression test before this record:
 ## 6. Open items
 
 - G3: a second reviewer.
-- The block: kariricode/rest-api claimed 4500–4599 in `CODE-BLOCKS.md` of
-  kariricode/exception 2.1.10, so RD moved from 4500–4699 to 4600–4799
-  (every code +100, ADR-007) before any release; the claim of 4600–4799 is a
-  pull request to that registry, and the conformance suite reads the
-  registry of the installed 2.1.9.

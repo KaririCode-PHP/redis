@@ -505,7 +505,7 @@ final class ArfaConformanceTest extends TestCase
         // Spec 4.6.2 §31: PHP and the integrator packages; the exceptions
         // are kariricode/exception's, whose families callers catch through
         // kariricode/contract. No runtime dependency beyond them (ADR-002).
-        self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^2.1.8'], self::at($composer, 'require'));
+        self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^2.1.11'], self::at($composer, 'require'));
         self::assertNull(self::at($composer, 'require-dev'), 'the toolchain comes from devkit.php');
         self::assertSame(['ext-openssl'], array_keys((array) self::at($composer, 'suggest')));
     }

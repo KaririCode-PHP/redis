@@ -86,7 +86,7 @@ What milestone M1 delivers:
 - PHP ^8.4
 - [kariricode/contract](https://github.com/KaririCode-PHP/contract) ^2.16
   and [kariricode/exception](https://github.com/KaririCode-PHP/exception)
-  ^2.1.8
+  ^2.1.11
 - ext-openssl, suggested, for TLS connections once they exist (M2)
 
 ## Installation
