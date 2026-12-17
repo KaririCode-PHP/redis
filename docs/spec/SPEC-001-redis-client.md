@@ -125,24 +125,26 @@ implementation performs I/O (ADR-003).
 
 ### 3.2 Namespaces
 
-Following Spec §31's project structure:
+Following Spec §31's project structure and the ecosystem's `Enum` folder;
+the milestone of §18 that brings each part is in brackets:
 
 | Namespace | Holds |
 | --- | --- |
-| `KaririCode\Redis` | `Client` |
-| `…\Contract` | ports: `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces |
-| `…\Core\Protocol` | `Encoder`, `Parser`, `ParserLimits`, `Reply\*` |
-| `…\Core\Catalog` | `CommandCatalog`, `CommandSpec`, `KeySpec`, `Tips`, `KeyExtractor`, `HashSlot`, `Capability`, `Generated\*` |
-| `…\Core\Connection` | `Connection`, `ConnectionState`, `Handshake`, `Deadline`, `StreamTransport`, `RecordedTransport` |
-| `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions |
-| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` |
-| `…\Command` | `Command`, `Key`, options value objects, `Generated\*` builders |
-| `…\Configuration` | `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions`, `Profile`, `ReadPreference` |
-| `…\ValueObject` | `Endpoint`, `Credentials`, `ServerInfo`, `Diagnostics`, results |
-| `…\Exception` | `RedisCode` and one class per code (§9) |
-| `…\Event` | PSR-14 events (§12) |
-| `…\Integration` | `RedisSessionHandler`, codec adapters |
-| `…\Provider` | `RedisServiceProvider` |
+| `KaririCode\Redis` | `Client` [M2] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces [M2–M7] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `ReadPreference`, `ConnectionState` [M2–M4] |
+| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `ServerInfo`, `Diagnostics`, results [M2–M6] |
+| `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
+| `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
+| `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
+| `…\Core\Connection` | `Connection`, `Handshake`, `Deadline`, `StreamTransport`, `RecordedTransport` [M2] |
+| `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
+| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
+| `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
+| `…\Exception` | `RedisCode`, `RedisException`, and one class per kind of cause with a named constructor per code (§9) [M1 and on] |
+| `…\Event` | PSR-14 events (§12) [M7] |
+| `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
+| `…\Provider` | `RedisServiceProvider` [M8] |
 
 ### 3.3 Dependencies
 
@@ -259,26 +261,45 @@ regenerates the catalog in memory and compares it with the committed file.
 ### 5.3 Key extraction
 
 For argument list `args` (command name at index 0), each `KeySpec` yields
-key positions:
+key positions as `getKeysUsingKeySpecs()` in the server (`src/db.c` of both
+pinned sources) computes them:
 
-1. **begin search.** `Index(pos)`: start at `pos`. `Keyword(k, from)`:
-   search for `k` (case-insensitive) from `from` forwards, or from
-   `count(args) + from` backwards when `from` is negative; start at the
-   keyword's index + 1. Not found: no keys from this spec.
+1. **begin search.** `Index(pos)`: start at `pos`; a `pos` past the last
+   argument yields no keys from this spec, as Valkey decides and as Redis
+   reaches through `pfmergeGetKeys()` for the one valid call where it happens
+   (`PFMERGE destkey`). `Keyword(k, from)`: search for `k`
+   (case-insensitive) from `from` forwards, never reading the last argument,
+   or from `count(args) + from` backwards, stopping before index 1; start at
+   the keyword's index + 1. Not found: no keys from this spec.
 2. **find keys.** `Range(last, step, limit)`: if `last >= 0`, the last key is
-   at `start + last`; if `last < 0`, at `count(args) + last`, and with
-   `limit > 1` only the first `(count(args) - start) / limit` arguments are
-   searched. Keys are taken every `step`. `KeyNum(idx, first, step)`: the
-   number of keys is the integer at `start + idx`; keys begin at `start +
-   first`, every `step`.
-3. `Unknown` or `incomplete`: use the native extractor when one exists
+   at `start + last`; if `last < 0` and `limit` is 0, at `count(args) +
+   last`; otherwise at `start + (count(args) - start) / limit + last`, which
+   keeps the first `1/limit` of what follows (the streams of `XREAD`). Keys
+   are taken every `step`. `KeyNum(idx, first, step)`: the number of keys
+   `n` is the argument at `start + idx`, a canonical non-negative decimal;
+   keys run from `start + first` to `start + first + (n - 1) × step`.
+3. **fit.** A span the arguments cannot hold (past the end, or empty: a key
+   count of 0) or a count that is not canonical makes the spec invalid for
+   the call. The server then drops every key it found and calls the
+   command's own key function, which for every such call of the pinned
+   sources returns none (`EVAL script 0`, `ZUNIONSTORE dst 0`); the
+   extractor returns none. For calls the server refuses, that function
+   sometimes reads the count leniently (`atoi("01")`); the extractor does
+   not, and the server refuses the call either way.
+4. `Unknown` or `incomplete`: use the native extractor when one exists
    (`XREAD`, `XREADGROUP`, `SORT`, `SORT_RO`, `MIGRATE`, `GEORADIUS`,
-   `GEORADIUSBYMEMBER`, Valkey's conditional `EXEC`), else `COMMAND GETKEYS`
-   on a node of the topology. An incomplete specification never yields a
-   wrong key (key specs page), so its keys are a safe lower bound for routing;
-   the prefix needs the complete set, and without it a prefixed client
-   refuses the command (RD_4604) rather than leave a key unprefixed.
-4. `notKey` positions count for the slot, not for the prefix.
+   `GEORADIUSBYMEMBER`, Valkey's conditional `EXEC`), mirroring the server's
+   `*GetKeys` function word for word, else `COMMAND GETKEYS` on a node of
+   the topology. An incomplete specification never yields a wrong key (key
+   specs page), so its keys are a safe lower bound for routing; the prefix
+   needs the complete set, and without it a prefixed client refuses the
+   command (RD_4604) rather than leave a key unprefixed.
+5. `notKey` positions count for the slot, not for the prefix, and never
+   drop the keys: `COMMAND GETKEYS` skips them.
+
+The integration suite compares the extractor with `COMMAND GETKEYS` of the
+pinned servers for every kind of specification and every native extractor
+(§17).
 
 ### 5.4 Hash slots
 
@@ -796,12 +817,15 @@ servers, **F** failover (a server is killed or reconfigured during the test).
 
 ## 16. Verification
 
-- Suites `tests/Unit`, `tests/Integration`, `tests/Conformance`,
-  `tests/Property` (ADR-025); every scenario of §15 names its tests in the
-  test docblock (`@covers-scenario S13`), and a conformance test fails when a
-  scenario has none.
-- Server matrix from local binaries started by `tools/servers.sh`; skips are
-  reported by name.
+- Suites `tests/Unit`, `tests/Integration` and `tests/Conformance`
+  (ADR-025); property-style cases (every split of a frame) live in the unit
+  suite. From the milestone that delivers a scenario of §15 on, its tests
+  name it in their docblock (`Scenario S33.`), and the conformance suite
+  fails when a delivered scenario has none (M1: S07, S33).
+- The integration suite runs against the servers `REDIS_ENDPOINT` and
+  `VALKEY_ENDPOINT` name; CI builds the pinned tags of Redis and Valkey from
+  source, with the commit checked. Skips are reported by name, and the
+  catalog comparison runs only on the exact versions the catalog describes.
 - Mutation score ≥ 80% (Infection), coverage ≥ 90% for `Core`, ≥ 80% overall.
 - Instruction-count gate for parser, encoder, slot calculation and a
   1,000-command pipeline (Spec §13.4).
