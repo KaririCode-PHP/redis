@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0; amended 2026-12-16 (the block)
+Accepted — design baseline for 1.0.0; amended 2026-12-16 (the block) and 2026-12-17 (one class per failure)
 
 ## Date
 
@@ -85,6 +85,24 @@ claimed 4500–4599 in the registry (kariricode/exception 2.1.10) before this
 package did. Under rule 3 of CODE-BLOCKS.md the package takes the lowest free
 block that fits, 4600–4799, and every code moves by +100, so the layout of
 SPEC-001 §9.1 is unchanged. No code had been released.
+
+Amended 2026-12-17: one final class per failure, not per kind of cause.
+kariricode/exception, whose bases these classes extend, sets the rule in
+its SPEC-001 §4 and README: one final class per failure, built by named
+constructors whose text states the rule that was broken and never repeats
+the rejected value (errata E-047), with the data of the failure in typed
+properties (its ADR-001 §6). A class per kind with a free-text `$reason`
+or `$rule` parameter let each caller write the message, so the class no
+longer stated its causes, and the parser repeated rejected bytes in it.
+Now each class fixes its code in a private constructor; each named
+constructor is one rule, with a fixed text; the data (`offset`,
+`maximum`) is a typed property. Callers catch a kind through the families
+of kariricode/contract or through `RedisException`, and test a cause
+through `RedisCode`. The names in the table above (`TimedOutException`)
+become one class per code as each milestone raises it: M1 raises
+`MalformedFrameException`, `ReplyLimitExceededException`,
+`ArgumentRefusedException`, `InvalidCommandNameException` and
+`InvalidOptionException`.
 
 ## Consequences
 

@@ -13,6 +13,14 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line. The conformance suite now refuses a method outside the exception
   classes that returns an exception, and a `throw` of what a method of the
   thrower built.
+- One final class per failure, as kariricode/exception sets (ADR-007,
+  amended): `MalformedFrameException`, `ReplyLimitExceededException`,
+  `ArgumentRefusedException`, `InvalidCommandNameException` and
+  `InvalidOptionException` replace `ProtocolViolationException`,
+  `ArgumentException` and `ConfigurationException`. Each named constructor
+  states one rule with a fixed text; no message repeats the rejected bytes,
+  name or length (errata E-047); the offset and the limit are typed
+  properties.
 
 ### Added
 

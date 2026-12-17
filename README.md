@@ -152,8 +152,9 @@ order, big numbers `Reply\BigNumber`, errors inside aggregates
 `Reply\ErrorReply`.
 
 Every frame is checked against the grammar, and a malformed one raises
-`ProtocolViolationException` (RD_4650) with its absolute byte offset; the
-connection that owns the parser is then discarded (ADR-008). Every header
+`MalformedFrameException` (RD_4650), whose `offset` is where the frame
+starts in the stream; the connection that owns the parser is then
+discarded (ADR-008). Every header
 is checked against a limit before its payload is buffered (RD_4651):
 
 | Limit | Default | `ParserLimits` argument |
@@ -240,13 +241,17 @@ after 1.0.
 Every exception implements `KaririCode\Redis\Exception\RedisException`,
 carries a `RedisCode` from block RD 4600–4799, and extends a
 kariricode/exception base, so callers can catch a kariricode/contract family
-(SPEC-001 §9). The messages never contain values or credentials.
+(SPEC-001 §9). There is one final class per failure, as kariricode/exception
+sets: its named constructors state the rule that was broken, never the
+rejected value, and keep the data of the failure in typed properties.
 
-| Exception | Family | Codes in M1 |
-| --- | --- | --- |
-| `ProtocolViolationException` | Protocol | RD_4650 malformed frame, RD_4651 reply limit, RD_4652 unexpected reply, RD_4653 RESP3 unavailable |
-| `ArgumentException` | Validation | RD_4760 invalid argument, RD_4761 invalid command name, RD_4762 command not allowed |
-| `ConfigurationException` | Configuration | RD_4603 option out of range |
+| Exception | Family | Code | Data |
+| --- | --- | --- | --- |
+| `MalformedFrameException` | Protocol | RD_4650 | `offset` |
+| `ReplyLimitExceededException` | Protocol | RD_4651 | `maximum` |
+| `ArgumentRefusedException` | Validation | RD_4760 | |
+| `InvalidCommandNameException` | Validation | RD_4761 | |
+| `InvalidOptionException` | Configuration | RD_4603 | |
 
 The full table of codes, with the milestone that raises each, is SPEC-001
 §9.1.

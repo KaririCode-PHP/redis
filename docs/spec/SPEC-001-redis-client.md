@@ -141,7 +141,7 @@ the milestone of §18 that brings each part is in brackets:
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
 | `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
-| `…\Exception` | `RedisCode`, `RedisException`, and one class per kind of cause with a named constructor per code (§9) [M1 and on] |
+| `…\Exception` | `RedisCode`, `RedisException`, and one final class per failure, whose named constructors state the rule (§9, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
 | `…\Provider` | `RedisServiceProvider` [M8] |

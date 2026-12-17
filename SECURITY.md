@@ -95,4 +95,5 @@ Level 2 is the target. The controls of M1 map to these tests:
   commands return; raise one only for a reply you expect.
 - Mark the keys of module commands with `Key`, so the key prefix and
   routing see them (ADR-015).
-- Treat a `ProtocolViolationException` as the end of that connection.
+- Treat a `MalformedFrameException` or a `ReplyLimitExceededException` as
+  the end of that connection.

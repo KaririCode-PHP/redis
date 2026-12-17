@@ -49,7 +49,7 @@ final class ArfaConformanceTest extends TestCase
     ];
 
     /** The concrete exceptions of the package, each built by named constructors only. */
-    private const array EXCEPTIONS = ['ArgumentException', 'ConfigurationException', 'ProtocolViolationException'];
+    private const array EXCEPTIONS = ['ArgumentRefusedException', 'InvalidCommandNameException', 'InvalidOptionException', 'MalformedFrameException', 'ReplyLimitExceededException'];
 
     /**
      * Spec 4.6.2 §12: values and services keep no mutable state, except the
@@ -462,6 +462,33 @@ final class ArfaConformanceTest extends TestCase
             }
 
             self::assertDoesNotMatchRegularExpression('/\bthrow\s+new\s+\\\\?[A-Za-z]*(Exception|Error)\b/', $code, $relative . ': throws an uncoded exception');
+        }
+    }
+
+    /**
+     * kariricode/exception SPEC-001 §4: one final class per failure, built by
+     * named constructors whose text states the rule. So each class fixes one
+     * code in a private constructor, and no named constructor takes the text
+     * from its caller: a `$reason` or `$rule` parameter would turn it back
+     * into a constructor that accepts any message.
+     */
+    #[Test]
+    public function eachExceptionIsOneFailureWhoseNamedConstructorsStateTheRule(): void
+    {
+        foreach (self::EXCEPTIONS as $exception) {
+            $relative = 'Exception/' . $exception . '.php';
+            $code = self::sourceFiles()[$relative];
+            $type = self::reflect($relative);
+
+            preg_match_all('/RedisCode::([A-Z][A-Za-z0-9]*)/', $code, $cases);
+            self::assertCount(1, array_unique($cases[1]), $relative . ': one code per class');
+            self::assertTrue($type->getConstructor()?->isPrivate() === true && $type->getConstructor()->getDeclaringClass()->getName() === $type->getName(), $relative . ': a private constructor');
+
+            foreach ($type->getMethods(\ReflectionMethod::IS_STATIC | \ReflectionMethod::IS_PUBLIC) as $method) {
+                foreach ($method->getParameters() as $parameter) {
+                    self::assertDoesNotMatchRegularExpression('/\A(reason|rule|message|text|detail|requirement|description)\z/', $parameter->getName(), $relative . '::' . $method->getName() . ': the caller writes the text');
+                }
+            }
         }
     }
 

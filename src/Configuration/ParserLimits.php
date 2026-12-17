@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Configuration;
 
-use KaririCode\Redis\Exception\ConfigurationException;
+use KaririCode\Redis\Exception\InvalidOptionException;
 
 /**
  * How much a reply may announce before the parser refuses it: the bound that
@@ -27,17 +27,24 @@ use KaririCode\Redis\Exception\ConfigurationException;
  */
 final readonly class ParserLimits
 {
-    /** @throws ConfigurationException when a limit is below 1 */
+    /** @throws InvalidOptionException when a limit is below 1 */
     public function __construct(
         public int $bulkBytes = 536_870_912,
         public int $lineBytes = 65_536,
         public int $aggregateElements = 16_777_216,
         public int $depth = 64,
     ) {
-        $limits = ['bulkBytes' => $bulkBytes, 'lineBytes' => $lineBytes, 'aggregateElements' => $aggregateElements, 'depth' => $depth];
-        $invalid = array_find_key($limits, static fn(int $value): bool => $value < 1);
-        if ($invalid !== null) {
-            throw ConfigurationException::invalidOption("limits.{$invalid}", 'at least 1');
+        if ($bulkBytes < 1) {
+            throw InvalidOptionException::limitBelowOne('bulkBytes');
+        }
+        if ($lineBytes < 1) {
+            throw InvalidOptionException::limitBelowOne('lineBytes');
+        }
+        if ($aggregateElements < 1) {
+            throw InvalidOptionException::limitBelowOne('aggregateElements');
+        }
+        if ($depth < 1) {
+            throw InvalidOptionException::limitBelowOne('depth');
         }
     }
 }

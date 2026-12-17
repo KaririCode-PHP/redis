@@ -1,0 +1,40 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Redis\Exception;
+
+use KaririCode\Exception\ValidationException;
+
+/**
+ * RD_4760: an argument refused before the command was sent, because the
+ * server could not read it or would read it as something else. The rejected
+ * value is never repeated (E-047).
+ *
+ * Preconditions: built only through the named constructors, at the line that
+ * checked the argument. The command name in the text is the canonical name
+ * `Command` validated.
+ *
+ * Thread-safety: an exception, created per failure.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *     Command::of('INCRBYFLOAT', 'counter', NAN); // throws ArgumentRefusedException
+ *
+ * References: ADR-007; SPEC-001 §4.1, §9.1.
+ *
+ * @api
+ */
+final class ArgumentRefusedException extends ValidationException implements RedisException
+{
+    private function __construct(string $rule)
+    {
+        parent::__construct(errorCode: RedisCode::ArgumentInvalid, message: $rule);
+    }
+
+    public static function notANumber(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: one of its arguments is NaN, which Redis does not take as a number.');
+    }
+}
