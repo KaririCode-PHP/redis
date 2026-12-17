@@ -15,6 +15,7 @@ use KaririCode\Contract\Exception\ResourceExhausted;
 use KaririCode\Contract\Exception\Runtime;
 use KaririCode\Contract\Exception\Unauthenticated;
 use KaririCode\Contract\Exception\Validation;
+use KaririCode\Exception\Category;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use PhpParser\Node;
@@ -49,7 +50,7 @@ final class ArfaConformanceTest extends TestCase
     ];
 
     /** The concrete exceptions of the package, each built by named constructors only. */
-    private const array EXCEPTIONS = ['ArgumentException', 'ConfigurationException', 'ProtocolViolationException'];
+    private const array EXCEPTIONS = ['ArgumentRefusedException', 'InvalidCommandNameException', 'InvalidOptionException', 'MalformedFrameException', 'ReplyLimitExceededException'];
 
     /**
      * Spec 4.6.2 §12: values and services keep no mutable state, except the
@@ -465,6 +466,65 @@ final class ArfaConformanceTest extends TestCase
         }
     }
 
+    /**
+     * kariricode/exception SPEC-001 §4: one final class per failure, built by
+     * named constructors whose text states the rule. So each class fixes one
+     * code in a private constructor, and no named constructor takes the text
+     * from its caller: a `$reason` or `$rule` parameter would turn it back
+     * into a constructor that accepts any message.
+     */
+    #[Test]
+    public function eachExceptionIsOneFailureWhoseNamedConstructorsStateTheRule(): void
+    {
+        foreach (self::EXCEPTIONS as $exception) {
+            $relative = 'Exception/' . $exception . '.php';
+            $code = self::sourceFiles()[$relative];
+            $type = self::reflect($relative);
+
+            preg_match_all('/RedisCode::([A-Z][A-Za-z0-9]*)/', $code, $cases);
+            self::assertCount(1, array_unique($cases[1]), $relative . ': one code per class');
+            self::assertTrue($type->getConstructor()?->isPrivate() === true && $type->getConstructor()->getDeclaringClass()->getName() === $type->getName(), $relative . ': a private constructor');
+
+            foreach ($type->getMethods(\ReflectionMethod::IS_STATIC | \ReflectionMethod::IS_PUBLIC) as $method) {
+                foreach ($method->getParameters() as $parameter) {
+                    self::assertDoesNotMatchRegularExpression('/\A(reason|rule|message|text|detail|requirement|description)\z/', $parameter->getName(), $relative . '::' . $method->getName() . ': the caller writes the text');
+                }
+            }
+        }
+    }
+
+    /**
+     * An exception is built where it is thrown, by a named constructor of
+     * its class. A method outside the exception classes that returns one (a
+     * wrapper over a named constructor) hides the code at the throw site,
+     * and PHP records the line where the object is created, so every failure
+     * it builds reports the wrapper's line (kariricode/exception SPEC-001
+     * §2.1). Context shared by several throw sites comes from a query of the
+     * thrower, such as `Parser::position()`.
+     */
+    #[Test]
+    public function exceptionsAreBuiltAtTheThrowSite(): void
+    {
+        $factories = [];
+
+        foreach (self::sourceFiles() as $relative => $code) {
+            if (str_starts_with($relative, 'Exception/')) {
+                continue;
+            }
+
+            foreach (self::reflect($relative)->getMethods() as $method) {
+                $returns = $method->getReturnType();
+                if ($returns instanceof \ReflectionNamedType && !$returns->isBuiltin() && is_a($returns->getName(), \Throwable::class, allow_string: true)) {
+                    $factories[] = $relative . '::' . $method->getName();
+                }
+            }
+
+            self::assertDoesNotMatchRegularExpression('/\bthrow\s+(\$this->|self::|static::)/', $code, $relative . ': throws what a method of its own built');
+        }
+
+        self::assertSame([], $factories, 'methods outside the exception classes that return an exception');
+    }
+
     #[Test]
     public function everyConcreteExceptionBelongsToExactlyOneContractFamilyAndThePackage(): void
     {
@@ -488,6 +548,39 @@ final class ArfaConformanceTest extends TestCase
         }
 
         self::assertSame(count(self::EXCEPTIONS), $checked);
+    }
+
+    /**
+     * Specification ADR-001: the family is the answer every edge gives, read
+     * by kariricode/exception's `Category::of()`. To the application, Redis
+     * is a dependency, so no exception of the package may read as a fault of
+     * the application's caller: an edge would answer a 4xx and show the
+     * message, and a circuit breaker would not count the failure (ADR-027).
+     * Every named constructor is built, so a new one is checked from its
+     * first line.
+     */
+    #[Test]
+    public function noExceptionIsAFaultOfTheCaller(): void
+    {
+        $built = 0;
+
+        foreach (self::EXCEPTIONS as $exception) {
+            $type = self::reflect('Exception/' . $exception . '.php');
+
+            foreach ($type->getMethods() as $method) {
+                if (!$method->isStatic() || !$method->isPublic() || $method->getDeclaringClass()->getName() !== $type->getName()) {
+                    continue;
+                }
+
+                $failure = $method->invokeArgs(null, array_map(self::sample(...), $method->getParameters()));
+                self::assertInstanceOf(\Throwable::class, $failure);
+                $category = Category::of($failure);
+                self::assertFalse($category->isClientFault(), $exception . '::' . $method->getName() . ' reads as ' . $category->value);
+                ++$built;
+            }
+        }
+
+        self::assertGreaterThan(count(self::EXCEPTIONS), $built);
     }
 
     // ── Package metadata and supply chain ────────────────────────────────
@@ -579,7 +672,7 @@ final class ArfaConformanceTest extends TestCase
     public function documentationFollowsTheCanonicalLayout(): void
     {
         $adrs = self::glob('/docs/adr/ADR-*.md');
-        self::assertCount(26, $adrs);
+        self::assertCount(27, $adrs);
 
         foreach ($adrs as $path) {
             $adr = (string) file_get_contents($path);
@@ -683,6 +776,22 @@ final class ArfaConformanceTest extends TestCase
         self::assertTrue(class_exists($name) || interface_exists($name) || enum_exists($name) || trait_exists($name), $name);
 
         return new ReflectionClass($name);
+    }
+
+    /** An argument a named constructor accepts: its default, or a value of its declared type. */
+    private static function sample(\ReflectionParameter $parameter): mixed
+    {
+        if ($parameter->isDefaultValueAvailable()) {
+            return $parameter->getDefaultValue();
+        }
+
+        $type = $parameter->getType();
+
+        return match ($type instanceof \ReflectionNamedType ? $type->getName() : 'mixed') {
+            'int' => 1,
+            'string' => 'GET',
+            default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
+        };
     }
 
     private static function namedTypeDeclarations(string $code): int

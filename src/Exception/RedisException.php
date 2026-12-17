@@ -10,7 +10,8 @@ use Throwable;
 /**
  * Lets one catch block take every failure of the package, whatever its
  * kariricode/contract family: each concrete exception implements it and
- * carries a RedisCode.
+ * carries a RedisCode. None of them is a fault of the application's
+ * caller: each is Runtime, DeadlineExceeded or Configuration (ADR-027).
  *
  * Preconditions: none.
  *
@@ -25,7 +26,8 @@ use Throwable;
  *         $code = $e->errorCode; // a RedisCode case
  *     }
  *
- * References: ADR-007; kariricode/contract ADR-005 (exception families).
+ * References: ADR-007; ADR-027; kariricode/contract ADR-005 and ADR-011
+ * (exception families).
  *
  * @api
  */

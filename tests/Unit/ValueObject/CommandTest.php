@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Tests\Unit\ValueObject;
 
-use KaririCode\Redis\Exception\ArgumentException;
+use KaririCode\Redis\Exception\ArgumentRefusedException;
+use KaririCode\Redis\Exception\InvalidCommandNameException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Key;
@@ -46,17 +47,17 @@ final class CommandTest extends TestCase
         try {
             Command::of($name);
             self::fail('The name was accepted.');
-        } catch (ArgumentException $exception) {
+        } catch (InvalidCommandNameException $exception) {
             self::assertSame(RedisCode::CommandNameInvalid, $exception->errorCode);
-            self::assertStringStartsWith('[RD_4761] The command name ', $exception->getMessage());
+            self::assertSame('[RD_4761] A command name starts with a letter and holds only letters, digits, dots, underscores and hyphens.', $exception->getMessage());
         }
     }
 
     #[Test]
     public function refusesNotANumber(): void
     {
-        $this->expectException(ArgumentException::class);
-        $this->expectExceptionMessage('[RD_4760] INCRBYFLOAT was not sent: NaN is not a number Redis accepts.');
+        $this->expectException(ArgumentRefusedException::class);
+        $this->expectExceptionMessage('[RD_4760] "INCRBYFLOAT" was not sent: one of its arguments is NaN, which Redis does not take as a number.');
 
         Command::of('incrbyfloat', 'k', 1.0, NAN);
     }

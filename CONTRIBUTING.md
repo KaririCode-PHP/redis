@@ -112,7 +112,10 @@ in the quality record.
 5. Every exception carries a code from block RD 4600–4799, implements
    `Exception\RedisException` and belongs to one kariricode/contract family
    through its kariricode/exception base (ADR-007); `src` throws no SPL
-   exception, and messages never contain values, keys or credentials.
+   exception, and messages never contain values, keys or credentials. The
+   family is Runtime, DeadlineExceeded or Configuration, never a fault of
+   the application's caller, and each class is one failure whose named
+   constructors state the rule with a fixed text (ADR-027).
 6. Patterns anchor with `\A` and `\z`; comparisons are strict.
 7. Calls with three or more arguments name them (Spec §30); methods take at
    most four parameters; `array_find`, `array_any` and `array_all` replace

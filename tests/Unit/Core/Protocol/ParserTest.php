@@ -8,7 +8,8 @@ use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Core\Protocol\OpenAggregate;
 use KaririCode\Redis\Core\Protocol\Parser;
 use KaririCode\Redis\Enum\FrameKind;
-use KaririCode\Redis\Exception\ProtocolViolationException;
+use KaririCode\Redis\Exception\MalformedFrameException;
+use KaririCode\Redis\Exception\ReplyLimitExceededException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Tests\Support\Shapes;
 use KaririCode\Redis\ValueObject\Frame;
@@ -229,40 +230,40 @@ final class ParserTest extends TestCase
     /** @return iterable<string, array{string, string}> */
     public static function malformedFrames(): iterable
     {
-        yield 'unknown type byte' => ["@x\r\n", 'unknown type byte 0x40'];
-        yield 'number with a plus sign' => [":+1\r\n", 'not canonical decimal'];
-        yield 'number with a leading zero' => [":01\r\n", 'not canonical decimal'];
-        yield 'number with a fraction' => [":1.5\r\n", 'not canonical decimal'];
-        yield 'empty number' => [":\r\n", 'not canonical decimal'];
-        yield 'number past 64 bits' => [":9223372036854775808\r\n", 'overflows 64 bits'];
-        yield 'length with a plus sign' => ["\$+5\r\nhello\r\n", 'not canonical decimal'];
-        yield 'negative length' => ["\$-2\r\n", 'a negative length -2'];
-        yield 'negative aggregate length' => ["*-2\r\n", 'a negative length -2'];
-        yield 'null map' => ["%-1\r\n", 'a negative length -1'];
-        yield 'payload without CRLF' => ["\$5\r\nhelloXY", 'a payload of 5 bytes is not followed by CRLF'];
+        yield 'unknown type byte' => ["@x\r\n", 'whose first byte is not a RESP type'];
+        yield 'number with a plus sign' => [":+1\r\n", 'not a canonical decimal of at most 64 bits'];
+        yield 'number with a leading zero' => [":01\r\n", 'not a canonical decimal of at most 64 bits'];
+        yield 'number with a fraction' => [":1.5\r\n", 'not a canonical decimal of at most 64 bits'];
+        yield 'empty number' => [":\r\n", 'not a canonical decimal of at most 64 bits'];
+        yield 'number past 64 bits' => [":9223372036854775808\r\n", 'not a canonical decimal of at most 64 bits'];
+        yield 'length with a plus sign' => ["\$+5\r\nhello\r\n", 'not a canonical decimal of at most 64 bits'];
+        yield 'negative length' => ["\$-2\r\n", 'a negative length other than the RESP2 null'];
+        yield 'negative aggregate length' => ["*-2\r\n", 'a negative length other than the RESP2 null'];
+        yield 'null map' => ["%-1\r\n", 'a negative length other than the RESP2 null'];
+        yield 'payload without CRLF' => ["\$5\r\nhelloXY", 'a payload that CRLF does not end'];
         yield 'double with a trailing point' => [",1.\r\n", 'a double outside the RESP3 grammar'];
         yield 'double with a leading point' => [",.5\r\n", 'a double outside the RESP3 grammar'];
         yield 'double with a plus sign' => [",+1.5\r\n", 'a double outside the RESP3 grammar'];
         yield 'double without exponent digits' => [",1e\r\n", 'a double outside the RESP3 grammar'];
         yield 'double that is a word' => [",infinity\r\n", 'a double outside the RESP3 grammar'];
         yield 'boolean other than t or f' => ["#x\r\n", 'a boolean other than "t" or "f"'];
-        yield 'big number with a letter' => ["(12a\r\n", 'a big number with non-decimal characters'];
-        yield 'empty big number' => ["(\r\n", 'a big number with non-decimal characters'];
-        yield 'big number that is a sign' => ["(-\r\n", 'a big number with non-decimal characters'];
-        yield 'null with content' => ["_x\r\n", 'a null with content'];
-        yield 'verbatim string too short' => ["=3\r\ntxt\r\n", 'a verbatim string without a three-byte format and ":"'];
-        yield 'verbatim string without a colon' => ["=5\r\ntxtab\r\n", 'a verbatim string without a three-byte format and ":"'];
+        yield 'big number with a letter' => ["(12a\r\n", 'a big number with characters other than a sign and decimal digits'];
+        yield 'empty big number' => ["(\r\n", 'a big number with characters other than a sign and decimal digits'];
+        yield 'big number that is a sign' => ["(-\r\n", 'a big number with characters other than a sign and decimal digits'];
+        yield 'null with content' => ["_x\r\n", 'a null that carries content'];
+        yield 'verbatim string too short' => ["=3\r\ntxt\r\n", 'a verbatim string without its three-byte format and ":"'];
+        yield 'verbatim string without a colon' => ["=5\r\ntxtab\r\n", 'a verbatim string without its three-byte format and ":"'];
         yield 'map with an odd count' => ["%?\r\n+a\r\n.\r\n", 'a map with an odd number of elements'];
-        yield 'attribute with an odd count' => ["|?\r\n", 'a streamed aggregate other than an array, a set or a map'];
-        yield 'streamed push' => [">?\r\n", 'a streamed aggregate other than an array, a set or a map'];
-        yield 'end outside a stream' => [".\r\n", '"." outside a streamed aggregate'];
-        yield 'end inside a counted array' => ["*1\r\n.\r\n", '"." outside a streamed aggregate'];
-        yield 'end with content' => ["*?\r\n.x\r\n", '"." outside a streamed aggregate'];
-        yield 'chunk without a semicolon' => ["\$?\r\n:1\r\n", 'a streamed string chunk must start with ";"'];
-        yield 'negative chunk length' => ["\$?\r\n;-1\r\n", 'a negative length -1'];
+        yield 'attribute with an odd count' => ["|?\r\n", 'streamed a type that RESP3 does not stream'];
+        yield 'streamed push' => [">?\r\n", 'streamed a type that RESP3 does not stream'];
+        yield 'end outside a stream' => [".\r\n", 'the "." end marker outside a streamed aggregate'];
+        yield 'end inside a counted array' => ["*1\r\n.\r\n", 'the "." end marker outside a streamed aggregate'];
+        yield 'end with content' => ["*?\r\n.x\r\n", 'the "." end marker outside a streamed aggregate'];
+        yield 'chunk without a semicolon' => ["\$?\r\n:1\r\n", 'chunk that does not start with ";"'];
+        yield 'negative chunk length' => ["\$?\r\n;-1\r\n", 'a negative length other than the RESP2 null'];
         yield 'push inside an array' => ["*1\r\n>1\r\n+a\r\n", 'a push inside an aggregate'];
-        yield 'push without a kind' => [">1\r\n:1\r\n", 'a push whose first element is not a string'];
-        yield 'empty push' => [">0\r\n", 'a push whose first element is not a string'];
+        yield 'push without a kind' => [">1\r\n:1\r\n", 'a push whose first element is not its kind as a string'];
+        yield 'empty push' => [">0\r\n", 'a push whose first element is not its kind as a string'];
     }
 
     #[Test]
@@ -275,9 +276,10 @@ final class ParserTest extends TestCase
         try {
             self::drain($parser);
             self::fail('The frame was accepted.');
-        } catch (ProtocolViolationException $exception) {
+        } catch (MalformedFrameException $exception) {
             self::assertSame(RedisCode::MalformedFrame, $exception->errorCode);
             self::assertStringContainsString($rule, $exception->getMessage());
+            self::assertStringNotContainsString('0x', $exception->getMessage(), 'the rejected bytes are never repeated');
         }
     }
 
@@ -289,10 +291,22 @@ final class ParserTest extends TestCase
         self::drain($parser);
         $parser->feed('@');
 
-        $this->expectException(ProtocolViolationException::class);
-        $this->expectExceptionMessage('[RD_4650] The server sent a malformed RESP frame at byte 9: unknown type byte 0x40.');
+        self::assertSame(9, self::offsetOfTheFault($parser));
+    }
 
-        $parser->next();
+    /** The offset a malformed frame reports, read from the exception the next frame raises. */
+    private static function offsetOfTheFault(Parser $parser): int
+    {
+        try {
+            $parser->next();
+        } catch (MalformedFrameException $exception) {
+            self::assertSame('[RD_4650] The server sent a frame whose first byte is not a RESP type. '
+                . 'The connection is discarded; report the server or proxy if it repeats.', $exception->getMessage());
+
+            return $exception->offset;
+        }
+
+        self::fail('The frame was accepted.');
     }
 
     /** Twenty thousand frames move the read position past the compaction threshold. */
@@ -308,8 +322,7 @@ final class ParserTest extends TestCase
         $parser->feed("\r\n@");
         self::assertSame('y', $parser->next()?->value);
 
-        $this->expectExceptionMessage('at byte 80004:');
-        $parser->next();
+        self::assertSame(80_004, self::offsetOfTheFault($parser));
     }
 
     /** Two compactions in a row still count every byte read before them. */
@@ -325,8 +338,7 @@ final class ParserTest extends TestCase
         }
         $parser->feed('@');
 
-        $this->expectExceptionMessage('at byte 136008:');
-        $parser->next();
+        self::assertSame(136_008, self::offsetOfTheFault($parser));
     }
 
     #[Test]
@@ -345,14 +357,14 @@ final class ParserTest extends TestCase
     /** @return iterable<string, array{array<string, int>, string, string}> */
     public static function limits(): iterable
     {
-        yield 'line before its CRLF arrives' => [['lineBytes' => 8], '+123456789', 'announced 9 for the line limit, above the maximum of 8'];
-        yield 'bulk string header' => [['bulkBytes' => 4], "\$5\r\n", 'announced 5 for the bulk limit, above the maximum of 4'];
-        yield 'blob error header' => [['bulkBytes' => 4], "!5\r\n", 'announced 5 for the bulk limit, above the maximum of 4'];
-        yield 'array header' => [['aggregateElements' => 3], "*4\r\n", 'announced 4 for the aggregate limit, above the maximum of 3'];
-        yield 'map pairs count twice' => [['aggregateElements' => 3], "%2\r\n", 'announced 4 for the aggregate limit, above the maximum of 3'];
-        yield 'nesting depth' => [['depth' => 2], "*1\r\n*1\r\n*1\r\n", 'announced 3 for the depth limit, above the maximum of 2'];
-        yield 'streamed string total' => [['bulkBytes' => 5], "\$?\r\n;3\r\nabc\r\n;3\r\ndef\r\n", 'announced 6 for the bulk limit, above the maximum of 5'];
-        yield 'streamed string chunk' => [['bulkBytes' => 5], "\$?\r\n;6\r\n", 'announced 6 for the bulk limit, above the maximum of 5'];
+        yield 'line before its CRLF arrives' => [['lineBytes' => 8], '+123456789', 'longer than the 8 bytes of ParserLimits::$lineBytes'];
+        yield 'bulk string header' => [['bulkBytes' => 4], "\$5\r\n", 'more than the 4 bytes of ParserLimits::$bulkBytes'];
+        yield 'blob error header' => [['bulkBytes' => 4], "!5\r\n", 'more than the 4 bytes of ParserLimits::$bulkBytes'];
+        yield 'array header' => [['aggregateElements' => 3], "*4\r\n", 'more than the 3 elements of ParserLimits::$aggregateElements'];
+        yield 'map pairs count twice' => [['aggregateElements' => 3], "%2\r\n", 'more than the 3 elements of ParserLimits::$aggregateElements'];
+        yield 'nesting depth' => [['depth' => 2], "*1\r\n*1\r\n*1\r\n", 'deeper than the 2 levels of ParserLimits::$depth'];
+        yield 'streamed string total' => [['bulkBytes' => 5], "\$?\r\n;3\r\nabc\r\n;3\r\ndef\r\n", 'more than the 5 bytes of ParserLimits::$bulkBytes'];
+        yield 'streamed string chunk' => [['bulkBytes' => 5], "\$?\r\n;6\r\n", 'more than the 5 bytes of ParserLimits::$bulkBytes'];
     }
 
     /**
@@ -370,9 +382,10 @@ final class ParserTest extends TestCase
         try {
             $parser->next();
             self::fail('The limit was not enforced.');
-        } catch (ProtocolViolationException $exception) {
+        } catch (ReplyLimitExceededException $exception) {
             self::assertSame(RedisCode::ReplyLimitExceeded, $exception->errorCode);
             self::assertStringContainsString($message, $exception->getMessage());
+            self::assertSame(array_values($limits)[0], $exception->maximum);
         }
     }
 
@@ -403,7 +416,8 @@ final class ParserTest extends TestCase
         $parser = new Parser();
         $parser->feed("\$536870913\r\n");
 
-        $this->expectExceptionMessage('announced 536870913 for the bulk limit, above the maximum of 536870912');
+        $this->expectException(ReplyLimitExceededException::class);
+        $this->expectExceptionMessage('more than the 536870912 bytes of ParserLimits::$bulkBytes');
         $parser->next();
     }
 

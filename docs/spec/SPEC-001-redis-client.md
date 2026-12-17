@@ -141,7 +141,7 @@ the milestone of §18 that brings each part is in brackets:
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
 | `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
-| `…\Exception` | `RedisCode`, `RedisException`, and one class per kind of cause with a named constructor per code (§9) [M1 and on] |
+| `…\Exception` | `RedisCode`, `RedisException`, and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
 | `…\Provider` | `RedisServiceProvider` [M8] |
@@ -500,7 +500,11 @@ explicitly.
 ## 9. Errors
 
 Every message starts with `[RD_<code>]`. Every exception carries
-`Diagnostics` (§9.3). Families from kariricode/exception.
+`Diagnostics` (§9.3). Families from kariricode/exception, chosen by the
+answer an edge gives (Specification ADR-001): no code is a fault of the
+application's caller. Runtime when a later call may succeed,
+DeadlineExceeded when a time budget ran out, Configuration when only a
+change of configuration or of the calling code fixes it (ADR-027).
 
 ### 9.1 Codes
 
@@ -523,52 +527,52 @@ Every message starts with `[RD_<code>]`. Every exception carries
 | 4625 | `ReadTimedOut` | DeadlineExceeded | no complete reply in the read budget |
 | 4626 | `ClosedByPeer` | Runtime | EOF while a reply was pending |
 | 4627 | `ConnectionReset` | Runtime | reset or broken pipe |
-| 4628 | `IllegalConnectionState` | Runtime | a transition §6.1 forbids (a defect) |
+| 4628 | `IllegalConnectionState` | Configuration | a transition §6.1 forbids (a defect) |
 | 4629 | `OperationDeadlineExceeded` | DeadlineExceeded | the whole call's budget |
-| 4630 | `ProtectedMode` | Runtime | `DENIED` from a server in protected mode |
-| 4631 | `PoolExhausted` | ResourceExhausted | no connection available in a bounded pool |
-| 4650 | `MalformedFrame` | Protocol | a rule of §4.2 broken |
-| 4651 | `ReplyLimitExceeded` | Protocol | a limit of §4.3 exceeded |
-| 4652 | `UnexpectedReply` | Protocol | a reply of another shape than the command documents |
-| 4653 | `Resp3Unavailable` | Protocol | RESP3 required and the server cannot switch |
+| 4630 | `ProtectedMode` | Configuration | `DENIED` from a server in protected mode |
+| 4631 | `PoolExhausted` | Runtime | no connection available in a bounded pool |
+| 4650 | `MalformedFrame` | Runtime | a rule of §4.2 broken |
+| 4651 | `ReplyLimitExceeded` | Runtime | a limit of §4.3 exceeded |
+| 4652 | `UnexpectedReply` | Runtime | a reply of another shape than the command documents |
+| 4653 | `Resp3Unavailable` | Configuration | RESP3 required and the server cannot switch |
 | 4660 | `ServerError` | Runtime | an error reply this table does not map |
-| 4661 | `CommandRejected` | Validation | `ERR` unknown command, wrong number of arguments, syntax error, not an integer or out of range |
-| 4662 | `WrongType` | Conflict | `WRONGTYPE` |
-| 4663 | `NotAuthenticated` | Unauthenticated | `NOAUTH` |
-| 4664 | `WrongCredentials` | Unauthenticated | `WRONGPASS`, `ERR invalid password` |
-| 4665 | `PermissionDenied` | PermissionDenied | `NOPERM` |
-| 4666 | `OutOfMemory` | ResourceExhausted | `OOM` |
-| 4667 | `MaxClientsReached` | ResourceExhausted | `ERR max number of clients reached` |
+| 4661 | `CommandRejected` | Configuration | `ERR` unknown command, wrong number of arguments, syntax error, not an integer or out of range |
+| 4662 | `WrongType` | Configuration | `WRONGTYPE` |
+| 4663 | `NotAuthenticated` | Configuration | `NOAUTH` |
+| 4664 | `WrongCredentials` | Configuration | `WRONGPASS`, `ERR invalid password` |
+| 4665 | `PermissionDenied` | Configuration | `NOPERM` |
+| 4666 | `OutOfMemory` | Runtime | `OOM` |
+| 4667 | `MaxClientsReached` | Runtime | `ERR max number of clients reached` |
 | 4668 | `ServerLoading` | Runtime | `LOADING` |
 | 4669 | `ScriptBusy` | Runtime | `BUSY` |
 | 4670 | `ReadOnlyReplica` | Runtime | `READONLY` |
 | 4671 | `MasterDown` | Runtime | `MASTERDOWN` |
 | 4672 | `ClusterDown` | Runtime | `CLUSTERDOWN` |
 | 4673 | `TryAgain` | Runtime | `TRYAGAIN` |
-| 4674 | `CrossSlot` | Validation | `CROSSSLOT` from the server |
+| 4674 | `CrossSlot` | Configuration | `CROSSSLOT` from the server |
 | 4675 | `PersistenceFailed` | Runtime | `MISCONF` |
 | 4676 | `NotEnoughReplicas` | Runtime | `NOREPLICAS` |
-| 4677 | `ScriptNotFound` | NotFound | `NOSCRIPT` outside the script helper |
-| 4678 | `TransactionDiscarded` | Validation | `EXECABORT` |
-| 4679 | `GroupExists` | Conflict | `BUSYGROUP` |
-| 4680 | `GroupNotFound` | NotFound | `NOGROUP` |
-| 4681 | `KeyExists` | Conflict | `BUSYKEY` |
-| 4682 | `ProtocolUnsupported` | Protocol | `NOPROTO` |
+| 4677 | `ScriptNotFound` | Configuration | `NOSCRIPT` outside the script helper |
+| 4678 | `TransactionDiscarded` | Configuration | `EXECABORT` |
+| 4679 | `GroupExists` | Configuration | `BUSYGROUP` |
+| 4680 | `GroupNotFound` | Configuration | `NOGROUP` |
+| 4681 | `KeyExists` | Configuration | `BUSYKEY` |
+| 4682 | `ProtocolUnsupported` | Configuration | `NOPROTO` |
 | 4700 | `RedirectLimitExceeded` | Runtime | more than the allowed redirects |
 | 4701 | `SlotUnassigned` | Runtime | no node serves the slot after a refresh |
 | 4702 | `TopologyUnavailable` | Runtime | no seed or known node answered |
-| 4703 | `KeysSpanSlots` | Validation | a transaction, script or single-slot command with keys in several slots, caught before sending |
+| 4703 | `KeysSpanSlots` | Configuration | a transaction, script or single-slot command with keys in several slots, caught before sending |
 | 4704 | `KeysUnknown` | Runtime | a cluster command whose keys cannot be found |
 | 4705 | `NoReplicaAvailable` | Runtime | read preference `Replica` and none is healthy |
 | 4706 | `ClusterRedirectUnexpected` | Configuration | `MOVED` or `ASK` on a client not configured for cluster |
 | 4730 | `SentinelUnreachable` | Runtime | no Sentinel answered |
-| 4731 | `SentinelMasterUnknown` | NotFound | every Sentinel answered `null` for the service |
+| 4731 | `SentinelMasterUnknown` | Configuration | every Sentinel answered `null` for the service |
 | 4732 | `RoleMismatch` | Runtime | the address never answered the expected `ROLE` |
 | 4750 | `CredentialsUnavailable` | Runtime | the provider failed |
-| 4751 | `ReauthenticationFailed` | Unauthenticated | fresh credentials were refused |
-| 4760 | `ArgumentInvalid` | Validation | an argument refused before sending |
-| 4761 | `CommandNameInvalid` | Validation | an empty or malformed command name |
-| 4762 | `CommandNotAllowed` | Validation | a command the context forbids (blocking in a pipeline, `FLUSHDB` under a prefix, `SUBSCRIBE` through `execute()`) |
+| 4751 | `ReauthenticationFailed` | Configuration | fresh credentials were refused |
+| 4760 | `ArgumentInvalid` | Configuration | an argument refused before sending |
+| 4761 | `CommandNameInvalid` | Configuration | an empty or malformed command name |
+| 4762 | `CommandNotAllowed` | Configuration | a command the context forbids (blocking in a pipeline, `FLUSHDB` under a prefix, `SUBSCRIBE` through `execute()`) |
 | 4780 | `SubscriptionsLost` | Runtime | resubscription did not complete within its deadline |
 | 4790 | `SessionLockTimedOut` | DeadlineExceeded | the session lock was required and not acquired in time |
 

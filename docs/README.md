@@ -48,3 +48,4 @@ the client does, and read an ADR when you need to know why.
 | [ADR-024](adr/ADR-024-ecosystem-interface-points.md) | Ecosystem interface points and the proposed contract port |
 | [ADR-025](adr/ADR-025-compatibility-tests-and-toolchain.md) | Compatibility promise, server matrix and tests |
 | [ADR-026](adr/ADR-026-typed-commands-and-generated-builders.md) | Typed commands where the shape matters, generated builders for the rest |
+| [ADR-027](adr/ADR-027-one-class-per-failure-in-the-family-of-whoever-must-act.md) | One class per failure, in the family of whoever must act; corrects ADR-007 and ADR-012 |

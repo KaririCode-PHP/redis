@@ -6,6 +6,33 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The parser's malformed-frame errors report the line that found the
+  fault: a private helper built them, so all fifteen reported the helper's
+  line. The conformance suite now refuses a method outside the exception
+  classes that returns an exception, and a `throw` of what a method of the
+  thrower built.
+- One final class per failure, as kariricode/exception sets (ADR-027,
+  which corrects ADR-007): `MalformedFrameException`,
+  `ReplyLimitExceededException`, `ArgumentRefusedException`,
+  `InvalidCommandNameException` and `InvalidOptionException` replace
+  `ProtocolViolationException`, `ArgumentException` and
+  `ConfigurationException`. Each named constructor states one rule with a
+  fixed text; no message repeats the rejected bytes, name or length (errata
+  E-047); the offset and the limit are typed properties.
+- No exception is a fault of the application's caller (ADR-027). A
+  malformed frame or a reply over a limit was Protocol, so an edge answered
+  HTTP 400 with the message and kariricode/circuit-breaker did not count it;
+  both are now Runtime. A refused argument or command name was Validation,
+  answered 422 with the command's name; both are now Configuration, as the
+  ecosystem's misuse exceptions are. SPEC-001 §9.1 moves 25 codes out of
+  the client-fault families, four of them raised in M1, and two from
+  Runtime to Configuration (`DENIED` and a forbidden connection state),
+  which only a change fixes. The conformance suite builds every named
+  constructor and refuses one that `Category::of()` reads as a fault of
+  the caller.
+
 ### Added
 
 - The design: SPEC-001, the client specification, and ADR-001 to ADR-026,

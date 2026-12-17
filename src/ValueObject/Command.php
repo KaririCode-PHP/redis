@@ -4,7 +4,8 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\ValueObject;
 
-use KaririCode\Redis\Exception\ArgumentException;
+use KaririCode\Redis\Exception\ArgumentRefusedException;
+use KaririCode\Redis\Exception\InvalidCommandNameException;
 
 /**
  * One command as it will be sent: its name and its arguments in protocol
@@ -48,16 +49,17 @@ final readonly class Command
         public array $arguments,
     ) {}
 
-    /** @throws ArgumentException when the name is invalid or a float is NaN */
+    /** @throws InvalidCommandNameException when the name is not one word of letters, digits, dots, underscores and hyphens
+     * @throws ArgumentRefusedException when a float is NaN */
     public static function of(string $name, string|int|float|Key ...$arguments): self
     {
         if (preg_match('/\A[A-Za-z][A-Za-z0-9._-]*\z/', $name) !== 1) {
-            throw ArgumentException::invalidCommandName($name);
+            throw InvalidCommandNameException::notAName();
         }
 
         $canonical = strtoupper($name);
         if (array_any($arguments, static fn(mixed $argument): bool => is_float($argument) && is_nan($argument))) {
-            throw ArgumentException::invalidArgument($canonical, 'NaN is not a number Redis accepts');
+            throw ArgumentRefusedException::notANumber($canonical);
         }
 
         return new self($canonical, array_values($arguments));

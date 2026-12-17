@@ -47,6 +47,13 @@ The threats milestone M1 answers, in the layers that need no server:
 - **Secrets in messages.** Exception messages never include argument
   values; a name that is refused is quoted with control characters
   neutralised.
+- **A fault of the server shown to the application's caller.** An edge
+  answers an exception of a client-fault family with a 4xx and, for
+  Validation, Protocol and NotFound, shows its message (Specification
+  ADR-001). Every exception of the package is Runtime, DeadlineExceeded or
+  Configuration, which an edge answers with its generic text and a
+  correlation ID, so commands, limits and class names stay in the logs
+  (CWE-209, ADR-027).
 
 Connections, TLS, credentials and their threats (credentials in logs or
 dumps, a connection reused in an unknown state, a host that does not
@@ -62,7 +69,7 @@ Level 2 is the target. The controls of M1 map to these tests:
 | Arguments are data, never commands (V1 encoding) | `EncoderTest::keepsCarriageReturnsAndLineFeedsInsideTheirBulkString`, `CommandTest::refusesNamesThatAreNotOneWord`, `ProtocolAgreementTest::roundTripsBinaryValuesAndNumbers` |
 | Input from the server validated by type and grammar (V1, V2) | `ParserTest::refusesFramesTheGrammarForbids`, `ProtocolAgreementTest::readsEveryTypeTheServerSends` |
 | Resource limits on input before it is buffered (V2, V13) | `ParserTest::refusesWhatABoundExceedsBeforeBufferingIt`, `ParserTest::usesTheDocumentedLimitsByDefault` |
-| Errors fail closed, coded, without secrets (V16) | `ExceptionsTest`, the conformance rules on named constructors and contract families |
+| Errors fail closed, coded, without secrets (V16) | `ExceptionsTest`, the conformance rules on named constructors and contract families, `ArfaConformanceTest::noExceptionIsAFaultOfTheCaller` |
 | Keys routed as the server reads them | `KeyExtractorTest`, `NativeKeyExtractorTest`, `KeyExtractionAgreementTest` |
 | No shared mutable state | the conformance rules on static and service state |
 | No secrets committed | `kcode secret:scan` and its self-test |
@@ -95,4 +102,5 @@ Level 2 is the target. The controls of M1 map to these tests:
   commands return; raise one only for a reply you expect.
 - Mark the keys of module commands with `Key`, so the key prefix and
   routing see them (ADR-015).
-- Treat a `ProtocolViolationException` as the end of that connection.
+- Treat a `MalformedFrameException` or a `ReplyLimitExceededException` as
+  the end of that connection.
