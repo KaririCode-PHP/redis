@@ -94,7 +94,7 @@ Recorded disagreements between documentation and source:
 
 | Topic | Documentation | Source | Followed |
 | --- | --- | --- | --- |
-| Commands with incomplete key specifications | "only `SORT` and `MIGRATE`" (key specs page) | `xread.json` also marks `INCOMPLETE` (8.12.2) | source |
+| Commands with incomplete or unknown key specifications | "only `SORT` and `MIGRATE`" (key specs page) | Redis 8.12.2 also marks `XREAD`, `XREADGROUP`, `GEORADIUS` and `GEORADIUSBYMEMBER` incomplete; Valkey 9.2.2 gives `EXEC` (conditional, 9.2) unknown specifications | source |
 | Field name for the key step | `keystep` (key specs page, `COMMAND` reply) | `step` in the JSON files | each in its own context |
 
 ## 3. Architecture
@@ -272,8 +272,12 @@ key positions:
    number of keys is the integer at `start + idx`; keys begin at `start +
    first`, every `step`.
 3. `Unknown` or `incomplete`: use the native extractor when one exists
-   (`XREAD`, `XREADGROUP`, `SORT`, `SORT_RO`, `MIGRATE`), else `COMMAND
-   GETKEYS` on a node of the topology (§8.6).
+   (`XREAD`, `XREADGROUP`, `SORT`, `SORT_RO`, `MIGRATE`, `GEORADIUS`,
+   `GEORADIUSBYMEMBER`, Valkey's conditional `EXEC`), else `COMMAND GETKEYS`
+   on a node of the topology. An incomplete specification never yields a
+   wrong key (key specs page), so its keys are a safe lower bound for routing;
+   the prefix needs the complete set, and without it a prefixed client
+   refuses the command (RD_4604) rather than leave a key unprefixed.
 4. `notKey` positions count for the slot, not for the prefix.
 
 ### 5.4 Hash slots

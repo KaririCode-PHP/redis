@@ -52,10 +52,12 @@ generated from `src/commands/*.json`, which the server repository ships.
 - **Key extraction** follows the key-specs algorithm exactly, including
   negative `startfrom` and `lastkey`, `limit`, and `keynum`. `not_key`
   arguments take part in slot calculation only. For specifications marked
-  `incomplete` or `unknown` the client uses a native extractor where the
-  source has one (`XREAD`/`XREADGROUP` after `STREAMS`, `SORT` with
-  `BY`/`GET`/`STORE`, `MIGRATE ... KEYS`), and otherwise asks a node with
-  `COMMAND GETKEYS`.
+  `incomplete` or `unknown` (Redis 8.12.2: `SORT`, `SORT_RO`, `MIGRATE`,
+  `XREAD`, `XREADGROUP`, `GEORADIUS`, `GEORADIUSBYMEMBER`; Valkey 9.2.2 adds
+  its conditional `EXEC`) the client uses a native extractor modelled on the
+  server's own `*GetKeys` function, and otherwise asks a node with `COMMAND
+  GETKEYS`. Incomplete keys are a safe lower bound for routing; the key prefix
+  (ADR-015) needs the complete set or refuses the command.
 - **Run-time completion.** A command absent from the catalog (a module, a
   newer server) is resolved once per server version with `COMMAND INFO` and
   cached for the process; when `COMMAND` itself is unavailable (renamed or
