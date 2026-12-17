@@ -26,6 +26,17 @@ composer check       # cs-check, phpstan, psalm, complexity, the suites, mutatio
 composer security    # validate, audit of both locks, secret scan
 ```
 
+### Before every push
+
+CI runs the same gate, but its checks are not required while the
+organization's Actions minutes are limited, so the gate runs on your
+machine before each push (ADR-025). Install the hook once per clone:
+
+```bash
+printf '#!/bin/sh\nexec composer check\n' > .git/hooks/pre-push
+chmod +x .git/hooks/pre-push
+```
+
 ### The servers of the integration suite
 
 The suite runs against the servers `REDIS_ENDPOINT` and `VALKEY_ENDPOINT`
@@ -135,6 +146,6 @@ Consequences, Alternatives Considered and References.
 
 1. Branch from `main`.
 2. Write the failing test first.
-3. Implement, then run `composer check`.
+3. Implement, then run `composer check` (the `pre-push` hook runs it again).
 4. Add an entry under `[Unreleased]` in `CHANGELOG.md`.
 5. Reference the ADRs and SPEC-001 sections your change touches.

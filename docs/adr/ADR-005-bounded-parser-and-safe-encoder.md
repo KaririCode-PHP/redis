@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0
+Accepted — design baseline for 1.0.0; amended 2026-12-16 (milestone M1)
 
 ## Date
 
@@ -64,6 +64,15 @@ string or nest aggregates without end.
   differential test replays recorded server traffic from Redis and Valkey; a
   fuzz corpus (truncations, wrong lengths, bad type bytes, deep nesting)
   runs in the conformance suite.
+
+Amended 2026-12-16 (milestone M1): the verification runs in the unit and
+integration suites. Unit cases read every frame split at every byte, read
+the encoder's output back through the parser, and give each rule of the
+grammar and each limit its own malformed frame (truncations, wrong lengths,
+bad type bytes, deep nesting). In place of recorded traffic, the
+integration suite compares the parser with every type `DEBUG PROTOCOL`
+makes Redis 8.12.2 and Valkey 9.2.2 send, in RESP2 and RESP3, so the
+comparison cannot fall behind the servers it describes.
 
 ## Consequences
 

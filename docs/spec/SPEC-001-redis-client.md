@@ -249,14 +249,18 @@ firstKey, step)`, `Unknown`), `access` (`RO`, `RW`, `OW`, `RM`),
 
 ### 5.2 Generation
 
-`tools/catalog/generate.php <redis-commands-dir> <valkey-commands-dir>`
-writes `src/Core/Catalog/Generated/Commands.php` (a constant table) and
-`src/Core/Catalog/Generated/Sources.php` (tags, commits, file hashes). When a
-command exists in both families with different metadata, the entry keeps
-both and the router consults the family the server reported in `HELLO`
-(for example Redis's `DELEX` takes an optional condition with `IFDEQ` and
-`IFDNE`; Valkey's requires `IFEQ` or `IFNE`). The conformance suite
-regenerates the catalog in memory and compares it with the committed file.
+`tools/catalog/generate.php <redis-checkout> <valkey-checkout>` reads
+`src/commands/*.json` of each checkout and writes
+`src/Core/Catalog/Generated/CommandTable.php`: the tags, commits and SHA-256
+of the sources it read, and one typed constant per fact (arity, flags, key
+specifications, tips, first version, group, containers, deprecation), each
+keyed by server family. When a command exists in both families with
+different metadata, the entry keeps both and the router consults the family
+the server reported in `HELLO` (for example Redis's `DELEX` takes an
+optional condition with `IFDEQ` and `IFDNE`; Valkey's requires `IFEQ` or
+`IFNE`). With `--check`, the generator builds the table in memory and
+compares it with the committed file; the conformance suite runs that check
+whenever the pinned sources are in `build/sources/`, and CI always does.
 
 ### 5.3 Key extraction
 
