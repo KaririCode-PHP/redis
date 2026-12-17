@@ -50,7 +50,7 @@ an infrastructure fault throws (Spec §8.1, §8.2).
 
 - **Exceptions remain** for infrastructure faults and contract breaches
   (ADR-007), including `EXECABORT` (a queued command was refused, a caller
-  bug) and a transaction whose keys span slots (RD_4603).
+  bug) and a transaction whose keys span slots (RD_4703).
 - A pipeline returns `PipelineResult`, which answers per position whether the
   reply is a value or an error, and `throwFirstError()` for callers that want
   the exception.

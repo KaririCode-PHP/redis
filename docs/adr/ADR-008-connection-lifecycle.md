@@ -49,7 +49,7 @@ the intended database, user and tracking mode.
   Ready`, plus `Subscribed` for a connection that holds RESP2 Pub/Sub
   subscriptions, and `Poisoned`, from which the only transition is `Closed`.
   Transitions are a pure function of the current state and an event; illegal
-  transitions are bugs and throw RD_4528.
+  transitions are bugs and throw RD_4628.
 - **Discard on any doubt.** A timeout, reset, EOF or protocol error while a
   reply is pending poisons the connection: its socket is closed and never read
   again, and every pending command of a pipeline on it fails with the same

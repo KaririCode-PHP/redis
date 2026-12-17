@@ -12,18 +12,18 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * RedisCode against the ecosystem registry of record, CODE-BLOCKS.md of
- * kariricode/exception, read from the installed package (ADR-007). The
- * block was free when chosen; the claim is a pull request to that
- * registry, and once a release lists it this test requires the row.
+ * kariricode/exception, read from the installed package (ADR-007). No other
+ * package may hold the block or the prefix, and a row for this package must
+ * match the block exactly; the claim is a pull request to the registry.
  */
 #[CoversNothing]
 final class CodeBlockRegistryTest extends TestCase
 {
     private const string REGISTRY = __DIR__ . '/../../vendor/kariricode/exception/CODE-BLOCKS.md';
 
-    private const int FIRST = 4500;
+    private const int FIRST = 4600;
 
-    private const int LAST = 4699;
+    private const int LAST = 4799;
 
     private const string PREFIX = 'RD';
 
@@ -75,15 +75,15 @@ final class CodeBlockRegistryTest extends TestCase
     public function codesFollowTheDocumentedLayout(): void
     {
         $ranges = [
-            'configuration' => [4500, 4519],
-            'connections' => [4520, 4549],
-            'the protocol' => [4550, 4559],
-            'server error replies' => [4560, 4599],
-            'cluster topology' => [4600, 4629],
-            'Sentinel' => [4630, 4649],
-            'credentials' => [4650, 4659],
-            'commands refused before sending' => [4660, 4679],
-            'the higher-level modules' => [4680, 4699],
+            'configuration' => [4600, 4619],
+            'connections' => [4620, 4649],
+            'the protocol' => [4650, 4659],
+            'server error replies' => [4660, 4699],
+            'cluster topology' => [4700, 4729],
+            'Sentinel' => [4730, 4749],
+            'credentials' => [4750, 4759],
+            'commands refused before sending' => [4760, 4779],
+            'the higher-level modules' => [4780, 4799],
         ];
 
         foreach (RedisCode::cases() as $case) {

@@ -37,9 +37,9 @@ final class ArfaConformanceTest extends TestCase
 
     private const string SOURCE_NAMESPACE = 'KaririCode\\Redis\\';
 
-    private const int ERROR_CODE_MIN = 4500;
+    private const int ERROR_CODE_MIN = 4600;
 
-    private const int ERROR_CODE_MAX = 4699;
+    private const int ERROR_CODE_MAX = 4799;
 
     private const string GENERATED = 'Core/Catalog/Generated/';
 
@@ -498,7 +498,7 @@ final class ArfaConformanceTest extends TestCase
         $composer = self::composer();
 
         self::assertSame(
-            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.6.2', 'error-code-range' => 'RD 4500–4699'],
+            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.6.2', 'error-code-range' => 'RD 4600–4799'],
             self::at($composer, 'extra', 'kariricode'),
         );
 

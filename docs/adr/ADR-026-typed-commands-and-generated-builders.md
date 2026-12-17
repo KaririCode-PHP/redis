@@ -39,7 +39,7 @@ arguments of every command and, since Redis 7.2, its reply schema.
   hashes, lists, sets, sorted sets, streams, scripts and functions, Pub/Sub,
   server basics), grouped in interfaces (`StringCommands`, `HashCommands`,
   ...) that `Client` implements. Each method validates its arguments before
-  sending (RD_4660), decodes the reply into one documented shape (ADR-015)
+  sending (RD_4760), decodes the reply into one documented shape (ADR-015)
   and is checked against the reply schema of every server in the matrix
   (ADR-025). Options with several forms are value objects (`Expiry`,
   `SetCondition`, `ScoreRange`, `StreamTrim`), never boolean flags.

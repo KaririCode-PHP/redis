@@ -117,5 +117,8 @@ found these defects, each fixed with a regression test before this record:
 - A CI run: the workflow is in `.github/workflows/ci.yml`, and its checks
   are not required while the organization's Actions budget is exhausted.
 - G3: a second reviewer.
-- The block RD 4500–4699 is free in `CODE-BLOCKS.md` of kariricode/exception
-  2.1.9; the claim is a pull request to that registry.
+- The block: kariricode/rest-api claimed 4500–4599 in `CODE-BLOCKS.md` of
+  kariricode/exception 2.1.10, so RD moved from 4500–4699 to 4600–4799
+  (every code +100, ADR-007) before any release; the claim of 4600–4799 is a
+  pull request to that registry, and the conformance suite reads the
+  registry of the installed 2.1.9.

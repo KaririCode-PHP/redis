@@ -78,7 +78,7 @@ What milestone M1 delivers:
   commands whose specifications the server marks incomplete. The results
   are checked against `COMMAND GETKEYS` of both servers.
 - **Hash slots** with hash tags, as the cluster specification defines them.
-- **Coded exceptions** in block RD 4500–4699, on kariricode/exception's
+- **Coded exceptions** in block RD 4600–4799, on kariricode/exception's
   family bases, with messages that name the cause and the remedy.
 
 ## Requirements
@@ -152,9 +152,9 @@ order, big numbers `Reply\BigNumber`, errors inside aggregates
 `Reply\ErrorReply`.
 
 Every frame is checked against the grammar, and a malformed one raises
-`ProtocolViolationException` (RD_4550) with its absolute byte offset; the
+`ProtocolViolationException` (RD_4650) with its absolute byte offset; the
 connection that owns the parser is then discarded (ADR-008). Every header
-is checked against a limit before its payload is buffered (RD_4551):
+is checked against a limit before its payload is buffered (RD_4651):
 
 | Limit | Default | `ParserLimits` argument |
 | --- | --- | --- |
@@ -238,15 +238,15 @@ after 1.0.
 ## Errors
 
 Every exception implements `KaririCode\Redis\Exception\RedisException`,
-carries a `RedisCode` from block RD 4500–4699, and extends a
+carries a `RedisCode` from block RD 4600–4799, and extends a
 kariricode/exception base, so callers can catch a kariricode/contract family
 (SPEC-001 §9). The messages never contain values or credentials.
 
 | Exception | Family | Codes in M1 |
 | --- | --- | --- |
-| `ProtocolViolationException` | Protocol | RD_4550 malformed frame, RD_4551 reply limit, RD_4552 unexpected reply, RD_4553 RESP3 unavailable |
-| `ArgumentException` | Validation | RD_4660 invalid argument, RD_4661 invalid command name, RD_4662 command not allowed |
-| `ConfigurationException` | Configuration | RD_4503 option out of range |
+| `ProtocolViolationException` | Protocol | RD_4650 malformed frame, RD_4651 reply limit, RD_4652 unexpected reply, RD_4653 RESP3 unavailable |
+| `ArgumentException` | Validation | RD_4760 invalid argument, RD_4761 invalid command name, RD_4762 command not allowed |
+| `ConfigurationException` | Configuration | RD_4603 option out of range |
 
 The full table of codes, with the milestone that raises each, is SPEC-001
 §9.1.

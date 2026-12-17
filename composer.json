@@ -62,7 +62,7 @@
                 "level": 2
             },
             "spec": "4.6.2",
-            "error-code-range": "RD 4500–4699"
+            "error-code-range": "RD 4600–4799"
         },
         "branch-alias": {
             "dev-main": "1.x-dev"

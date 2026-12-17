@@ -290,7 +290,7 @@ final class ParserTest extends TestCase
         $parser->feed('@');
 
         $this->expectException(ProtocolViolationException::class);
-        $this->expectExceptionMessage('[RD_4550] The server sent a malformed RESP frame at byte 9: unknown type byte 0x40.');
+        $this->expectExceptionMessage('[RD_4650] The server sent a malformed RESP frame at byte 9: unknown type byte 0x40.');
 
         $parser->next();
     }

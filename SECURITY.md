@@ -38,7 +38,7 @@ The threats milestone M1 answers, in the layers that need no server:
   and a line without CRLF is refused once it passes the line limit.
 - **A malformed reply taken for a value.** A non-canonical number, a double
   outside the grammar or an odd map could be read as something else. The
-  parser refuses them (RD_4550), and the connection that owns it is then
+  parser refuses them (RD_4650), and the connection that owns it is then
   discarded, since the stream position is unknown (ADR-008).
 - **A command sent to the wrong node.** In cluster mode, a key read wrongly
   routes a write to a node that does not own it. Key extraction follows the

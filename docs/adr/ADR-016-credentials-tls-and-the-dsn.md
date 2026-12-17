@@ -46,13 +46,13 @@ error messages".
   80% of the lifetime has passed), piggy-backed on the next command's round
   trip. On `NOAUTH` or `WRONGPASS` the client fetches credentials once more,
   re-authenticates and retries the handshake once; a second failure raises
-  RD_4651 (Unauthenticated).
+  RD_4751 (Unauthenticated).
 - **The DSN parser is strict.** Accepted schemes: `redis`, `rediss`, `unix`
   (lowercase only), plus `redis+sentinel` and `rediss+sentinel` with several
   hosts, and `redis+cluster` for seed lists. Username and password are
   percent-decoded; the database comes from the path (`/2`); IPv6 hosts are
   bracketed. Query parameters are a closed list (SPEC-001 §10); an unknown
-  one is an error (RD_4502), not silently ignored, because a misspelled
+  one is an error (RD_4602), not silently ignored, because a misspelled
   `timeout` must not fall back to a default unnoticed.
 - **Secrets stay secret.** `Credentials` and the parsed DSN redact the secret
   in `__debugInfo()`, string conversion and every exception and event; the

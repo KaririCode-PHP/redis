@@ -109,7 +109,7 @@ in the quality record.
    specifications, the redis.io documentation and the server source at the
    pinned tags. A change cites the line it follows; other clients are prior
    art only.
-5. Every exception carries a code from block RD 4500–4699, implements
+5. Every exception carries a code from block RD 4600–4799, implements
    `Exception\RedisException` and belongs to one kariricode/contract family
    through its kariricode/exception base (ADR-007); `src` throws no SPL
    exception, and messages never contain values, keys or credentials.

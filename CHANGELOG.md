@@ -28,7 +28,7 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     call as `COMMAND GETKEYS` reports them, for every key specification
     and for the commands the server marks incomplete.
   - `Core\Catalog\HashSlot`: CRC16 XMODEM slots with hash tags.
-  - `Exception\RedisCode` (RD 4500–4699) and the first exception classes,
+  - `Exception\RedisCode` (RD 4600–4799) and the first exception classes,
     on kariricode/exception's family bases (ADR-007).
 - Unit, integration and conformance suites; the integration suite checks
   the parser, key extraction and the catalog against Redis 8.12.2 and

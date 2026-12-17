@@ -48,7 +48,7 @@ final class CommandTest extends TestCase
             self::fail('The name was accepted.');
         } catch (ArgumentException $exception) {
             self::assertSame(RedisCode::CommandNameInvalid, $exception->errorCode);
-            self::assertStringStartsWith('[RD_4661] The command name ', $exception->getMessage());
+            self::assertStringStartsWith('[RD_4761] The command name ', $exception->getMessage());
         }
     }
 
@@ -56,7 +56,7 @@ final class CommandTest extends TestCase
     public function refusesNotANumber(): void
     {
         $this->expectException(ArgumentException::class);
-        $this->expectExceptionMessage('[RD_4660] INCRBYFLOAT was not sent: NaN is not a number Redis accepts.');
+        $this->expectExceptionMessage('[RD_4760] INCRBYFLOAT was not sent: NaN is not a number Redis accepts.');
 
         Command::of('incrbyfloat', 'k', 1.0, NAN);
     }

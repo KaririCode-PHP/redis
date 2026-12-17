@@ -41,7 +41,7 @@ string or nest aggregates without end.
   inline string, so a CR or LF inside a value is data, never a separator.
   Integers are written in decimal; floats in their shortest round-trip
   decimal form, `inf` and `-inf` for the infinities; NaN is refused before
-  sending (RD_4660). The same encoder serves single commands, pipelines and
+  sending (RD_4760). The same encoder serves single commands, pipelines and
   transactions; there is no second code path for "aggregate" connections.
 - **Parser.** A state machine over one buffer: `feed(string $bytes)` appends,
   `next()` returns the next complete reply or `null` when more bytes are
@@ -51,11 +51,11 @@ string or nest aggregates without end.
   the CRLF after each line and after each bulk payload, the double grammar of
   the RESP3 specification (plus the NaN spellings servers before 7.2 send),
   `#t`/`#f` booleans, the `fmt:` prefix of verbatim strings. Anything else is
-  RD_4550 with the offset and the expected token.
+  RD_4650 with the offset and the expected token.
 - **Limits** (configurable, with these defaults): bulk length 512 MB (the
   server's own `proto-max-bulk-len` default), line length 64 KB for simple
   strings, errors, numbers and doubles, aggregate length 16,777,216 elements,
-  nesting depth 64. A frame announcing more than a limit raises RD_4551 as
+  nesting depth 64. A frame announcing more than a limit raises RD_4651 as
   soon as its header is read, before any of its payload is buffered.
 - **After a protocol error the connection is poisoned** (ADR-008): the stream
   position is unknown, so no later reply can be trusted.

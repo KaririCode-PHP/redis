@@ -41,7 +41,7 @@ push shifts later replies, predis #1791), absent in clue/reactphp-redis
 - **Fallback.** On `-NOPROTO` or `ERR unknown command 'HELLO'`, the
   connection stays in RESP2 and authenticates with `AUTH`, then `CLIENT
   SETNAME`. A configuration may pin RESP2 (for proxies that mishandle RESP3)
-  or require RESP3 (fail with RD_4553 when the server cannot switch). Wrong
+  or require RESP3 (fail with RD_4653 when the server cannot switch). Wrong
   credentials in `HELLO` are an authentication failure, never a reason to fall
   back.
 - **One reply model.** Both protocols decode into the same PHP values:

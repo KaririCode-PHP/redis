@@ -57,13 +57,13 @@ client uses them.
   position.
 - **Transactions and scripts** are validated locally before sending: all keys
   of a `MULTI`/`EXEC` block or of an `EVAL`/`FCALL` must share one slot, or
-  the call fails with RD_4603 naming the slots and suggesting a hash tag,
+  the call fails with RD_4703 naming the slots and suggesting a hash tag,
   without a round trip. `WATCH` keys belong to the same slot.
 - **Sharded Pub/Sub** (`SSUBSCRIBE`, `SPUBLISH`) routes by the channel's slot
   and re-subscribes after a topology change (ADR-018).
 - **Multiple databases in cluster** (Valkey 9.0 and later) are allowed when
   the server reports support; elsewhere `SELECT` with a non-zero database in
-  cluster mode is a configuration error (RD_4504).
+  cluster mode is a configuration error (RD_4604).
 
 ## Consequences
 

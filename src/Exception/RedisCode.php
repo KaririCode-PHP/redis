@@ -9,10 +9,10 @@ use KaririCode\Exception\ErrorCode;
 
 /**
  * Every failure the package can raise, one code per cause, inside the block
- * RD 4500–4699: 4500–4519 configuration, 4520–4549 connections, 4550–4559
- * the protocol, 4560–4599 server error replies, 4600–4629 cluster topology,
- * 4630–4649 Sentinel, 4650–4659 credentials, 4660–4679 commands refused
- * before sending, 4680–4699 the higher-level modules. The table, the family
+ * RD 4600–4799: 4600–4619 configuration, 4620–4649 connections, 4650–4659
+ * the protocol, 4660–4699 server error replies, 4700–4729 cluster topology,
+ * 4730–4749 Sentinel, 4750–4759 credentials, 4760–4779 commands refused
+ * before sending, 4780–4799 the higher-level modules. The table, the family
  * of each code and its cause are in SPEC-001 §9.1.
  *
  * Preconditions: none; the cases are constants. Codes are stable API: a
@@ -23,7 +23,7 @@ use KaririCode\Exception\ErrorCode;
  *
  * Side effects: none.
  *
- * Example: `$error->errorCode === RedisCode::ReadTimedOut; // [RD_4525]`.
+ * Example: `$error->errorCode === RedisCode::ReadTimedOut; // [RD_4625]`.
  *
  * References: ADR-007; SPEC-001 §9; kariricode/exception CODE-BLOCKS.md.
  *
@@ -31,79 +31,79 @@ use KaririCode\Exception\ErrorCode;
  */
 enum RedisCode: int implements ErrorCode
 {
-    case DsnMalformed = 4500;
-    case DsnSchemeUnsupported = 4501;
-    case DsnParameterUnknown = 4502;
-    case OptionInvalid = 4503;
-    case OptionsConflict = 4504;
-    case TlsUnavailable = 4505;
-    case PrefixInvalid = 4506;
-    case ProfileUnknown = 4507;
-    case CapabilityMissing = 4508;
+    case DsnMalformed = 4600;
+    case DsnSchemeUnsupported = 4601;
+    case DsnParameterUnknown = 4602;
+    case OptionInvalid = 4603;
+    case OptionsConflict = 4604;
+    case TlsUnavailable = 4605;
+    case PrefixInvalid = 4606;
+    case ProfileUnknown = 4607;
+    case CapabilityMissing = 4608;
 
-    case ConnectionRefused = 4520;
-    case HostUnresolved = 4521;
-    case ConnectTimedOut = 4522;
-    case TlsHandshakeFailed = 4523;
-    case WriteTimedOut = 4524;
-    case ReadTimedOut = 4525;
-    case ClosedByPeer = 4526;
-    case ConnectionReset = 4527;
-    case IllegalConnectionState = 4528;
-    case OperationDeadlineExceeded = 4529;
-    case ProtectedMode = 4530;
-    case PoolExhausted = 4531;
+    case ConnectionRefused = 4620;
+    case HostUnresolved = 4621;
+    case ConnectTimedOut = 4622;
+    case TlsHandshakeFailed = 4623;
+    case WriteTimedOut = 4624;
+    case ReadTimedOut = 4625;
+    case ClosedByPeer = 4626;
+    case ConnectionReset = 4627;
+    case IllegalConnectionState = 4628;
+    case OperationDeadlineExceeded = 4629;
+    case ProtectedMode = 4630;
+    case PoolExhausted = 4631;
 
-    case MalformedFrame = 4550;
-    case ReplyLimitExceeded = 4551;
-    case UnexpectedReply = 4552;
-    case Resp3Unavailable = 4553;
+    case MalformedFrame = 4650;
+    case ReplyLimitExceeded = 4651;
+    case UnexpectedReply = 4652;
+    case Resp3Unavailable = 4653;
 
-    case ServerError = 4560;
-    case CommandRejected = 4561;
-    case WrongType = 4562;
-    case NotAuthenticated = 4563;
-    case WrongCredentials = 4564;
-    case PermissionDenied = 4565;
-    case OutOfMemory = 4566;
-    case MaxClientsReached = 4567;
-    case ServerLoading = 4568;
-    case ScriptBusy = 4569;
-    case ReadOnlyReplica = 4570;
-    case MasterDown = 4571;
-    case ClusterDown = 4572;
-    case TryAgain = 4573;
-    case CrossSlot = 4574;
-    case PersistenceFailed = 4575;
-    case NotEnoughReplicas = 4576;
-    case ScriptNotFound = 4577;
-    case TransactionDiscarded = 4578;
-    case GroupExists = 4579;
-    case GroupNotFound = 4580;
-    case KeyExists = 4581;
-    case ProtocolUnsupported = 4582;
+    case ServerError = 4660;
+    case CommandRejected = 4661;
+    case WrongType = 4662;
+    case NotAuthenticated = 4663;
+    case WrongCredentials = 4664;
+    case PermissionDenied = 4665;
+    case OutOfMemory = 4666;
+    case MaxClientsReached = 4667;
+    case ServerLoading = 4668;
+    case ScriptBusy = 4669;
+    case ReadOnlyReplica = 4670;
+    case MasterDown = 4671;
+    case ClusterDown = 4672;
+    case TryAgain = 4673;
+    case CrossSlot = 4674;
+    case PersistenceFailed = 4675;
+    case NotEnoughReplicas = 4676;
+    case ScriptNotFound = 4677;
+    case TransactionDiscarded = 4678;
+    case GroupExists = 4679;
+    case GroupNotFound = 4680;
+    case KeyExists = 4681;
+    case ProtocolUnsupported = 4682;
 
-    case RedirectLimitExceeded = 4600;
-    case SlotUnassigned = 4601;
-    case TopologyUnavailable = 4602;
-    case KeysSpanSlots = 4603;
-    case KeysUnknown = 4604;
-    case NoReplicaAvailable = 4605;
-    case ClusterRedirectUnexpected = 4606;
+    case RedirectLimitExceeded = 4700;
+    case SlotUnassigned = 4701;
+    case TopologyUnavailable = 4702;
+    case KeysSpanSlots = 4703;
+    case KeysUnknown = 4704;
+    case NoReplicaAvailable = 4705;
+    case ClusterRedirectUnexpected = 4706;
 
-    case SentinelUnreachable = 4630;
-    case SentinelMasterUnknown = 4631;
-    case RoleMismatch = 4632;
+    case SentinelUnreachable = 4730;
+    case SentinelMasterUnknown = 4731;
+    case RoleMismatch = 4732;
 
-    case CredentialsUnavailable = 4650;
-    case ReauthenticationFailed = 4651;
+    case CredentialsUnavailable = 4750;
+    case ReauthenticationFailed = 4751;
 
-    case ArgumentInvalid = 4660;
-    case CommandNameInvalid = 4661;
-    case CommandNotAllowed = 4662;
+    case ArgumentInvalid = 4760;
+    case CommandNameInvalid = 4761;
+    case CommandNotAllowed = 4762;
 
-    case SubscriptionsLost = 4680;
-    case SessionLockTimedOut = 4690;
+    case SubscriptionsLost = 4780;
+    case SessionLockTimedOut = 4790;
 
     #[\Override]
     public static function prefix(): string
@@ -114,6 +114,6 @@ enum RedisCode: int implements ErrorCode
     #[\Override]
     public static function block(): CodeBlock
     {
-        return new CodeBlock(4500, 4699);
+        return new CodeBlock(4600, 4799);
     }
 }
