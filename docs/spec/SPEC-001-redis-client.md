@@ -643,7 +643,9 @@ db          = 1*DIGIT
 ```
 
 Schemes are lower case. A `userinfo` without `:` is a username (redis.io's
-portable form writes the username before the password).
+portable form writes the username before the password). Until the Sentinel
+and cluster milestones (M3, M4) the parser reads the node and socket forms
+and refuses the other two schemes (RD_4601).
 
 ### 10.3 Query parameters (closed list)
 
@@ -652,7 +654,9 @@ portable form writes the username before the password).
 `zone`, `persistent` (`0`, `1`), `db` (Unix sockets only), `tls_ca_file`,
 `tls_cert_file`, `tls_key_file`, `tls_min_version` (`1.2`, `1.3`),
 `tls_verify` (`full`, `none`), `sentinel_username`, `sentinel_password`,
-`profile`. Any other parameter is RD_4602.
+`profile`. Any other parameter is RD_4602, and so is, until its milestone,
+a parameter whose feature does not exist yet (`read_preference`, `zone`,
+the Sentinel credentials, `profile`).
 
 ### 10.4 Redaction
 
@@ -853,8 +857,8 @@ per the header table.
 
 | Milestone | Content | State |
 | --- | --- | --- |
-| M1 | protocol, catalog generator and key extraction, hash slots, error table | in progress |
-| M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | planned |
+| M1 | protocol, catalog generator and key extraction, hash slots, error table | done (#2) |
+| M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | in progress |
 | M3 | Sentinel | planned |
 | M4 | cluster: map, redirects, policies, cross-node pipelines | planned |
 | M5 | Subscriber, client-side cache | planned |

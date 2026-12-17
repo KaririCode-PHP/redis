@@ -10,12 +10,18 @@ use KaririCode\Exception\RuntimeException as RuntimeFailure;
 use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
+use KaririCode\Redis\Exception\ConflictingOptionsException;
 use KaririCode\Redis\Exception\InvalidCommandNameException;
 use KaririCode\Redis\Exception\InvalidOptionException;
+use KaririCode\Redis\Exception\InvalidPrefixException;
+use KaririCode\Redis\Exception\MalformedDsnException;
 use KaririCode\Redis\Exception\MalformedFrameException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\Exception\TlsUnavailableException;
+use KaririCode\Redis\Exception\UnknownParameterException;
+use KaririCode\Redis\Exception\UnsupportedSchemeException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -35,12 +41,20 @@ use Throwable;
 #[CoversClass(InvalidCommandNameException::class)]
 #[CoversClass(ArgumentRefusedException::class)]
 #[CoversClass(InvalidOptionException::class)]
+#[CoversClass(MalformedDsnException::class)]
+#[CoversClass(UnsupportedSchemeException::class)]
+#[CoversClass(UnknownParameterException::class)]
+#[CoversClass(ConflictingOptionsException::class)]
+#[CoversClass(TlsUnavailableException::class)]
+#[CoversClass(InvalidPrefixException::class)]
 #[CoversClass(RedisCode::class)]
 #[CoversClass(ParserLimits::class)]
 #[CoversClass(ServerFamily::class)]
 final class ExceptionsTest extends TestCase
 {
     private const string DISCARDED = ' The connection is discarded; report the server or proxy if it repeats.';
+
+    private const string GRAMMAR = ' SPEC-001 §10.2 gives the grammar.';
 
     /**
      * Every named constructor, built inside the test so coverage and mutation testing attribute it there.
@@ -98,6 +112,35 @@ final class ExceptionsTest extends TestCase
             ConfigurationFailure::class,
             '[RD_4603] The parser limit "depth" must be at least 1.',
         ];
+        $configuration = [
+            'DSN without a scheme' => [static fn(): Throwable => MalformedDsnException::withoutScheme(), RedisCode::DsnMalformed, 'A DSN starts with a scheme followed by "://" and has no fragment.' . self::GRAMMAR],
+            'db parameter on a node' => [static fn(): Throwable => MalformedDsnException::databaseParameterOnNode(), RedisCode::DsnMalformed, 'A redis or rediss DSN takes the database from its path, not from the "db" parameter.' . self::GRAMMAR],
+            'node address' => [static fn(): Throwable => MalformedDsnException::nodeAddress(), RedisCode::DsnMalformed, 'A node DSN names one host, an optional port and an optional database number as its path.' . self::GRAMMAR],
+            'db parameter not a number' => [static fn(): Throwable => MalformedDsnException::databaseNotANumber(), RedisCode::DsnMalformed, 'The "db" parameter of a unix DSN is a database number.' . self::GRAMMAR],
+            'parameter repeated or empty' => [static fn(): Throwable => MalformedDsnException::parameterRepeatedOrEmpty(), RedisCode::DsnMalformed, 'Each DSN parameter appears once and has a value.' . self::GRAMMAR],
+            'scheme' => [static fn(): Throwable => UnsupportedSchemeException::notSupported(), RedisCode::DsnSchemeUnsupported, 'A DSN scheme is "redis", "rediss" or "unix"; the Sentinel and cluster forms arrive with their milestones (SPEC-001 §18).'],
+            'parameter outside the list' => [static fn(): Throwable => UnknownParameterException::notInGrammar(), RedisCode::DsnParameterUnknown, 'A DSN parameter is not in the closed list of SPEC-001 §10.3.'],
+            'parameter of a later milestone' => [static fn(): Throwable => UnknownParameterException::notYetSupported(), RedisCode::DsnParameterUnknown, 'A DSN parameter belongs to a feature of a later milestone (SPEC-001 §18), which this version does not have yet.'],
+            'time budget' => [static fn(): Throwable => InvalidOptionException::budgetOutOfRange('connectMs'), RedisCode::OptionInvalid, 'The time budget "connectMs" is a whole number of milliseconds from 1 to 86400000.'],
+            'milliseconds parameter' => [static fn(): Throwable => InvalidOptionException::notMilliseconds('read_timeout'), RedisCode::OptionInvalid, 'The DSN parameter "read_timeout" is a whole number of milliseconds from 1 to 86400000.'],
+            'choice parameter' => [static fn(): Throwable => InvalidOptionException::notAChoice('protocol'), RedisCode::OptionInvalid, 'The DSN parameter "protocol" takes one of the values SPEC-001 §10.3 lists for it.'],
+            'database' => [static fn(): Throwable => InvalidOptionException::databaseBelowZero(), RedisCode::OptionInvalid, 'A database number is at least 0.'],
+            'client name' => [static fn(): Throwable => InvalidOptionException::clientNameNotPrintable(), RedisCode::OptionInvalid, 'A client name has 1 to 128 printable ASCII characters and no space.'],
+            'TLS version' => [static fn(): Throwable => InvalidOptionException::tlsVersionUnknown(), RedisCode::OptionInvalid, 'The minimum TLS version is "1.2" or "1.3".'],
+            'user name' => [static fn(): Throwable => InvalidOptionException::usernameEmpty(), RedisCode::OptionInvalid, 'Credentials need a user name that is not empty; the server\'s own is "default".'],
+            'host' => [static fn(): Throwable => InvalidOptionException::hostInvalid(), RedisCode::OptionInvalid, 'An endpoint host is an IP address or a host name.'],
+            'port' => [static fn(): Throwable => InvalidOptionException::portOutOfRange(), RedisCode::OptionInvalid, 'An endpoint port is from 1 to 65535.'],
+            'socket path' => [static fn(): Throwable => InvalidOptionException::socketPathInvalid(), RedisCode::OptionInvalid, 'A Unix socket path is absolute and holds no control character.'],
+            'TLS over a socket' => [static fn(): Throwable => ConflictingOptionsException::tlsOverUnixSocket(), RedisCode::OptionsConflict, 'A Unix socket does not use TLS: turn TLS off or connect over TCP.'],
+            'key without certificate' => [static fn(): Throwable => ConflictingOptionsException::keyWithoutCertificate(), RedisCode::OptionsConflict, 'A TLS client key needs the certificate it belongs to: set the certificate file too.'],
+            'TLS files while off' => [static fn(): Throwable => ConflictingOptionsException::tlsFilesWhileOff(), RedisCode::OptionsConflict, 'TLS files or a server name are set while TLS is off: enable TLS or remove them.'],
+            'TLS without openssl' => [static fn(): Throwable => TlsUnavailableException::opensslMissing(), RedisCode::TlsUnavailable, 'TLS was asked for (rediss or the TLS options) and the openssl extension is not loaded. Enable ext-openssl or connect without TLS.'],
+            'prefix too long' => [static fn(): Throwable => InvalidPrefixException::tooLong(), RedisCode::PrefixInvalid, 'A key prefix has at most 256 bytes.'],
+            'prefix not printable' => [static fn(): Throwable => InvalidPrefixException::notPrintable(), RedisCode::PrefixInvalid, 'A key prefix holds no whitespace and no control character.'],
+        ];
+        foreach ($configuration as $name => [$build, $code, $text]) {
+            yield 'configuration: ' . $name => [$build, $code, ConfigurationFailure::class, '[RD_' . $code->value . '] ' . $text];
+        }
     }
 
     /**

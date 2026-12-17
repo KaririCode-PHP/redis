@@ -8,11 +8,14 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
 
 /**
  * RD_4603: an option out of its range. Nothing was sent; the code that
- * builds the configuration has to change (ADR-016). The rejected value is
- * never repeated (E-047); the option is named.
+ * builds the configuration has to change (ADR-016), so the family is
+ * Configuration (ADR-027). Each named constructor is one rule and states
+ * it; the rejected value is never repeated (E-047), and where one rule
+ * covers several options, the option is named.
  *
  * Preconditions: built only through the named constructors, at the line that
- * checked the option. An option name is an identifier of this package.
+ * checked the option. An option name is an identifier of this package or a
+ * parameter name of SPEC-001 §10.3, never text taken from the DSN.
  *
  * Thread-safety: an exception, created per failure.
  *
@@ -35,5 +38,55 @@ final class InvalidOptionException extends ConfigurationFailure implements Redis
     public static function limitBelowOne(string $limit): self
     {
         return new self('The parser limit ' . self::quote($limit) . ' must be at least 1.');
+    }
+
+    public static function budgetOutOfRange(string $budget): self
+    {
+        return new self('The time budget ' . self::quote($budget) . ' is a whole number of milliseconds from 1 to 86400000.');
+    }
+
+    public static function notMilliseconds(string $parameter): self
+    {
+        return new self('The DSN parameter ' . self::quote($parameter) . ' is a whole number of milliseconds from 1 to 86400000.');
+    }
+
+    public static function notAChoice(string $parameter): self
+    {
+        return new self('The DSN parameter ' . self::quote($parameter) . ' takes one of the values SPEC-001 §10.3 lists for it.');
+    }
+
+    public static function databaseBelowZero(): self
+    {
+        return new self('A database number is at least 0.');
+    }
+
+    public static function clientNameNotPrintable(): self
+    {
+        return new self('A client name has 1 to 128 printable ASCII characters and no space.');
+    }
+
+    public static function tlsVersionUnknown(): self
+    {
+        return new self('The minimum TLS version is "1.2" or "1.3".');
+    }
+
+    public static function usernameEmpty(): self
+    {
+        return new self('Credentials need a user name that is not empty; the server\'s own is "default".');
+    }
+
+    public static function hostInvalid(): self
+    {
+        return new self('An endpoint host is an IP address or a host name.');
+    }
+
+    public static function portOutOfRange(): self
+    {
+        return new self('An endpoint port is from 1 to 65535.');
+    }
+
+    public static function socketPathInvalid(): self
+    {
+        return new self('A Unix socket path is absolute and holds no control character.');
     }
 }

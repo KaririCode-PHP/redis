@@ -63,3 +63,8 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The quality record of M1, `docs/quality/QD-V462-COMPLIANCE.md`: every
   automated gate, MSI 97.9 % with the equivalent mutants named, and the
   defects the comparison with the official sources revealed.
+- Milestone M2, in progress:
+  - `Configuration\ClientConfig`, `Dsn`, `Timeouts` and `TlsOptions`, and
+    `ValueObject\Endpoint` and `Credentials`: the node and socket DSN forms
+    read strictly (RD_4600 to RD_4606), the time budgets of ADR-009, TLS
+    verified by default, secrets printed as `***` (ADR-016).

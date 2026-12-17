@@ -50,7 +50,11 @@ final class ArfaConformanceTest extends TestCase
     ];
 
     /** The concrete exceptions of the package, each built by named constructors only. */
-    private const array EXCEPTIONS = ['ArgumentRefusedException', 'InvalidCommandNameException', 'InvalidOptionException', 'MalformedFrameException', 'ReplyLimitExceededException'];
+    private const array EXCEPTIONS = [
+        'ArgumentRefusedException', 'ConflictingOptionsException', 'InvalidCommandNameException', 'InvalidOptionException',
+        'InvalidPrefixException', 'MalformedDsnException', 'MalformedFrameException', 'ReplyLimitExceededException',
+        'TlsUnavailableException', 'UnknownParameterException', 'UnsupportedSchemeException',
+    ];
 
     /**
      * Spec 4.6.2 §12: values and services keep no mutable state, except the
@@ -78,7 +82,7 @@ final class ArfaConformanceTest extends TestCase
     ];
 
     /** The enums no external contract reads. */
-    private const array PURE_ENUMS = ['Enum/FrameKind.php', 'Enum/ParseSignal.php'];
+    private const array PURE_ENUMS = ['Enum/FrameKind.php', 'Enum/ParseSignal.php', 'Enum/Protocol.php'];
 
     /** Spec 4.6.2 §17: the comment criteria C2 to C5 every type documents. */
     private const array COMMENT_MARKERS = ['Preconditions:', 'Thread-safety:', 'Side effects:', 'Example', 'References:'];
@@ -169,7 +173,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(19, $values);
+        self::assertSame(25, $values);
     }
 
     #[Test]
