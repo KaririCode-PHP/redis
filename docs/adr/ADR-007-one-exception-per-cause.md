@@ -44,8 +44,10 @@ block (`kariricode/exception` CODE-BLOCKS.md).
 - The package claims the block **RD 4500–4699** in `kariricode/exception`
   CODE-BLOCKS.md before its first coded release; messages open with
   `[RD_45NN]`. SPEC-001 §9 lists every code.
-- **One exception class per cause**, on the family bases of
-  kariricode/exception:
+- **One code per cause, one exception class per kind of cause**, on the
+  family bases of kariricode/exception, with a named constructor per code
+  (the pattern of kariricode/nosql), so a caller can catch a kind
+  (`TimedOutException`) or test a code (`RedisCode::ReadTimedOut`):
 
   | Cause | Family |
   | --- | --- |
@@ -89,8 +91,8 @@ block (`kariricode/exception` CODE-BLOCKS.md).
 
 ### Negative
 
-- One exception class per code of SPEC-001 §9 (about 70); each is small,
-  and a conformance test keeps codes, families and messages in one table.
+- About 70 codes in some 15 exception classes; a conformance test checks
+  that every code has a named constructor, a family and a test.
 
 ## Alternatives Considered
 

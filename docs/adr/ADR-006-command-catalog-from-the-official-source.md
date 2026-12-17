@@ -68,6 +68,14 @@ generated from `src/commands/*.json`, which the server repository ships.
   bytes between the first `{` and the first `}` after it, when non-empty),
   modulo 16384, as the cluster specification defines; the specification's
   test vector (`123456789` → `0x31C3`) is a unit test.
+- **Licensing of the inputs.** Redis 8 sources are under RSALv2, SSPLv1 or
+  AGPLv3 (Redis 7.2 and earlier, BSD-3); Valkey is BSD-3. The repository
+  never copies the JSON files: the generator reads a local checkout of the
+  pinned tags (`tools/catalog/fetch.sh`), and the committed table holds only
+  the functional facts a server also returns through `COMMAND INFO` (names,
+  arity, flags, key positions, tips, first versions), never summaries,
+  documentation text or reply schemas. The conformance test that regenerates
+  the table runs when the checkout is present and reports a skip otherwise.
 - The catalog drives routing (ADR-010, ADR-011), replica eligibility
   (`READONLY` flag, ADR-013), blocking deadlines (`BLOCKING` flag, ADR-009),
   the key prefix (ADR-015) and capability checks (ADR-019).
