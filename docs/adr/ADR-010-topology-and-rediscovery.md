@@ -55,7 +55,7 @@ study:
 - **Sentinel** follows the client guidelines step by step, including
   promotion of the responsive Sentinel, the `ROLE` check with a short wait and
   a restart from step 1 when it fails, resolution on every reconnection, the
-  two distinct errors (RD_4630 unreachable, RD_4631 unknown master), replica
+  two distinct errors (RD_4730 unreachable, RD_4731 unknown master), replica
   discovery with `ROLE` verification, and closing every pooled connection of
   the old address when the master changes. In worker processes, an optional
   listener subscribes to `+switch-master` on one Sentinel and invalidates the
@@ -73,7 +73,7 @@ study:
 
   | Signal | Standalone | Sentinel | Cluster |
   | --- | --- | --- | --- |
-  | `READONLY` on a node used as primary | surface (RD_4570) | resolve the master again, retry | refresh the map, retry |
+  | `READONLY` on a node used as primary | surface (RD_4670) | resolve the master again, retry | refresh the map, retry |
   | `LOADING` or `MASTERDOWN` on the primary | back off, retry | resolve again | refresh |
   | connection refused or reset by a known node | reconnect | resolve again | refresh |
   | `MOVED` | n/a | n/a | update the slot, refresh |

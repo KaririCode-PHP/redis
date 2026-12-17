@@ -1,0 +1,38 @@
+# Changelog
+
+All notable changes to kariricode/redis are documented here. The format
+follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
+package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [Unreleased]
+
+### Added
+
+- The design: SPEC-001, the client specification, and ADR-001 to ADR-026,
+  written from three studies of the PHP clients and of Redis 8 and
+  Valkey 9, with the official sources as the reference (`docs/`).
+- Milestone M1, the layers that need no server:
+  - `Core\Protocol\Parser`: every RESP2 and RESP3 type, streamed strings
+    and aggregates, attributes set aside, pushes told from replies, any
+    split of the bytes; the grammar checked and every header bounded by
+    `Configuration\ParserLimits` before its payload is buffered
+    (ADR-004, ADR-005).
+  - `Core\Protocol\Encoder` and `ValueObject\Command`: commands as arrays
+    of bulk strings, checked names, floats in the shortest decimal that
+    reads back the same whatever the locale, NaN refused.
+  - `Core\Catalog\CommandCatalog` over a table generated from the
+    `src/commands/*.json` of Redis 8.12.2 and Valkey 9.2.2, with the
+    commit and a SHA-256 of the sources recorded (`tools/catalog/`,
+    ADR-006).
+  - `Core\Catalog\KeyExtractor` and `NativeKeyExtractor`: the keys of a
+    call as `COMMAND GETKEYS` reports them, for every key specification
+    and for the commands the server marks incomplete.
+  - `Core\Catalog\HashSlot`: CRC16 XMODEM slots with hash tags.
+  - `Exception\RedisCode` (RD 4600–4799) and the first exception classes,
+    on kariricode/exception's family bases (ADR-007).
+- Unit, integration and conformance suites; the integration suite checks
+  the parser, key extraction and the catalog against Redis 8.12.2 and
+  Valkey 9.2.2 built from their pinned tags.
+- The quality record of M1, `docs/quality/QD-V462-COMPLIANCE.md`: every
+  automated gate, MSI 97.9 % with the equivalent mutants named, and the
+  defects the comparison with the official sources revealed.

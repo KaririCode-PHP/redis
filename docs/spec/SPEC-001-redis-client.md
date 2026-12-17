@@ -12,7 +12,7 @@ to implement and test it.
 | Package | `kariricode/redis`, namespace `KaririCode\Redis` |
 | Status | Design baseline; no release yet (§18) |
 | Conformance | KaririCode Specification 4.6.2, ARFA 1.3 level 1, OWASP ASVS 5.0 level 2 |
-| Error block | `RD` 4500–4699, to be claimed in kariricode/exception CODE-BLOCKS.md |
+| Error block | `RD` 4600–4799, claimed in kariricode/exception `CODE-BLOCKS.md` (2.1.11); 4500–4699 before kariricode/rest-api claimed 4500–4599 (ADR-007) |
 | PHP | 8.4 and 8.5 |
 | Servers | Redis 6.2, 7.2, 7.4, newest two 8.x; Valkey 7.2, 8.1, newest 9.x (ADR-025) |
 
@@ -125,24 +125,26 @@ implementation performs I/O (ADR-003).
 
 ### 3.2 Namespaces
 
-Following Spec §31's project structure:
+Following Spec §31's project structure and the ecosystem's `Enum` folder;
+the milestone of §18 that brings each part is in brackets:
 
 | Namespace | Holds |
 | --- | --- |
-| `KaririCode\Redis` | `Client` |
-| `…\Contract` | ports: `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces |
-| `…\Core\Protocol` | `Encoder`, `Parser`, `ParserLimits`, `Reply\*` |
-| `…\Core\Catalog` | `CommandCatalog`, `CommandSpec`, `KeySpec`, `Tips`, `KeyExtractor`, `HashSlot`, `Capability`, `Generated\*` |
-| `…\Core\Connection` | `Connection`, `ConnectionState`, `Handshake`, `Deadline`, `StreamTransport`, `RecordedTransport` |
-| `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions |
-| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` |
-| `…\Command` | `Command`, `Key`, options value objects, `Generated\*` builders |
-| `…\Configuration` | `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions`, `Profile`, `ReadPreference` |
-| `…\ValueObject` | `Endpoint`, `Credentials`, `ServerInfo`, `Diagnostics`, results |
-| `…\Exception` | `RedisCode` and one class per code (§9) |
-| `…\Event` | PSR-14 events (§12) |
-| `…\Integration` | `RedisSessionHandler`, codec adapters |
-| `…\Provider` | `RedisServiceProvider` |
+| `KaririCode\Redis` | `Client` [M2] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces [M2–M7] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `ReadPreference`, `ConnectionState` [M2–M4] |
+| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `ServerInfo`, `Diagnostics`, results [M2–M6] |
+| `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
+| `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
+| `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
+| `…\Core\Connection` | `Connection`, `Handshake`, `Deadline`, `StreamTransport`, `RecordedTransport` [M2] |
+| `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
+| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
+| `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
+| `…\Exception` | `RedisCode`, `RedisException`, and one class per kind of cause with a named constructor per code (§9) [M1 and on] |
+| `…\Event` | PSR-14 events (§12) [M7] |
+| `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
+| `…\Provider` | `RedisServiceProvider` [M8] |
 
 ### 3.3 Dependencies
 
@@ -161,7 +163,7 @@ phpredis). No `require-dev` for tools (ADR-025).
   `$<len>\r\n<bytes>\r\n` per argument; inline commands are never sent.
 - `string` arguments are sent as bytes; `int` in decimal; `float` in the
   shortest decimal that round-trips, `inf` and `-inf` for infinities; `NAN`
-  is refused (RD_4660); `bool` and `null` are refused, so a caller never sends
+  is refused (RD_4760); `bool` and `null` are refused, so a caller never sends
   `"1"` or `""` by accident.
 - A pipeline is the concatenation of its commands' frames, written with as
   few `fwrite()` calls as the transport allows.
@@ -175,14 +177,14 @@ aggregates (`*?`, `%?`, `~?` terminated by `.`), and validates:
 
 | Rule | Error |
 | --- | --- |
-| first byte is one of `+ - : $ * _ , # ! = ( % ~ \| >` | RD_4550 |
-| lengths are decimal, `-1` only for RESP2 nulls, no leading `+` | RD_4550 |
-| every line ends in CRLF; every bulk payload is followed by CRLF | RD_4550 |
-| doubles: digits with optional fraction and exponent, `inf`, `-inf`, `nan`; also `-nan`, `NAN` and `nan(...)` from servers before 7.2 | RD_4550 |
-| booleans: `#t` or `#f` | RD_4550 |
-| verbatim strings: a three-byte format and `:` before the text | RD_4550 |
-| map entries: an even number of elements | RD_4550 |
-| a header announcing more than a limit (§4.3) | RD_4551 |
+| first byte is one of `+ - : $ * _ , # ! = ( % ~ \| >` | RD_4650 |
+| lengths are decimal, `-1` only for RESP2 nulls, no leading `+` | RD_4650 |
+| every line ends in CRLF; every bulk payload is followed by CRLF | RD_4650 |
+| doubles: digits with optional fraction and exponent, `inf`, `-inf`, `nan`; also `-nan`, `NAN` and `nan(...)` from servers before 7.2 | RD_4650 |
+| booleans: `#t` or `#f` | RD_4650 |
+| verbatim strings: a three-byte format and `:` before the text | RD_4650 |
+| map entries: an even number of elements | RD_4650 |
+| a header announcing more than a limit (§4.3) | RD_4651 |
 
 ### 4.3 Limits
 
@@ -226,7 +228,7 @@ A connection's first round trip is one pipeline (ADR-004, ADR-008):
 
 If `HELLO 3` fails with `NOPROTO` or an unknown-command error, the
 connection uses RESP2: `AUTH`, `CLIENT SETNAME`, then steps 2, 3 and 5 (the
-cache needs RESP3). An authentication error in step 1 is RD_4564 and never a
+cache needs RESP3). An authentication error in step 1 is RD_4664 and never a
 fallback.
 
 ## 5. Command catalog, keys and slots
@@ -247,38 +249,61 @@ firstKey, step)`, `Unknown`), `access` (`RO`, `RW`, `OW`, `RM`),
 
 ### 5.2 Generation
 
-`tools/catalog/generate.php <redis-commands-dir> <valkey-commands-dir>`
-writes `src/Core/Catalog/Generated/Commands.php` (a constant table) and
-`src/Core/Catalog/Generated/Sources.php` (tags, commits, file hashes). When a
-command exists in both families with different metadata, the entry keeps
-both and the router consults the family the server reported in `HELLO`
-(for example Redis's `DELEX` takes an optional condition with `IFDEQ` and
-`IFDNE`; Valkey's requires `IFEQ` or `IFNE`). The conformance suite
-regenerates the catalog in memory and compares it with the committed file.
+`tools/catalog/generate.php <redis-checkout> <valkey-checkout>` reads
+`src/commands/*.json` of each checkout and writes
+`src/Core/Catalog/Generated/CommandTable.php`: the tags, commits and SHA-256
+of the sources it read, and one typed constant per fact (arity, flags, key
+specifications, tips, first version, group, containers, deprecation), each
+keyed by server family. When a command exists in both families with
+different metadata, the entry keeps both and the router consults the family
+the server reported in `HELLO` (for example Redis's `DELEX` takes an
+optional condition with `IFDEQ` and `IFDNE`; Valkey's requires `IFEQ` or
+`IFNE`). With `--check`, the generator builds the table in memory and
+compares it with the committed file; the conformance suite runs that check
+whenever the pinned sources are in `build/sources/`, and CI always does.
 
 ### 5.3 Key extraction
 
 For argument list `args` (command name at index 0), each `KeySpec` yields
-key positions:
+key positions as `getKeysUsingKeySpecs()` in the server (`src/db.c` of both
+pinned sources) computes them:
 
-1. **begin search.** `Index(pos)`: start at `pos`. `Keyword(k, from)`:
-   search for `k` (case-insensitive) from `from` forwards, or from
-   `count(args) + from` backwards when `from` is negative; start at the
-   keyword's index + 1. Not found: no keys from this spec.
+1. **begin search.** `Index(pos)`: start at `pos`; a `pos` past the last
+   argument yields no keys from this spec, as Valkey decides and as Redis
+   reaches through `pfmergeGetKeys()` for the one valid call where it happens
+   (`PFMERGE destkey`). `Keyword(k, from)`: search for `k`
+   (case-insensitive) from `from` forwards, never reading the last argument,
+   or from `count(args) + from` backwards, stopping before index 1; start at
+   the keyword's index + 1. Not found: no keys from this spec.
 2. **find keys.** `Range(last, step, limit)`: if `last >= 0`, the last key is
-   at `start + last`; if `last < 0`, at `count(args) + last`, and with
-   `limit > 1` only the first `(count(args) - start) / limit` arguments are
-   searched. Keys are taken every `step`. `KeyNum(idx, first, step)`: the
-   number of keys is the integer at `start + idx`; keys begin at `start +
-   first`, every `step`.
-3. `Unknown` or `incomplete`: use the native extractor when one exists
+   at `start + last`; if `last < 0` and `limit` is 0, at `count(args) +
+   last`; otherwise at `start + (count(args) - start) / limit + last`, which
+   keeps the first `1/limit` of what follows (the streams of `XREAD`). Keys
+   are taken every `step`. `KeyNum(idx, first, step)`: the number of keys
+   `n` is the argument at `start + idx`, a canonical non-negative decimal;
+   keys run from `start + first` to `start + first + (n - 1) × step`.
+3. **fit.** A span the arguments cannot hold (past the end, or empty: a key
+   count of 0) or a count that is not canonical makes the spec invalid for
+   the call. The server then drops every key it found and calls the
+   command's own key function, which for every such call of the pinned
+   sources returns none (`EVAL script 0`, `ZUNIONSTORE dst 0`); the
+   extractor returns none. For calls the server refuses, that function
+   sometimes reads the count leniently (`atoi("01")`); the extractor does
+   not, and the server refuses the call either way.
+4. `Unknown` or `incomplete`: use the native extractor when one exists
    (`XREAD`, `XREADGROUP`, `SORT`, `SORT_RO`, `MIGRATE`, `GEORADIUS`,
-   `GEORADIUSBYMEMBER`, Valkey's conditional `EXEC`), else `COMMAND GETKEYS`
-   on a node of the topology. An incomplete specification never yields a
-   wrong key (key specs page), so its keys are a safe lower bound for routing;
-   the prefix needs the complete set, and without it a prefixed client
-   refuses the command (RD_4604) rather than leave a key unprefixed.
-4. `notKey` positions count for the slot, not for the prefix.
+   `GEORADIUSBYMEMBER`, Valkey's conditional `EXEC`), mirroring the server's
+   `*GetKeys` function word for word, else `COMMAND GETKEYS` on a node of
+   the topology. An incomplete specification never yields a wrong key (key
+   specs page), so its keys are a safe lower bound for routing; the prefix
+   needs the complete set, and without it a prefixed client refuses the
+   command (RD_4704) rather than leave a key unprefixed.
+5. `notKey` positions count for the slot, not for the prefix, and never
+   drop the keys: `COMMAND GETKEYS` skips them.
+
+The integration suite compares the extractor with `COMMAND GETKEYS` of the
+pinned servers for every kind of specification and every native extractor
+(§17).
 
 ### 5.4 Hash slots
 
@@ -345,7 +370,7 @@ before the command is sent.
 ### 7.1 Standalone
 
 One endpoint; `MOVED` or `ASK` from it means the server is a cluster node and
-raises RD_4606 with the advice to configure cluster mode.
+raises RD_4706 with the advice to configure cluster mode.
 
 ### 7.2 Sentinel
 
@@ -360,8 +385,8 @@ Algorithm (redis.io "Sentinel client spec"):
    and restart at 1, until the operation deadline.
 4. Re-run 1–3 on every reconnection and on the triggers of §7.4.
 
-Errors: RD_4630 when no Sentinel answered; RD_4631 when all answered `null`;
-RD_4632 when `ROLE` never matched. Replicas: `SENTINEL replicas <service>`,
+Errors: RD_4730 when no Sentinel answered; RD_4731 when all answered `null`;
+RD_4732 when `ROLE` never matched. Replicas: `SENTINEL replicas <service>`,
 each verified with `ROLE`. A master change closes every pooled connection to
 the old address. In workers, an optional listener subscribes to
 `+switch-master`.
@@ -376,8 +401,8 @@ the old address. In workers, an optional listener subscribes to
   refresh. Empty endpoint: same host, given port.
 - `ASK <slot> <endpoint>:<port>`: send `ASKING` and the command to that node
   once, in one round trip; do not change the map.
-- More than 5 redirects in one operation: RD_4600.
-- Unassigned slot: refresh once; still unassigned: RD_4601.
+- More than 5 redirects in one operation: RD_4700.
+- Unassigned slot: refresh once; still unassigned: RD_4701.
 - Refresh: single-flight, at most one per 100 ms, keeps the old map on
   failure; seeds and known nodes both serve as sources.
 
@@ -416,16 +441,16 @@ form. Commands are grouped by node, every group is written before any reply
 is read, replies are read with `stream_select()` across nodes, and results
 are returned in submission order. A redirect re-sends only the redirected
 command. An error is a `Reply\ErrorReply` at its position. Blocking commands
-are refused inside pipelines unless allowed for the batch (RD_4662).
+are refused inside pipelines unless allowed for the batch (RD_4762).
 
 ### 8.3 Transactions
 
 `$client->transaction(callable $build, list<string> $watch = []):
 TransactionResult`. In a cluster, every key (watched and used) must share a
-slot, checked before sending (RD_4603). The client sends `WATCH` (if any),
+slot, checked before sending (RD_4703). The client sends `WATCH` (if any),
 `MULTI`, the commands, `EXEC` in one round trip after the watched reads the
 callable performs. `EXEC` nil is `TransactionResult::aborted()`; `EXECABORT`
-throws RD_4578 with the queued error; an error inside `EXEC` is an
+throws RD_4678 with the queued error; an error inside `EXEC` is an
 `ErrorReply` at its position (the other commands ran, as Redis defines).
 
 ### 8.4 Policies in cluster
@@ -469,7 +494,7 @@ Defaults: 3 attempts; full-jitter exponential back-off from 50 ms, capped at
 client sends `EVAL` with the same keys and arguments and continues. Read-only
 scripts use `EVALSHA_RO`/`EVAL_RO` (7.0+) and may go to replicas.
 `FCALL`/`FCALL_RO` route by their keys. In a cluster, all keys of a script
-share one slot (RD_4603). `SCRIPT LOAD` fans out to all nodes when asked
+share one slot (RD_4703). `SCRIPT LOAD` fans out to all nodes when asked
 explicitly.
 
 ## 9. Errors
@@ -481,74 +506,74 @@ Every message starts with `[RD_<code>]`. Every exception carries
 
 | Code | Name | Family | Cause |
 | --- | --- | --- | --- |
-| 4500 | `DsnMalformed` | Configuration | the DSN does not follow §10.2 |
-| 4501 | `DsnSchemeUnsupported` | Configuration | a scheme outside §10.2 |
-| 4502 | `DsnParameterUnknown` | Configuration | a query parameter outside §10.3 |
-| 4503 | `OptionInvalid` | Configuration | an option out of range |
-| 4504 | `OptionsConflict` | Configuration | options that cannot be combined |
-| 4505 | `TlsUnavailable` | Configuration | `rediss` without ext-openssl |
-| 4506 | `PrefixInvalid` | Configuration | a prefix over 256 bytes or with whitespace or control characters |
-| 4507 | `ProfileUnknown` | Configuration | a profile name outside §10.5 |
-| 4508 | `CapabilityMissing` | Configuration | the server lacks a feature the call requires |
-| 4520 | `ConnectionRefused` | Runtime | TCP refused or the socket path is missing |
-| 4521 | `HostUnresolved` | Runtime | DNS failure |
-| 4522 | `ConnectTimedOut` | DeadlineExceeded | connect budget spent |
-| 4523 | `TlsHandshakeFailed` | Runtime | certificate, host name or protocol mismatch |
-| 4524 | `WriteTimedOut` | DeadlineExceeded | the socket did not accept the bytes in time |
-| 4525 | `ReadTimedOut` | DeadlineExceeded | no complete reply in the read budget |
-| 4526 | `ClosedByPeer` | Runtime | EOF while a reply was pending |
-| 4527 | `ConnectionReset` | Runtime | reset or broken pipe |
-| 4528 | `IllegalConnectionState` | Runtime | a transition §6.1 forbids (a defect) |
-| 4529 | `OperationDeadlineExceeded` | DeadlineExceeded | the whole call's budget |
-| 4530 | `ProtectedMode` | Runtime | `DENIED` from a server in protected mode |
-| 4531 | `PoolExhausted` | ResourceExhausted | no connection available in a bounded pool |
-| 4550 | `MalformedFrame` | Protocol | a rule of §4.2 broken |
-| 4551 | `ReplyLimitExceeded` | Protocol | a limit of §4.3 exceeded |
-| 4552 | `UnexpectedReply` | Protocol | a reply of another shape than the command documents |
-| 4553 | `Resp3Unavailable` | Protocol | RESP3 required and the server cannot switch |
-| 4560 | `ServerError` | Runtime | an error reply this table does not map |
-| 4561 | `CommandRejected` | Validation | `ERR` unknown command, wrong number of arguments, syntax error, not an integer or out of range |
-| 4562 | `WrongType` | Conflict | `WRONGTYPE` |
-| 4563 | `NotAuthenticated` | Unauthenticated | `NOAUTH` |
-| 4564 | `WrongCredentials` | Unauthenticated | `WRONGPASS`, `ERR invalid password` |
-| 4565 | `PermissionDenied` | PermissionDenied | `NOPERM` |
-| 4566 | `OutOfMemory` | ResourceExhausted | `OOM` |
-| 4567 | `MaxClientsReached` | ResourceExhausted | `ERR max number of clients reached` |
-| 4568 | `ServerLoading` | Runtime | `LOADING` |
-| 4569 | `ScriptBusy` | Runtime | `BUSY` |
-| 4570 | `ReadOnlyReplica` | Runtime | `READONLY` |
-| 4571 | `MasterDown` | Runtime | `MASTERDOWN` |
-| 4572 | `ClusterDown` | Runtime | `CLUSTERDOWN` |
-| 4573 | `TryAgain` | Runtime | `TRYAGAIN` |
-| 4574 | `CrossSlot` | Validation | `CROSSSLOT` from the server |
-| 4575 | `PersistenceFailed` | Runtime | `MISCONF` |
-| 4576 | `NotEnoughReplicas` | Runtime | `NOREPLICAS` |
-| 4577 | `ScriptNotFound` | NotFound | `NOSCRIPT` outside the script helper |
-| 4578 | `TransactionDiscarded` | Validation | `EXECABORT` |
-| 4579 | `GroupExists` | Conflict | `BUSYGROUP` |
-| 4580 | `GroupNotFound` | NotFound | `NOGROUP` |
-| 4581 | `KeyExists` | Conflict | `BUSYKEY` |
-| 4582 | `ProtocolUnsupported` | Protocol | `NOPROTO` |
-| 4600 | `RedirectLimitExceeded` | Runtime | more than the allowed redirects |
-| 4601 | `SlotUnassigned` | Runtime | no node serves the slot after a refresh |
-| 4602 | `TopologyUnavailable` | Runtime | no seed or known node answered |
-| 4603 | `KeysSpanSlots` | Validation | a transaction, script or single-slot command with keys in several slots, caught before sending |
-| 4604 | `KeysUnknown` | Runtime | a cluster command whose keys cannot be found |
-| 4605 | `NoReplicaAvailable` | Runtime | read preference `Replica` and none is healthy |
-| 4606 | `ClusterRedirectUnexpected` | Configuration | `MOVED` or `ASK` on a client not configured for cluster |
-| 4630 | `SentinelUnreachable` | Runtime | no Sentinel answered |
-| 4631 | `SentinelMasterUnknown` | NotFound | every Sentinel answered `null` for the service |
-| 4632 | `RoleMismatch` | Runtime | the address never answered the expected `ROLE` |
-| 4650 | `CredentialsUnavailable` | Runtime | the provider failed |
-| 4651 | `ReauthenticationFailed` | Unauthenticated | fresh credentials were refused |
-| 4660 | `ArgumentInvalid` | Validation | an argument refused before sending |
-| 4661 | `CommandNameInvalid` | Validation | an empty or malformed command name |
-| 4662 | `CommandNotAllowed` | Validation | a command the context forbids (blocking in a pipeline, `FLUSHDB` under a prefix, `SUBSCRIBE` through `execute()`) |
-| 4680 | `SubscriptionsLost` | Runtime | resubscription did not complete within its deadline |
-| 4690 | `SessionLockTimedOut` | DeadlineExceeded | the session lock was required and not acquired in time |
+| 4600 | `DsnMalformed` | Configuration | the DSN does not follow §10.2 |
+| 4601 | `DsnSchemeUnsupported` | Configuration | a scheme outside §10.2 |
+| 4602 | `DsnParameterUnknown` | Configuration | a query parameter outside §10.3 |
+| 4603 | `OptionInvalid` | Configuration | an option out of range |
+| 4604 | `OptionsConflict` | Configuration | options that cannot be combined |
+| 4605 | `TlsUnavailable` | Configuration | `rediss` without ext-openssl |
+| 4606 | `PrefixInvalid` | Configuration | a prefix over 256 bytes or with whitespace or control characters |
+| 4607 | `ProfileUnknown` | Configuration | a profile name outside §10.5 |
+| 4608 | `CapabilityMissing` | Configuration | the server lacks a feature the call requires |
+| 4620 | `ConnectionRefused` | Runtime | TCP refused or the socket path is missing |
+| 4621 | `HostUnresolved` | Runtime | DNS failure |
+| 4622 | `ConnectTimedOut` | DeadlineExceeded | connect budget spent |
+| 4623 | `TlsHandshakeFailed` | Runtime | certificate, host name or protocol mismatch |
+| 4624 | `WriteTimedOut` | DeadlineExceeded | the socket did not accept the bytes in time |
+| 4625 | `ReadTimedOut` | DeadlineExceeded | no complete reply in the read budget |
+| 4626 | `ClosedByPeer` | Runtime | EOF while a reply was pending |
+| 4627 | `ConnectionReset` | Runtime | reset or broken pipe |
+| 4628 | `IllegalConnectionState` | Runtime | a transition §6.1 forbids (a defect) |
+| 4629 | `OperationDeadlineExceeded` | DeadlineExceeded | the whole call's budget |
+| 4630 | `ProtectedMode` | Runtime | `DENIED` from a server in protected mode |
+| 4631 | `PoolExhausted` | ResourceExhausted | no connection available in a bounded pool |
+| 4650 | `MalformedFrame` | Protocol | a rule of §4.2 broken |
+| 4651 | `ReplyLimitExceeded` | Protocol | a limit of §4.3 exceeded |
+| 4652 | `UnexpectedReply` | Protocol | a reply of another shape than the command documents |
+| 4653 | `Resp3Unavailable` | Protocol | RESP3 required and the server cannot switch |
+| 4660 | `ServerError` | Runtime | an error reply this table does not map |
+| 4661 | `CommandRejected` | Validation | `ERR` unknown command, wrong number of arguments, syntax error, not an integer or out of range |
+| 4662 | `WrongType` | Conflict | `WRONGTYPE` |
+| 4663 | `NotAuthenticated` | Unauthenticated | `NOAUTH` |
+| 4664 | `WrongCredentials` | Unauthenticated | `WRONGPASS`, `ERR invalid password` |
+| 4665 | `PermissionDenied` | PermissionDenied | `NOPERM` |
+| 4666 | `OutOfMemory` | ResourceExhausted | `OOM` |
+| 4667 | `MaxClientsReached` | ResourceExhausted | `ERR max number of clients reached` |
+| 4668 | `ServerLoading` | Runtime | `LOADING` |
+| 4669 | `ScriptBusy` | Runtime | `BUSY` |
+| 4670 | `ReadOnlyReplica` | Runtime | `READONLY` |
+| 4671 | `MasterDown` | Runtime | `MASTERDOWN` |
+| 4672 | `ClusterDown` | Runtime | `CLUSTERDOWN` |
+| 4673 | `TryAgain` | Runtime | `TRYAGAIN` |
+| 4674 | `CrossSlot` | Validation | `CROSSSLOT` from the server |
+| 4675 | `PersistenceFailed` | Runtime | `MISCONF` |
+| 4676 | `NotEnoughReplicas` | Runtime | `NOREPLICAS` |
+| 4677 | `ScriptNotFound` | NotFound | `NOSCRIPT` outside the script helper |
+| 4678 | `TransactionDiscarded` | Validation | `EXECABORT` |
+| 4679 | `GroupExists` | Conflict | `BUSYGROUP` |
+| 4680 | `GroupNotFound` | NotFound | `NOGROUP` |
+| 4681 | `KeyExists` | Conflict | `BUSYKEY` |
+| 4682 | `ProtocolUnsupported` | Protocol | `NOPROTO` |
+| 4700 | `RedirectLimitExceeded` | Runtime | more than the allowed redirects |
+| 4701 | `SlotUnassigned` | Runtime | no node serves the slot after a refresh |
+| 4702 | `TopologyUnavailable` | Runtime | no seed or known node answered |
+| 4703 | `KeysSpanSlots` | Validation | a transaction, script or single-slot command with keys in several slots, caught before sending |
+| 4704 | `KeysUnknown` | Runtime | a cluster command whose keys cannot be found |
+| 4705 | `NoReplicaAvailable` | Runtime | read preference `Replica` and none is healthy |
+| 4706 | `ClusterRedirectUnexpected` | Configuration | `MOVED` or `ASK` on a client not configured for cluster |
+| 4730 | `SentinelUnreachable` | Runtime | no Sentinel answered |
+| 4731 | `SentinelMasterUnknown` | NotFound | every Sentinel answered `null` for the service |
+| 4732 | `RoleMismatch` | Runtime | the address never answered the expected `ROLE` |
+| 4750 | `CredentialsUnavailable` | Runtime | the provider failed |
+| 4751 | `ReauthenticationFailed` | Unauthenticated | fresh credentials were refused |
+| 4760 | `ArgumentInvalid` | Validation | an argument refused before sending |
+| 4761 | `CommandNameInvalid` | Validation | an empty or malformed command name |
+| 4762 | `CommandNotAllowed` | Validation | a command the context forbids (blocking in a pipeline, `FLUSHDB` under a prefix, `SUBSCRIBE` through `execute()`) |
+| 4780 | `SubscriptionsLost` | Runtime | resubscription did not complete within its deadline |
+| 4790 | `SessionLockTimedOut` | DeadlineExceeded | the session lock was required and not acquired in time |
 
-4583–4599, 4607–4629, 4633–4649, 4652–4659, 4663–4679, 4681–4689 and
-4691–4699 are reserved.
+4683–4699, 4707–4729, 4733–4749, 4752–4759, 4763–4779, 4781–4789 and
+4791–4799 are reserved.
 
 ### 9.2 Mapping server errors
 
@@ -623,7 +648,7 @@ portable form writes the username before the password).
 `zone`, `persistent` (`0`, `1`), `db` (Unix sockets only), `tls_ca_file`,
 `tls_cert_file`, `tls_key_file`, `tls_min_version` (`1.2`, `1.3`),
 `tls_verify` (`full`, `none`), `sentinel_username`, `sentinel_password`,
-`profile`. Any other parameter is RD_4502.
+`profile`. Any other parameter is RD_4602.
 
 ### 10.4 Redaction
 
@@ -729,7 +754,7 @@ writes through `updateTimestamp`; cluster-safe hash tags per session.
 Applied to every key position the catalog or `COMMAND INFO` gives, including
 script `KEYS`; stripped from keys in replies; `SCAN MATCH` escaped; channels
 only when configured; `FLUSHDB`, `FLUSHALL`, `DBSIZE`, `KEYS`, `RANDOMKEY`
-refused under a prefix (RD_4662).
+refused under a prefix (RD_4762).
 
 ## 14. Ecosystem interface points
 
@@ -757,11 +782,11 @@ servers, **F** failover (a server is killed or reconfigured during the test).
 
 | ID | Scenario | Expected behaviour | Evidence | Test |
 | --- | --- | --- | --- | --- |
-| S01 | read timeout while a reply is pending | RD_4525 with node, command, elapsed, limit and bytes read; connection poisoned | phpredis #70, #1543 | U, I |
-| S02 | server closes the socket mid-reply | RD_4526, execution `Unknown`; read-only commands retried | predis #32, #33 | U |
-| S03 | connection refused, host not resolved | RD_4520 or RD_4521, execution `NotSent`, retried | redis.io error handling | U, I |
-| S04 | server in protected mode answers `DENIED` | RD_4530 with the server's advice | redis.io `DENIED` | U |
-| S05 | wrong password | RD_4564 at handshake, no protocol fallback | RESP3 spec, `HELLO` | U, I |
+| S01 | read timeout while a reply is pending | RD_4625 with node, command, elapsed, limit and bytes read; connection poisoned | phpredis #70, #1543 | U, I |
+| S02 | server closes the socket mid-reply | RD_4626, execution `Unknown`; read-only commands retried | predis #32, #33 | U |
+| S03 | connection refused, host not resolved | RD_4620 or RD_4621, execution `NotSent`, retried | redis.io error handling | U, I |
+| S04 | server in protected mode answers `DENIED` | RD_4630 with the server's advice | redis.io `DENIED` | U |
+| S05 | wrong password | RD_4664 at handshake, no protocol fallback | RESP3 spec, `HELLO` | U, I |
 | S06 | persistent connection reused after a failed request | `RESET` and handshake replay; no stale reply read | predis #1629; phpredis #1222 | U, I |
 | S07 | value with CR and LF inside a pipelined argument | sent as data; one command per command | CVE-2026-84372 | U |
 | S08 | `fork()` after connecting | the child abandons the inherited connection and opens its own; the parent's keeps working | phpredis #474, #2491 | I |
@@ -772,7 +797,7 @@ servers, **F** failover (a server is killed or reconfigured during the test).
 | S13 | cluster primary killed | `MOVED`/refused connection, map refreshed, writes resume | phpredis #2620, #2202 | F |
 | S14 | resharding in progress | `ASK` followed with `ASKING`; `TRYAGAIN` retried with back-off | cluster spec | U, I |
 | S15 | `MOVED` with an empty endpoint | same host, new port | cluster spec | U |
-| S16 | unassigned slot | one refresh, then RD_4601 | cluster spec | U |
+| S16 | unassigned slot | one refresh, then RD_4701 | cluster spec | U |
 | S17 | primary restarted, still loading | `LOADING` retried with back-off within the deadline | amphp #67 | U, I |
 | S18 | reads with `PreferReplica` and no replica | falls back to the primary with an event | ADR-013 | U |
 | S19 | `PreferSameZone` on Valkey 9.1+ | reads go to replicas in the client's zone | Valkey 9.1 `CLUSTER SHARDS` | I |
@@ -789,19 +814,22 @@ servers, **F** failover (a server is killed or reconfigured during the test).
 | S30 | parallel requests of one session | readers never wait; writers follow the mode | magento2 #34758 | I |
 | S31 | missing key | `null`, never `false` | Laravel false/null | U, I |
 | S32 | the same call on RESP2 and RESP3 | the same PHP value | ADR-015 | I |
-| S33 | reply larger than the bulk limit | RD_4551 before buffering the payload | ADR-005 | U |
+| S33 | reply larger than the bulk limit | RD_4651 before buffering the payload | ADR-005 | U |
 | S34 | token expires on a live connection | `AUTH` with a fresh token, no reconnect | ADR-016 | U, I |
 | S35 | `BLPOP 30` with a 2 s read timeout | waits 30 s plus the read budget; a dead node still fails in 2 s for other commands | predis #32 | I |
 | S36 | a command added in a new server release | usable through the regenerated catalog and its builder | ADR-026 | U |
 
 ## 16. Verification
 
-- Suites `tests/Unit`, `tests/Integration`, `tests/Conformance`,
-  `tests/Property` (ADR-025); every scenario of §15 names its tests in the
-  test docblock (`@covers-scenario S13`), and a conformance test fails when a
-  scenario has none.
-- Server matrix from local binaries started by `tools/servers.sh`; skips are
-  reported by name.
+- Suites `tests/Unit`, `tests/Integration` and `tests/Conformance`
+  (ADR-025); property-style cases (every split of a frame) live in the unit
+  suite. From the milestone that delivers a scenario of §15 on, its tests
+  name it in their docblock (`Scenario S33.`), and the conformance suite
+  fails when a delivered scenario has none (M1: S07, S33).
+- The integration suite runs against the servers `REDIS_ENDPOINT` and
+  `VALKEY_ENDPOINT` name; CI builds the pinned tags of Redis and Valkey from
+  source, with the commit checked. Skips are reported by name, and the
+  catalog comparison runs only on the exact versions the catalog describes.
 - Mutation score ≥ 80% (Infection), coverage ≥ 90% for `Core`, ≥ 80% overall.
 - Instruction-count gate for parser, encoder, slot calculation and a
   1,000-command pipeline (Spec §13.4).

@@ -49,7 +49,7 @@ have read-only variants since Redis 7.0 (`EVAL_RO`, `EVALSHA_RO`, `FCALL_RO`).
   behave like `PreferReplica` and say so once through an event.
 - Replica connections send `READONLY` during the handshake (cluster) and are
   verified with `ROLE` (Sentinel).
-- `Replica` with no healthy replica fails with RD_4605; `PreferReplica` falls
+- `Replica` with no healthy replica fails with RD_4705; `PreferReplica` falls
   back to the primary and dispatches `ReadFellBackToPrimary`.
 - **Durability per operation.** A write may ask for `WAIT numreplicas
   timeout` or `WAITAOF` (7.2+) right after it, in the same round trip; the

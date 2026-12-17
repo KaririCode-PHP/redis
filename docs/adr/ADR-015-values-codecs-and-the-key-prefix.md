@@ -51,12 +51,12 @@ client migration into a data migration:
   covers every command the catalog or `COMMAND INFO` knows, module commands
   and script `KEYS` included; keys in replies (`SCAN`, `BLPOP`, `XREAD`,
   `KEYS`) are stripped, and a key outside the prefix in a reply is reported
-  as an unexpected reply (RD_4552). `SCAN MATCH` patterns have their glob
+  as an unexpected reply (RD_4652). `SCAN MATCH` patterns have their glob
   characters escaped in the prefix. Channel names take the prefix only when
   configured, because channels are not keys. `FLUSHDB`, `FLUSHALL`, `DBSIZE`,
   `KEYS *` and `RANDOMKEY` reach beyond any prefix and are refused under one
-  (RD_4662). A prefix is at most 256 bytes and holds no whitespace or control
-  characters (RD_4506).
+  (RD_4762). A prefix is at most 256 bytes and holds no whitespace or control
+  characters (RD_4606).
 - **One shape per command**, whatever the transport or protocol: the typed
   decoders (ADR-026) define it, and the conformance suite runs every typed
   command against RESP2 and RESP3 and compares.

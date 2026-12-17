@@ -12,6 +12,12 @@ the client does, and read an ADR when you need to know why.
   security, observability, modules, ecosystem interface points, scenario
   catalog, verification, compatibility and milestones.
 
+## Quality record
+
+- [QD-V462-COMPLIANCE](quality/QD-V462-COMPLIANCE.md): the gates of
+  milestone M1, the end-to-end runs against Redis 8.12.2 and Valkey 9.2.2,
+  the equivalent mutants and the defects the official sources revealed.
+
 ## Architecture decision records
 
 | ADR | Decision |

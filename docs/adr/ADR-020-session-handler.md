@@ -56,7 +56,7 @@ locks lets parallel writers overwrite each other.
   fallback, by its TTL; a lock whose owner died expires instead of blocking
   the session until manual cleanup. A wait that exceeds its bound returns
   `SessionLock::gaveUp()` and the request proceeds read-only (logged), or
-  fails with RD_4690 when configured to require the lock.
+  fails with RD_4790 when configured to require the lock.
 - **Lazy writes.** An unchanged session only refreshes its TTL
   (`updateTimestamp`), so most requests send one `EXPIRE`, not a full write.
 - **Values pass through a codec** (ADR-015) only if configured; by default

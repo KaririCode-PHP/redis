@@ -50,10 +50,10 @@ client handoffs (redis.io "Smart client handoffs").
   `BLOCKING` in Redis 8.12.2; Valkey 9.2.2 flags 12 of them). A block time of 0
   (wait forever) is allowed only when the caller passes an operation deadline
   of `Deadline::none()` explicitly; otherwise it is refused before sending
-  (RD_4660). The extractor per command is generated from the argument schema
+  (RD_4760). The extractor per command is generated from the argument schema
   and covered by tests.
 - **No blocking commands inside pipelines or transactions by default**: they
-  would hold the other replies; the pipeline builder refuses them (RD_4662)
+  would hold the other replies; the pipeline builder refuses them (RD_4762)
   unless the caller opts in for that batch.
 - **On expiry**, the exception says which budget expired, the phase, the time
   elapsed, the limit and the bytes received (ADR-007); the connection is

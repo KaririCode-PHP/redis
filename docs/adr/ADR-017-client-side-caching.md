@@ -42,7 +42,7 @@ worker.
   capacity (entries and bytes), a maximum TTL (60 s by default) and a mode:
   `Default` (track what this connection reads) or `OptIn` (only reads through
   `$cache->get()`), with optional `BCAST` prefixes. Without RESP3 the option
-  is a configuration error (RD_4504).
+  is a configuration error (RD_4604).
 - **Same connection, no `REDIRECT`.** Invalidations arrive on the connection
   that read the key, so there is no window between two connections (the race
   the reference describes for the two-connection mode).

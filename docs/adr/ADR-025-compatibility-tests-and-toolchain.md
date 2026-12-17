@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0
+Accepted — design baseline for 1.0.0; amended 2026-12-16 (milestone M1)
 
 ## Date
 
@@ -77,6 +77,23 @@ existing test.
   calculation and a pipeline of 1,000 commands, gated by instruction counts
   (§13.4); any speed comparison with another client is a ratio of times from
   one run, with its method.
+
+Amended 2026-12-16 (milestone M1):
+
+- Three suites, not four. The property-style cases (every split of a frame,
+  the malformed frames of ADR-005, slot calculation against the
+  specification's vectors) live in `Unit`, as SPEC-001 §16 records.
+- Live servers instead of recordings. The integration suite compares the
+  parser with `DEBUG PROTOCOL`, key extraction with `COMMAND GETKEYS` and
+  the catalog with `COMMAND`, on servers built from the pinned tags, so a
+  server change shows up in the next run instead of hiding behind a fixture.
+  It reads the servers from `REDIS_ENDPOINT` and `VALKEY_ENDPOINT` and skips,
+  naming the variable, when one is unset; CI builds both from source with
+  the commit checked, and CONTRIBUTING shows the same build, so there is no
+  `tools/servers.sh`.
+- The `pre-push` hook is installed by each contributor (CONTRIBUTING), not
+  committed: CI runs the same gate, but its checks are not required while
+  the organization's Actions minutes are limited.
 
 ## Consequences
 

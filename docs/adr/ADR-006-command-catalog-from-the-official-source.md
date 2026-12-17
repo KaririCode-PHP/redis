@@ -62,7 +62,7 @@ generated from `src/commands/*.json`, which the server repository ships.
   newer server) is resolved once per server version with `COMMAND INFO` and
   cached for the process; when `COMMAND` itself is unavailable (renamed or
   denied by ACL, as some managed services do), the caller marks keys with
-  `Key` and routing uses those marks (RD_4604 when neither is available in a
+  `Key` and routing uses those marks (RD_4704 when neither is available in a
   cluster).
 - **Hash slots** use CRC16-CCITT (XMODEM) of the key, or of the hash tag (the
   bytes between the first `{` and the first `}` after it, when non-empty),

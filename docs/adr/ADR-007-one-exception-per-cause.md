@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0
+Accepted — design baseline for 1.0.0; amended 2026-12-16 (the block)
 
 ## Date
 
@@ -41,9 +41,9 @@ block (`kariricode/exception` CODE-BLOCKS.md).
 
 ## Decision
 
-- The package claims the block **RD 4500–4699** in `kariricode/exception`
+- The package claims the block **RD 4600–4799** in `kariricode/exception`
   CODE-BLOCKS.md before its first coded release; messages open with
-  `[RD_45NN]`. SPEC-001 §9 lists every code.
+  `[RD_NNNN]`. SPEC-001 §9 lists every code.
 - **One code per cause, one exception class per kind of cause**, on the
   family bases of kariricode/exception, with a named constructor per code
   (the pattern of kariricode/nosql), so a caller can catch a kind
@@ -79,6 +79,12 @@ block (`kariricode/exception` CODE-BLOCKS.md).
 - **Errors as values.** Inside `EXEC` results and pipelines an error reply is
   a `Reply\ErrorReply` at its position (ADR-004); the caller asks the result
   for it, nothing is thrown for one failed element.
+
+Amended 2026-12-16: the block was 4500–4699 until kariricode/rest-api
+claimed 4500–4599 in the registry (kariricode/exception 2.1.10) before this
+package did. Under rule 3 of CODE-BLOCKS.md the package takes the lowest free
+block that fits, 4600–4799, and every code moves by +100, so the layout of
+SPEC-001 §9.1 is unchanged. No code had been released.
 
 ## Consequences
 

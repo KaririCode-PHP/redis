@@ -1,26 +1,306 @@
 # KaririCode Redis
 
-A Redis and Valkey client for PHP 8.4, written from the official protocol
-specification and the official command metadata, part of the
-[KaririCode Framework](https://kariricode.org).
+[![CI](https://github.com/KaririCode-PHP/redis/actions/workflows/ci.yml/badge.svg)](https://github.com/KaririCode-PHP/redis/actions/workflows/ci.yml)
+[![PHP](https://img.shields.io/badge/PHP-%5E8.4-777BB4)](composer.json)
+[![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+[![ARFA](https://img.shields.io/badge/ARFA-1.3%20level%201-blue)](#conformance)
+[![ASVS](https://img.shields.io/badge/ASVS-5.0%20level%202-blue)](SECURITY.md)
 
-> **Status: design.** No release yet. The architecture decisions and the
-> specification are being written first, in [`docs/`](docs/), and the code
-> follows them in pull requests. Do not depend on this package until a tagged
-> release appears.
+Redis and Valkey client for PHP 8.4, built from the official RESP specification and command metadata.
 
-## Why another client
+## Contents
+
+- [Status](#status)
+- [Overview](#overview)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Protocol](#protocol)
+- [Command catalog](#command-catalog)
+- [Keys and slots](#keys-and-slots)
+- [Limits](#limits)
+- [Architecture](#architecture)
+- [Ecosystem](#ecosystem)
+- [Errors](#errors)
+- [Conformance](#conformance)
+- [Compatibility](#compatibility)
+- [Development](#development)
+- [Documentation](#documentation)
+- [Security](#security)
+- [Contributing](#contributing)
+- [Changelog](#changelog)
+- [License](#license)
+
+## Status
+
+No release yet. The design is in [`docs/`](docs/): the client
+specification (SPEC-001) and 26 decision records. The code follows its
+milestones (SPEC-001 §18), one pull request each. Milestone M1 is in this
+branch: the protocol, the command catalog, key extraction, hash slots and
+the error table. There is no connection yet: that is M2. Do not depend on
+this package until a tagged release appears.
+
+## Overview
 
 Three studies of the PHP clients that exist today (Predis, phpredis, Relay,
 Valkey GLIDE for PHP, amphp/redis, clue/reactphp-redis and Credis) found the
 same gaps: errors that do not say what failed, connections reused in an
-unknown state, failover that does not recover in long-running workers, Redis
-Cluster that refuses commands the client does not know, minor releases that
-change behaviour, and server features (RESP3, client-side caching, command
-metadata, compare-and-set without Lua) that no PHP client uses. This package
-is designed around those findings; each decision records the evidence it
-answers.
+unknown state, failover that does not recover in long-running workers,
+Redis Cluster that refuses commands the client does not know, minor
+releases that change behaviour, and server features (RESP3, client-side
+caching, command metadata, compare-and-set without Lua) that no PHP client
+uses.
+
+This package answers them from the official sources first: the RESP2 and
+RESP3 specifications, the documentation on redis.io, and the command
+metadata of Redis and Valkey at pinned tags. Other clients are read as prior
+art, never as the reference (ADR-001). Each decision record names the
+evidence it answers.
+
+## Features
+
+What milestone M1 delivers:
+
+- **A strict, bounded, incremental parser** for every RESP2 and RESP3 type,
+  streamed strings and aggregates included, fed any split of the bytes.
+  Attributes are set aside from the value and pushes are told from replies.
+  Every header is checked against a limit before its payload is buffered.
+- **An encoder that cannot inject**: commands are arrays of bulk strings,
+  floats are written in the shortest decimal that reads back the same,
+  whatever the locale, and NaN is refused.
+- **A command catalog generated from the official metadata** of Redis
+  8.12.2 and Valkey 9.2.2: arity, flags, key specifications, cluster tips,
+  first version and deprecation of 516 commands and subcommands, one table
+  per family. The generator records the commit and a SHA-256 of what it read.
+- **Key extraction as the server does it**: every begin search and find
+  rule of the key specifications, and native extractors for the seven
+  commands whose specifications the server marks incomplete. The results
+  are checked against `COMMAND GETKEYS` of both servers.
+- **Hash slots** with hash tags, as the cluster specification defines them.
+- **Coded exceptions** in block RD 4600–4799, on kariricode/exception's
+  family bases, with messages that name the cause and the remedy.
+
+## Requirements
+
+- PHP ^8.4
+- [kariricode/contract](https://github.com/KaririCode-PHP/contract) ^2.16
+  and [kariricode/exception](https://github.com/KaririCode-PHP/exception)
+  ^2.1.11
+- ext-openssl, suggested, for TLS connections once they exist (M2)
+
+## Installation
+
+The package is not on Packagist yet. Add the repository, then require the
+development branch:
+
+```bash
+composer config repositories.kariricode-redis vcs https://github.com/KaririCode-PHP/redis
+composer require kariricode/redis:1.x-dev
+```
+
+## Usage
+
+The M1 layers work without a server: encode a command, read the server's
+bytes, find the keys of a call and the slot that serves them.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Catalog\HashSlot;
+use KaririCode\Redis\Core\Catalog\KeyExtractor;
+use KaririCode\Redis\Core\Protocol\Encoder;
+use KaririCode\Redis\Core\Protocol\Parser;
+use KaririCode\Redis\Enum\ServerFamily;
+use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Reply\Map;
+
+// What a connection writes: one RESP array of bulk strings.
+$bytes = (new Encoder())->encode(Command::of('zadd', 'board', 1.5, 'ana'));
+assert($bytes === "*4\r\n\$4\r\nZADD\r\n\$5\r\nboard\r\n\$3\r\n1.5\r\n\$3\r\nana\r\n");
+
+// What a connection reads, in any split: a RESP3 map, then a push.
+$parser = new Parser();
+$parser->feed("%2\r\n+server\r\n+valkey\r\n+proto\r\n:3\r\n>3\r\n+mes");
+$hello = $parser->next()?->value;
+assert($hello instanceof Map && ServerFamily::fromHello($hello->get('server')) === ServerFamily::Valkey);
+assert($parser->next() === null);
+$parser->feed("sage\r\n+news\r\n+hi\r\n");
+assert($parser->next()?->isPush() === true);
+
+// The keys of a call, as COMMAND GETKEYS reports them, and their slots.
+$argv = ['MSETEX', '2', '{user:1}:name', 'Ana', '{user:1}:city', 'Crato', 'EX', '60'];
+$spec = (new CommandCatalog())->resolve($argv, ServerFamily::Redis);
+$keys = (new KeyExtractor())->extract($spec, $argv)->names($argv);
+assert($keys === ['{user:1}:name', '{user:1}:city']);
+assert(HashSlot::of($keys[0]) === HashSlot::of($keys[1]));
+
+echo 'M1 works: ', count($keys), " keys in slot ", HashSlot::of($keys[0]), "\n";
+```
+
+## Protocol
+
+`Parser` reads what a connection receives: `feed()` appends bytes in
+order, and `next()` returns the next complete `Frame`, or null while the
+bytes end inside one. It never reads a socket (ADR-003). Values follow the
+reply model of SPEC-001 §4.4: numbers are `int`, doubles `float` (`INF`,
+`NAN` included), maps `Reply\Map` with keys of any type in the server's
+order, big numbers `Reply\BigNumber`, errors inside aggregates
+`Reply\ErrorReply`.
+
+Every frame is checked against the grammar, and a malformed one raises
+`ProtocolViolationException` (RD_4650) with its absolute byte offset; the
+connection that owns the parser is then discarded (ADR-008). Every header
+is checked against a limit before its payload is buffered (RD_4651):
+
+| Limit | Default | `ParserLimits` argument |
+| --- | --- | --- |
+| bulk string, verbatim string, blob error, streamed string total | 512 MB | `bulkBytes` |
+| simple string, error, number, double and big number line | 64 KB | `lineBytes` |
+| aggregate elements (map pairs count twice) | 16,777,216 | `aggregateElements` |
+| nesting depth | 64 | `depth` |
+
+`Encoder` writes `Command` values: the name is checked (letters, digits,
+dots, underscores and hyphens, starting with a letter), every argument is a
+bulk string, so a value with CRLF in it stays a value (ADR-005).
+
+## Command catalog
+
+`CommandCatalog` describes each command and subcommand as the official
+metadata does (`src/commands/*.json` of Redis 8.12.2 and Valkey 9.2.2):
+arity, flags, key specifications, the `request_policy` and
+`response_policy` tips, nondeterministic output, the first version and the
+deprecation. The families differ (65 commands only in Redis, 36 only in
+Valkey, and options such as `SET IFEQ`), so each has its own table.
+
+The table is generated: `tools/catalog/fetch.sh` checks out the pinned tags
+and `composer catalog` regenerates `src/Core/Catalog/Generated/CommandTable.php`,
+recording the commit and a SHA-256 of the files it read. Only functional
+facts are committed, never the text of the sources (ADR-006). The
+conformance suite fails when the committed table differs from what the
+pinned sources give, and the integration suite compares it with the
+`COMMAND` reply of the pinned servers.
+
+## Keys and slots
+
+`KeyExtractor` finds the keys of a call the way `getKeysFromCommandWithSpecs()`
+in the server does: from the key specifications (`index` and `keyword`
+begin searches, `range` and `keynum` find rules), and from native
+extractors for `SORT`, `SORT_RO`, `MIGRATE`, `XREAD`, `XREADGROUP`,
+`GEORADIUS`, `GEORADIUSBYMEMBER` and Valkey's conditional `EXEC`, whose
+specifications the server marks incomplete or unknown. A specification that
+does not fit the call drops every key, as in the server. `KeyPositions`
+keeps the keys, the `NOT_KEY` arguments that only decide the slot (the
+shard channel of `SPUBLISH`) and the `SORT` patterns apart.
+
+`HashSlot::of()` gives the slot of a key, 0 to 16383: CRC16 XMODEM of the
+key or of its hash tag, the part between the first `{` and the next `}` when
+that part is not empty.
+
+## Limits
+
+- No connection, transport, router or client yet: those are milestones M2
+  to M7 (SPEC-001 §18). Until M2, the package cannot talk to a server.
+- The catalog describes the pinned versions. A command a newer server adds
+  is unknown until the table is regenerated; a module command is unknown
+  too, and its keys must be marked with `Key` (ADR-006).
+- Key extraction matches the server for every call the server accepts. For
+  calls it refuses, the server sometimes reads a key count leniently
+  (`atoi`) where this package reads none; the server refuses those calls
+  anyway (SPEC-001 §5.3).
+- The parser accepts streamed aggregates only for arrays, sets and maps, as
+  RESP3 defines them; no server sends streamed replies today.
+
+## Architecture
+
+The core is pure PHP and sans-I/O (ADR-002, ADR-003): the protocol, the
+catalog and key extraction compute; only the transports of M2 will touch
+sockets. The layers and the namespace of each part are in SPEC-001 §3.
+
+| Layer | Namespace | M1 |
+| --- | --- | --- |
+| Values | `ValueObject`, `Enum`, `Configuration` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` |
+| Protocol | `Core\Protocol` | `Encoder`, `Parser` |
+| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` |
+| Errors | `Exception` | `RedisCode` and three exception classes |
+
+## Ecosystem
+
+The client is meant to sit under the KaririCode packages that store data in
+Redis today through kariricode/nosql's connection: cache, queue,
+rate-limiter, circuit-breaker, tenancy and observability. ADR-024 lists each
+interface point and the pull requests those packages will need; they come
+after 1.0.
+
+## Errors
+
+Every exception implements `KaririCode\Redis\Exception\RedisException`,
+carries a `RedisCode` from block RD 4600–4799, and extends a
+kariricode/exception base, so callers can catch a kariricode/contract family
+(SPEC-001 §9). The messages never contain values or credentials.
+
+| Exception | Family | Codes in M1 |
+| --- | --- | --- |
+| `ProtocolViolationException` | Protocol | RD_4650 malformed frame, RD_4651 reply limit, RD_4652 unexpected reply, RD_4653 RESP3 unavailable |
+| `ArgumentException` | Validation | RD_4760 invalid argument, RD_4761 invalid command name, RD_4762 command not allowed |
+| `ConfigurationException` | Configuration | RD_4603 option out of range |
+
+The full table of codes, with the milestone that raises each, is SPEC-001
+§9.1.
+
+## Conformance
+
+KaririCode Specification 4.6.2, ARFA 1.3 level 1 and OWASP ASVS 5.0 level 2,
+as `extra.kariricode` in `composer.json` declares. The conformance suite
+checks the rules it can measure (`tests/Conformance`),
+[SECURITY.md](SECURITY.md) maps the ASVS requirements to tests, and
+[QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) records the gates
+of milestone M1.
+
+## Compatibility
+
+Before 1.0.0 nothing is promised. From 1.0.0, a minor or patch release keeps
+every `@api` type and its behaviour; `@experimental` and `@internal` types
+may change in any release; message texts, performance and the generated
+table's layout are never covered (ADR-025, Spec §32.3).
+
+## Development
+
+The tools come from [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit)
+(`kcode`), which installs the toolchain pinned in `devkit.php`.
+
+| Script | Runs |
+| --- | --- |
+| `composer check` | style, PHPStan, Psalm, complexity, the suites, mutation testing |
+| `composer test` | the unit, integration and conformance suites |
+| `composer test-integration` | the suite against the servers `REDIS_ENDPOINT` and `VALKEY_ENDPOINT` name |
+| `composer catalog` | the catalog, from the checkouts `tools/catalog/fetch.sh` makes |
+| `composer security` | manifest validation, audit of both locks, secret scan |
+| `composer sbom` | a CycloneDX 1.5 document |
+
+## Documentation
+
+[`docs/`](docs/README.md) holds the client specification and the decision
+records.
+
+## Security
+
+Report vulnerabilities privately, as [SECURITY.md](SECURITY.md) describes.
+The threat model and the controls of each layer are there too.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Ask in the
+[issues](https://github.com/KaririCode-PHP/redis/issues); a pull request is
+merged when `composer check` passes.
+
+## Changelog
+
+See [CHANGELOG.md](CHANGELOG.md).
 
 ## License
 
-[MIT](LICENSE) © Walmir Silva / KaririCode Framework.
+[MIT](https://github.com/KaririCode-PHP/devkit/blob/main/LICENSE) © Walmir Silva / KaririCode Framework
