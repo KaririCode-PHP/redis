@@ -89,8 +89,8 @@ block (`kariricode/exception` CODE-BLOCKS.md).
 
 ### Negative
 
-- About 60 exception classes; each is small and generated from the code
-  table to keep codes, families and messages in one place.
+- One exception class per code of SPEC-001 §9 (about 70); each is small,
+  and a conformance test keeps codes, families and messages in one table.
 
 ## Alternatives Considered
 

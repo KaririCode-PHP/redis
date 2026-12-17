@@ -52,10 +52,11 @@ string or nest aggregates without end.
   the RESP3 specification (plus the NaN spellings servers before 7.2 send),
   `#t`/`#f` booleans, the `fmt:` prefix of verbatim strings. Anything else is
   RD_4550 with the offset and the expected token.
-- **Limits** (configurable, with these defaults): bulk length 512 MB, line
-  length 64 KB for simple strings and errors, aggregate length 2^31 − 1
-  elements, nesting depth 128, buffered bytes per connection 1 GB. Exceeding
-  one raises RD_4551 before allocating the announced size.
+- **Limits** (configurable, with these defaults): bulk length 512 MB (the
+  server's own `proto-max-bulk-len` default), line length 64 KB for simple
+  strings, errors, numbers and doubles, aggregate length 16,777,216 elements,
+  nesting depth 64. A frame announcing more than a limit raises RD_4551 as
+  soon as its header is read, before any of its payload is buffered.
 - **After a protocol error the connection is poisoned** (ADR-008): the stream
   position is unknown, so no later reply can be trusted.
 - **Verification.** Property-based tests round-trip generated values through

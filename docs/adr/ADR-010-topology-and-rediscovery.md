@@ -73,7 +73,7 @@ study:
 
   | Signal | Standalone | Sentinel | Cluster |
   | --- | --- | --- | --- |
-  | `READONLY` on a node used as primary | surface (RD_4579) | resolve the master again, retry | refresh the map, retry |
+  | `READONLY` on a node used as primary | surface (RD_4570) | resolve the master again, retry | refresh the map, retry |
   | `LOADING` or `MASTERDOWN` on the primary | back off, retry | resolve again | refresh |
   | connection refused or reset by a known node | reconnect | resolve again | refresh |
   | `MOVED` | n/a | n/a | update the slot, refresh |
