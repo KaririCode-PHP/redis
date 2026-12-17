@@ -21,7 +21,7 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Example:
  *     new ParserLimits(depth: 0); // throws InvalidOptionException
  *
- * References: ADR-007; ADR-016; SPEC-001 §9.1, §10.
+ * References: ADR-007; ADR-016; ADR-027; SPEC-001 §9.1, §10.
  *
  * @api
  */

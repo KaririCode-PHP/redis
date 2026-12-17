@@ -4,12 +4,17 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Exception;
 
-use KaririCode\Exception\ValidationException;
+use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
 
 /**
  * RD_4760: an argument refused before the command was sent, because the
  * server could not read it or would read it as something else. The rejected
  * value is never repeated (E-047).
+ *
+ * A mistake of the calling code, which only a change of that code fixes:
+ * the Configuration family, as the ecosystem's misuse exceptions (ADR-027).
+ * An edge answers it with its generic text, so the command's name never
+ * reaches the application's caller.
  *
  * Preconditions: built only through the named constructors, at the line that
  * checked the argument. The command name in the text is the canonical name
@@ -22,11 +27,11 @@ use KaririCode\Exception\ValidationException;
  * Example:
  *     Command::of('INCRBYFLOAT', 'counter', NAN); // throws ArgumentRefusedException
  *
- * References: ADR-007; SPEC-001 §4.1, §9.1.
+ * References: ADR-007; ADR-027; SPEC-001 §4.1, §9.1.
  *
  * @api
  */
-final class ArgumentRefusedException extends ValidationException implements RedisException
+final class ArgumentRefusedException extends ConfigurationFailure implements RedisException
 {
     private function __construct(string $rule)
     {

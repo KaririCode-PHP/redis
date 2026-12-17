@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Exception;
 
-use KaririCode\Exception\ProtocolException;
+use KaririCode\Exception\RuntimeException as RuntimeFailure;
 
 /**
  * RD_4651: a reply announced more than a limit of `ParserLimits` allows.
  * The parser refuses it before it buffers the payload, so a misbehaving or
  * hostile server cannot exhaust the process's memory (ADR-005). Each named
  * constructor is one limit; the announced size is never repeated (E-047).
+ *
+ * A reply the client cannot take is the server's fault as seen by the
+ * application's caller: the Runtime family (ADR-027). An edge answers it
+ * with its generic text, so the limit and the class it names stay in the
+ * logs.
  *
  * Preconditions: built only through the named constructors, at the line that
  * found the excess. `$maximum` is the limit that applied.
@@ -26,11 +31,11 @@ use KaririCode\Exception\ProtocolException;
  *         $e->maximum; // raise ParserLimits if the reply is expected
  *     }
  *
- * References: ADR-005; ADR-007; SPEC-001 §4.3, §9.1.
+ * References: ADR-005; ADR-007; ADR-027; SPEC-001 §4.3, §9.1.
  *
  * @api
  */
-final class ReplyLimitExceededException extends ProtocolException implements RedisException
+final class ReplyLimitExceededException extends RuntimeFailure implements RedisException
 {
     /** The limit the reply went past. */
     public readonly int $maximum;

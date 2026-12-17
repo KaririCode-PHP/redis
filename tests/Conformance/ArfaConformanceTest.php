@@ -15,6 +15,7 @@ use KaririCode\Contract\Exception\ResourceExhausted;
 use KaririCode\Contract\Exception\Runtime;
 use KaririCode\Contract\Exception\Unauthenticated;
 use KaririCode\Contract\Exception\Validation;
+use KaririCode\Exception\Category;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use PhpParser\Node;
@@ -549,6 +550,39 @@ final class ArfaConformanceTest extends TestCase
         self::assertSame(count(self::EXCEPTIONS), $checked);
     }
 
+    /**
+     * Specification ADR-001: the family is the answer every edge gives, read
+     * by kariricode/exception's `Category::of()`. To the application, Redis
+     * is a dependency, so no exception of the package may read as a fault of
+     * the application's caller: an edge would answer a 4xx and show the
+     * message, and a circuit breaker would not count the failure (ADR-027).
+     * Every named constructor is built, so a new one is checked from its
+     * first line.
+     */
+    #[Test]
+    public function noExceptionIsAFaultOfTheCaller(): void
+    {
+        $built = 0;
+
+        foreach (self::EXCEPTIONS as $exception) {
+            $type = self::reflect('Exception/' . $exception . '.php');
+
+            foreach ($type->getMethods() as $method) {
+                if (!$method->isStatic() || !$method->isPublic() || $method->getDeclaringClass()->getName() !== $type->getName()) {
+                    continue;
+                }
+
+                $failure = $method->invokeArgs(null, array_map(self::sample(...), $method->getParameters()));
+                self::assertInstanceOf(\Throwable::class, $failure);
+                $category = Category::of($failure);
+                self::assertFalse($category->isClientFault(), $exception . '::' . $method->getName() . ' reads as ' . $category->value);
+                ++$built;
+            }
+        }
+
+        self::assertGreaterThan(count(self::EXCEPTIONS), $built);
+    }
+
     // ── Package metadata and supply chain ────────────────────────────────
 
     #[Test]
@@ -638,7 +672,7 @@ final class ArfaConformanceTest extends TestCase
     public function documentationFollowsTheCanonicalLayout(): void
     {
         $adrs = self::glob('/docs/adr/ADR-*.md');
-        self::assertCount(26, $adrs);
+        self::assertCount(27, $adrs);
 
         foreach ($adrs as $path) {
             $adr = (string) file_get_contents($path);
@@ -742,6 +776,22 @@ final class ArfaConformanceTest extends TestCase
         self::assertTrue(class_exists($name) || interface_exists($name) || enum_exists($name) || trait_exists($name), $name);
 
         return new ReflectionClass($name);
+    }
+
+    /** An argument a named constructor accepts: its default, or a value of its declared type. */
+    private static function sample(\ReflectionParameter $parameter): mixed
+    {
+        if ($parameter->isDefaultValueAvailable()) {
+            return $parameter->getDefaultValue();
+        }
+
+        $type = $parameter->getType();
+
+        return match ($type instanceof \ReflectionNamedType ? $type->getName() : 'mixed') {
+            'int' => 1,
+            'string' => 'GET',
+            default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
+        };
     }
 
     private static function namedTypeDeclarations(string $code): int

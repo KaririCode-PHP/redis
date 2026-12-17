@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Exception;
 
-use KaririCode\Exception\ProtocolException;
+use KaririCode\Exception\RuntimeException as RuntimeFailure;
 
 /**
  * RD_4650: the server sent bytes that break the RESP grammar. Each named
  * constructor is one rule of the grammar and states it; the bytes that broke
  * it are never repeated (errata E-047). The connection that read them cannot
  * be trusted any more and is discarded (ADR-005, ADR-008).
+ *
+ * A fault of the server, or of what stands between it and the client, never
+ * of the application's caller: the Runtime family (ADR-027). An edge answers
+ * it with its generic text and a correlation ID, the message stays in the
+ * logs, and a circuit breaker counts it.
  *
  * Preconditions: built only through the named constructors, at the line
  * that found the fault: kariricode/exception then reports that line
@@ -28,11 +33,11 @@ use KaririCode\Exception\ProtocolException;
  *         $e->offset; // the byte where the broken frame starts
  *     }
  *
- * References: ADR-005; ADR-007; SPEC-001 §4.2, §9.1; RESP3 specification.
+ * References: ADR-005; ADR-007; ADR-027; SPEC-001 §4.2, §9.1; RESP3 specification.
  *
  * @api
  */
-final class MalformedFrameException extends ProtocolException implements RedisException
+final class MalformedFrameException extends RuntimeFailure implements RedisException
 {
     private const string DISCARDED = ' The connection is discarded; report the server or proxy if it repeats.';
 

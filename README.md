@@ -245,12 +245,19 @@ kariricode/exception base, so callers can catch a kariricode/contract family
 sets: its named constructors state the rule that was broken, never the
 rejected value, and keep the data of the failure in typed properties.
 
+The family is the answer an edge of your application gives (Specification
+ADR-001), and none is a fault of your application's caller: Runtime when a
+later call may succeed, DeadlineExceeded when a time budget ran out,
+Configuration when only a change of configuration or of the calling code
+fixes it (ADR-027). An edge answers each with its generic text and a
+correlation ID, and the message stays in your logs.
+
 | Exception | Family | Code | Data |
 | --- | --- | --- | --- |
-| `MalformedFrameException` | Protocol | RD_4650 | `offset` |
-| `ReplyLimitExceededException` | Protocol | RD_4651 | `maximum` |
-| `ArgumentRefusedException` | Validation | RD_4760 | |
-| `InvalidCommandNameException` | Validation | RD_4761 | |
+| `MalformedFrameException` | Runtime | RD_4650 | `offset` |
+| `ReplyLimitExceededException` | Runtime | RD_4651 | `maximum` |
+| `ArgumentRefusedException` | Configuration | RD_4760 | |
+| `InvalidCommandNameException` | Configuration | RD_4761 | |
 | `InvalidOptionException` | Configuration | RD_4603 | |
 
 The full table of codes, with the milestone that raises each, is SPEC-001

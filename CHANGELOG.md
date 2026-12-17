@@ -13,14 +13,23 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line. The conformance suite now refuses a method outside the exception
   classes that returns an exception, and a `throw` of what a method of the
   thrower built.
-- One final class per failure, as kariricode/exception sets (ADR-007,
-  amended): `MalformedFrameException`, `ReplyLimitExceededException`,
-  `ArgumentRefusedException`, `InvalidCommandNameException` and
-  `InvalidOptionException` replace `ProtocolViolationException`,
-  `ArgumentException` and `ConfigurationException`. Each named constructor
-  states one rule with a fixed text; no message repeats the rejected bytes,
-  name or length (errata E-047); the offset and the limit are typed
-  properties.
+- One final class per failure, as kariricode/exception sets (ADR-027,
+  which corrects ADR-007): `MalformedFrameException`,
+  `ReplyLimitExceededException`, `ArgumentRefusedException`,
+  `InvalidCommandNameException` and `InvalidOptionException` replace
+  `ProtocolViolationException`, `ArgumentException` and
+  `ConfigurationException`. Each named constructor states one rule with a
+  fixed text; no message repeats the rejected bytes, name or length (errata
+  E-047); the offset and the limit are typed properties.
+- No exception is a fault of the application's caller (ADR-027). A
+  malformed frame or a reply over a limit was Protocol, so an edge answered
+  HTTP 400 with the message and kariricode/circuit-breaker did not count it;
+  both are now Runtime. A refused argument or command name was Validation,
+  answered 422 with the command's name; both are now Configuration, as the
+  ecosystem's misuse exceptions are. SPEC-001 §9.1 moves 27 planned codes
+  out of the client-fault families, and the conformance suite builds every
+  named constructor and refuses one that `Category::of()` reads as a fault
+  of the caller.
 
 ### Added
 

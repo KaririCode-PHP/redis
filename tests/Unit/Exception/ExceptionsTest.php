@@ -6,8 +6,7 @@ namespace KaririCode\Redis\Tests\Unit\Exception;
 
 use Closure;
 use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
-use KaririCode\Exception\ProtocolException;
-use KaririCode\Exception\ValidationException;
+use KaririCode\Exception\RuntimeException as RuntimeFailure;
 use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
@@ -28,7 +27,8 @@ use Throwable;
  * One final class per failure, as kariricode/exception sets: each named
  * constructor fixes its code and states the rule, never the rejected value
  * (E-047), keeps the failure's data in typed properties, and is reported at
- * the line that called it (ADR-007, SPEC-001 §9).
+ * the line that called it, in the family of whoever must act (ADR-027,
+ * SPEC-001 §9).
  */
 #[CoversClass(MalformedFrameException::class)]
 #[CoversClass(ReplyLimitExceededException::class)]
@@ -67,7 +67,7 @@ final class ExceptionsTest extends TestCase
             'verbatimWithoutFormat' => [static fn(): Throwable => MalformedFrameException::verbatimWithoutFormat(3), 'The server sent a verbatim string without its three-byte format and ":".'],
         ];
         foreach ($frames as $name => [$build, $text]) {
-            yield 'malformed frame: ' . $name => [$build, RedisCode::MalformedFrame, ProtocolException::class, '[RD_4650] ' . $text . self::DISCARDED];
+            yield 'malformed frame: ' . $name => [$build, RedisCode::MalformedFrame, RuntimeFailure::class, '[RD_4650] ' . $text . self::DISCARDED];
         }
 
         $limits = [
@@ -77,19 +77,19 @@ final class ExceptionsTest extends TestCase
             'bulkTooLarge' => [static fn(): Throwable => ReplyLimitExceededException::bulkTooLarge(8), 'A string announced more than the 8 bytes of ParserLimits::$bulkBytes.'],
         ];
         foreach ($limits as $name => [$build, $text]) {
-            yield 'limit: ' . $name => [$build, RedisCode::ReplyLimitExceeded, ProtocolException::class, '[RD_4651] ' . $text . ' Raise the limit if the reply is expected.'];
+            yield 'limit: ' . $name => [$build, RedisCode::ReplyLimitExceeded, RuntimeFailure::class, '[RD_4651] ' . $text . ' Raise the limit if the reply is expected.'];
         }
 
         yield 'command name' => [
             static fn(): Throwable => InvalidCommandNameException::notAName(),
             RedisCode::CommandNameInvalid,
-            ValidationException::class,
+            ConfigurationFailure::class,
             '[RD_4761] A command name starts with a letter and holds only letters, digits, dots, underscores and hyphens.',
         ];
         yield 'argument' => [
             static fn(): Throwable => ArgumentRefusedException::notANumber('INCRBYFLOAT'),
             RedisCode::ArgumentInvalid,
-            ValidationException::class,
+            ConfigurationFailure::class,
             '[RD_4760] "INCRBYFLOAT" was not sent: one of its arguments is NaN, which Redis does not take as a number.',
         ];
         yield 'option' => [
