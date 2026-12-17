@@ -10,9 +10,9 @@
   chain); ARFA 1.3 level 1; OWASP ASVS 5.0 level 2
 - **Authors:** Walmir Silva <walmir.silva@kariricode.org>
 
-Every automated gate of §29.1 passes locally (§1). PASS covers the
-automated gates; the second review of G3 and a CI run are open (§6). No
-score is assigned. This is the first quality record of the package.
+Every automated gate of §29.1 passes locally and in CI (§1). PASS covers
+the automated gates; the second review of G3 is open (§6). No score is
+assigned. This is the first quality record of the package.
 
 ## 1. Gates (Specification 4.6.2 §29.1)
 
@@ -40,6 +40,13 @@ docblocks of `src`).
 `composer sbom` writes a CycloneDX 1.5 document: 2 runtime components
 (kariricode/contract, kariricode/exception) and the 114 of the toolchain.
 
+CI (`.github/workflows/ci.yml`) ran the same gates on GitHub's runners, run
+#3 on `0394c56`: on PHP 8.4, Redis 8.12.2 and Valkey 9.2.2 built from their
+tags with the commits checked, the catalog check, `composer check` (588
+tests, none skipped; 866 mutants killed, 17 detected by a time-out or an
+error, the same 19 escaped; covered-code MSI 97.9 %), security and the SBOM;
+on PHP 8.5.13, the unit and conformance suites with the lowest dependencies
+the constraints allow; and the dependency review (no vulnerable package).
 ## 2. End-to-End Verification
 
 The integration suite ran against Redis 8.12.2 and Valkey 9.2.2, the
@@ -114,8 +121,6 @@ found these defects, each fixed with a regression test before this record:
 
 ## 6. Open items
 
-- A CI run: the workflow is in `.github/workflows/ci.yml`, and its checks
-  are not required while the organization's Actions budget is exhausted.
 - G3: a second reviewer.
 - The block: kariricode/rest-api claimed 4500–4599 in `CODE-BLOCKS.md` of
   kariricode/exception 2.1.10, so RD moved from 4500–4699 to 4600–4799
