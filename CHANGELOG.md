@@ -26,10 +26,12 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   HTTP 400 with the message and kariricode/circuit-breaker did not count it;
   both are now Runtime. A refused argument or command name was Validation,
   answered 422 with the command's name; both are now Configuration, as the
-  ecosystem's misuse exceptions are. SPEC-001 §9.1 moves 27 planned codes
-  out of the client-fault families, and the conformance suite builds every
-  named constructor and refuses one that `Category::of()` reads as a fault
-  of the caller.
+  ecosystem's misuse exceptions are. SPEC-001 §9.1 moves 25 codes out of
+  the client-fault families, four of them raised in M1, and two from
+  Runtime to Configuration (`DENIED` and a forbidden connection state),
+  which only a change fixes. The conformance suite builds every named
+  constructor and refuses one that `Category::of()` reads as a fault of
+  the caller.
 
 ### Added
 
