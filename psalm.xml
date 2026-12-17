@@ -24,12 +24,15 @@
         <NoInterfaceProperties errorLevel="suppress"/>
 
         <!--
-            mixed is the honest type of a RESP value until a command's reply
-            model narrows it (SPEC-001 §4.4): the parser moves values of any
-            type between its stack and its frames, and a RESP3 map keeps keys
-            and values of any type. Assigning them is allowed in these two
-            files only; every use must still narrow them, which MixedArgument,
-            MixedMethodCall and the other Mixed issues keep enforcing.
+            Tool limitation (Psalm 6.19 and PHPStan 2.3.7): a RESP value is
+            recursive (an array or a map holds RESP values, SPEC-001 §4.4),
+            and neither analyser accepts a recursive type alias: Psalm reads
+            the alias inside its own definition as an undefined class
+            (UndefinedDocblockClass), PHPStan reports typeAlias.circular. The
+            parser's stack and the map's pairs therefore hold mixed. Assigning
+            it is allowed in these two files only; every use must still
+            narrow it, which MixedArgument, MixedMethodCall and the other
+            Mixed issues keep enforcing.
         -->
         <MixedAssignment>
             <errorLevel type="suppress">

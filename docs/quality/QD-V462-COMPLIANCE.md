@@ -20,8 +20,8 @@ Measured locally on 2026-12-16 (§3).
 
 | Gate | Command | Budget | Measured | Result |
 |---|---|---|---|---|
-| Tests | `composer test` | all pass, no warning, notice, deprecation or risky test | 588 tests: unit 395, integration 157 (§2), conformance 36 | pass |
-| Conformance | `composer test-conformance` | all pass | 36 tests: `ArfaConformanceTest` 28, `CodeBlockRegistryTest` 3, `CatalogProvenanceTest` 3 (the regeneration check ran against the pinned checkouts), `ScenarioTraceabilityTest` 2 | pass |
+| Tests | `composer test` | all pass, no warning, notice, deprecation or risky test | 589 tests: unit 395, integration 157 (§2), conformance 37 | pass |
+| Conformance | `composer test-conformance` | all pass | 37 tests: `ArfaConformanceTest` 29 (since 2026-12-17 it also checks that exceptions are built at the throw site), `CodeBlockRegistryTest` 3, `CatalogProvenanceTest` 3 (the regeneration check ran against the pinned checkouts), `ScenarioTraceabilityTest` 2 | pass |
 | PHPStan | `composer phpstan` | level max on `src` and `tests`, strict and PHPUnit rules, cognitive complexity ≤ 15 | 0 errors | pass |
 | Psalm | `composer psalm` | level 1 on `src`, no baseline | 0 errors; two handlers in `psalm.xml`: `NoInterfaceProperties` (a Psalm 6.19 limitation, as in kariricode/nosql) and `MixedAssignment` in the parser and the map only, where mixed is the type of a RESP value; no `@psalm-suppress` in `src` | pass |
 | Coding standard | `composer cs-check` | PER-CS | 0 files to fix | pass |

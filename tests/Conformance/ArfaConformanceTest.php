@@ -465,6 +465,38 @@ final class ArfaConformanceTest extends TestCase
         }
     }
 
+    /**
+     * An exception is built where it is thrown, by a named constructor of
+     * its class. A method outside the exception classes that returns one (a
+     * wrapper over a named constructor) hides the code at the throw site,
+     * and PHP records the line where the object is created, so every failure
+     * it builds reports the wrapper's line (kariricode/exception SPEC-001
+     * §2.1). Context shared by several throw sites comes from a query of the
+     * thrower, such as `Parser::position()`.
+     */
+    #[Test]
+    public function exceptionsAreBuiltAtTheThrowSite(): void
+    {
+        $factories = [];
+
+        foreach (self::sourceFiles() as $relative => $code) {
+            if (str_starts_with($relative, 'Exception/')) {
+                continue;
+            }
+
+            foreach (self::reflect($relative)->getMethods() as $method) {
+                $returns = $method->getReturnType();
+                if ($returns instanceof \ReflectionNamedType && !$returns->isBuiltin() && is_a($returns->getName(), \Throwable::class, allow_string: true)) {
+                    $factories[] = $relative . '::' . $method->getName();
+                }
+            }
+
+            self::assertDoesNotMatchRegularExpression('/\bthrow\s+(\$this->|self::|static::)/', $code, $relative . ': throws what a method of its own built');
+        }
+
+        self::assertSame([], $factories, 'methods outside the exception classes that return an exception');
+    }
+
     #[Test]
     public function everyConcreteExceptionBelongsToExactlyOneContractFamilyAndThePackage(): void
     {

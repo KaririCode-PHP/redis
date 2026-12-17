@@ -133,7 +133,10 @@ final class Parser
             return $this->streamedChunk($top, $type);
         }
         if (!str_contains(self::TYPES, $type)) {
-            throw $this->malformed(sprintf('unknown type byte 0x%02X', ord($type)));
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: sprintf('unknown type byte 0x%02X', ord($type)),
+            );
         }
 
         $line = $this->line();
@@ -215,7 +218,10 @@ final class Parser
             return null;
         }
         if (substr(string: $this->buffer, offset: $start + $length, length: 2) !== self::CRLF) {
-            throw $this->malformed("a payload of {$length} bytes is not followed by CRLF");
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: "a payload of {$length} bytes is not followed by CRLF",
+            );
         }
 
         $this->offset = $start + $length + 2;
@@ -226,7 +232,10 @@ final class Parser
     private function aggregate(string $type, string $line): mixed
     {
         if ($type === '>' && $this->stack !== []) {
-            throw $this->malformed('a push inside an aggregate');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a push inside an aggregate',
+            );
         }
         if ($line === '?') {
             return $this->openStream($type);
@@ -258,7 +267,10 @@ final class Parser
     private function openStream(string $type): ParseSignal
     {
         if (!str_contains(self::STREAMABLE_TYPES, $type)) {
-            throw $this->malformed('a streamed aggregate other than an array, a set or a map');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a streamed aggregate other than an array, a set or a map',
+            );
         }
 
         return $this->open(OpenAggregate::streamed($type));
@@ -283,7 +295,10 @@ final class Parser
     private function streamedChunk(OpenAggregate $string, string $type): mixed
     {
         if ($type !== ';') {
-            throw $this->malformed('a streamed string chunk must start with ";"');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a streamed string chunk must start with ";"',
+            );
         }
 
         $line = $this->line();
@@ -320,7 +335,10 @@ final class Parser
     {
         $top = $this->top();
         if ($line !== '' || $top === null || !$top->isStreamed) {
-            throw $this->malformed('"." outside a streamed aggregate');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: '"." outside a streamed aggregate',
+            );
         }
 
         $this->offset = $this->lineEnd;
@@ -358,7 +376,10 @@ final class Parser
     private function close(OpenAggregate $aggregate): mixed
     {
         if (str_contains(self::PAIRED_TYPES, $aggregate->type) && count($aggregate->items) % 2 !== 0) {
-            throw $this->malformed('a map with an odd number of elements');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a map with an odd number of elements',
+            );
         }
 
         return match ($aggregate->type) {
@@ -381,7 +402,10 @@ final class Parser
     {
         $kind = array_shift($items);
         if (!is_string($kind)) {
-            throw $this->malformed('a push whose first element is not a string');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a push whose first element is not a string',
+            );
         }
 
         return new Push($kind, $items);
@@ -391,7 +415,10 @@ final class Parser
     {
         $length = $this->integer($line);
         if ($length < 0) {
-            throw $this->malformed("a negative length {$length}");
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: "a negative length {$length}",
+            );
         }
         if ($limit === 'bulk' && $length > $this->limits->bulkBytes) {
             throw ProtocolViolationException::limitExceeded(
@@ -407,7 +434,10 @@ final class Parser
     private function integer(string $line): int
     {
         if ((string) (int) $line !== $line) {
-            throw $this->malformed('an integer that is not canonical decimal or overflows 64 bits');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'an integer that is not canonical decimal or overflows 64 bits',
+            );
         }
 
         return (int) $line;
@@ -425,7 +455,10 @@ final class Parser
             $lower === 'inf' => INF,
             $lower === '-inf' => -INF,
             preg_match('/\A-?nan(?:\([^)]*\))?\z/', $lower) === 1 => NAN,
-            default => throw $this->malformed('a double outside the RESP3 grammar'),
+            default => throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a double outside the RESP3 grammar',
+            ),
         };
     }
 
@@ -434,7 +467,10 @@ final class Parser
         return match ($line) {
             't' => true,
             'f' => false,
-            default => throw $this->malformed('a boolean other than "t" or "f"'),
+            default => throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a boolean other than "t" or "f"',
+            ),
         };
     }
 
@@ -442,7 +478,10 @@ final class Parser
     {
         $digits = str_starts_with($line, '-') ? substr($line, 1) : $line;
         if ($digits === '' || strspn($digits, '0123456789') !== strlen($digits)) {
-            throw $this->malformed('a big number with non-decimal characters');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a big number with non-decimal characters',
+            );
         }
 
         return $line;
@@ -451,7 +490,10 @@ final class Parser
     private function null(string $line): null
     {
         if ($line !== '') {
-            throw $this->malformed('a null with content');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a null with content',
+            );
         }
 
         return null;
@@ -460,15 +502,19 @@ final class Parser
     private function verbatim(string $payload): VerbatimString
     {
         if (strlen($payload) < 4 || $payload[3] !== ':') {
-            throw $this->malformed('a verbatim string without a three-byte format and ":"');
+            throw ProtocolViolationException::malformedFrame(
+                offset: $this->position(),
+                rule: 'a verbatim string without a three-byte format and ":"',
+            );
         }
 
         return new VerbatimString(substr(string: $payload, offset: 0, length: 3), substr($payload, 4));
     }
 
-    private function malformed(string $rule): ProtocolViolationException
+    /** The offset of the cursor in the whole stream, compacted bytes included: where an error is reported. */
+    private function position(): int
     {
-        return ProtocolViolationException::malformedFrame($this->consumed + $this->offset, $rule);
+        return $this->consumed + $this->offset;
     }
 
     /** The innermost aggregate still open, or null between top-level values. */

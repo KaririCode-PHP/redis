@@ -165,7 +165,7 @@ final class CommandCatalog
      */
     private static function tip(array $tips, string $prefix): ?string
     {
-        /** @var string|null $tip */
+        /** @var string|null $tip Psalm 6.19 types array_find() as mixed; PHPStan infers this type */
         $tip = array_find($tips, static fn(string $tip): bool => str_starts_with($tip, $prefix));
 
         return $tip === null ? null : substr($tip, strlen($prefix));

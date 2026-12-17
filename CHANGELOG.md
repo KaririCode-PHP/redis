@@ -6,6 +6,14 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- The parser's malformed-frame errors report the line that found the
+  fault: a private helper built them, so all fifteen reported the helper's
+  line. The conformance suite now refuses a method outside the exception
+  classes that returns an exception, and a `throw` of what a method of the
+  thrower built.
+
 ### Added
 
 - The design: SPEC-001, the client specification, and ADR-001 to ADR-026,

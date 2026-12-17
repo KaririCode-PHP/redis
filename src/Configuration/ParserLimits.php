@@ -35,7 +35,6 @@ final readonly class ParserLimits
         public int $depth = 64,
     ) {
         $limits = ['bulkBytes' => $bulkBytes, 'lineBytes' => $lineBytes, 'aggregateElements' => $aggregateElements, 'depth' => $depth];
-        /** @var string|null $invalid */
         $invalid = array_find_key($limits, static fn(int $value): bool => $value < 1);
         if ($invalid !== null) {
             throw ConfigurationException::invalidOption("limits.{$invalid}", 'at least 1');
