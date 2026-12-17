@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<psalm
+    errorLevel="1"
+    phpVersion="8.4"
+    findUnusedCode="false"
+    findUnusedBaselineEntry="false"
+    ensureOverrideAttribute="true"
+    resolveFromConfigFile="true"
+    xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+    xmlns="https://getpsalm.org/schema/config"
+    xsi:schemaLocation="https://getpsalm.org/schema/config .kcode/vendor/vimeo/psalm/config.xsd"
+>
+    <projectFiles>
+        <directory name="src"/>
+    </projectFiles>
+
+    <issueHandlers>
+        <!--
+            Tool limitation (Psalm 6.19): PHP 8.4 interface properties
+            (RedisException::$errorCode) are not modelled. PHP enforces them
+            on every implementation and PHPStan checks them. Same handler as
+            kariricode/nosql and kariricode/tenancy.
+        -->
+        <NoInterfaceProperties errorLevel="suppress"/>
+
+        <!--
+            mixed is the honest type of a RESP value until a command's reply
+            model narrows it (SPEC-001 §4.4): the parser moves values of any
+            type between its stack and its frames, and a RESP3 map keeps keys
+            and values of any type. Assigning them is allowed in these two
+            files only; every use must still narrow them, which MixedArgument,
+            MixedMethodCall and the other Mixed issues keep enforcing.
+        -->
+        <MixedAssignment>
+            <errorLevel type="suppress">
+                <file name="src/Core/Protocol/Parser.php"/>
+                <file name="src/ValueObject/Reply/Map.php"/>
+            </errorLevel>
+        </MixedAssignment>
+    </issueHandlers>
+</psalm>
