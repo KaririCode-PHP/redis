@@ -68,3 +68,9 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `ValueObject\Endpoint` and `Credentials`: the node and socket DSN forms
     read strictly (RD_4600 to RD_4606), the time budgets of ADR-009, TLS
     verified by default, secrets printed as `***` (ADR-016).
+  - Their failures, one final class per failure in the Configuration family
+    (ADR-027): `MalformedDsnException`, `UnsupportedSchemeException`,
+    `UnknownParameterException`, `ConflictingOptionsException`,
+    `TlsUnavailableException` and `InvalidPrefixException`, and the new rules
+    of `InvalidOptionException`. No message repeats the DSN, a scheme or a
+    parameter read from it, or a prefix.

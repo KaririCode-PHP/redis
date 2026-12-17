@@ -36,11 +36,21 @@ final readonly class Timeouts
         public int $readMs = 2_000,
         public int $operationMs = 5_000,
     ) {
-        $budgets = ['connectMs' => $connectMs, 'readMs' => $readMs, 'operationMs' => $operationMs];
-        /** @var string|null $invalid */
-        $invalid = array_find_key($budgets, static fn(int $value): bool => $value < 1 || $value > self::MAXIMUM_MS);
-        if ($invalid !== null) {
-            throw InvalidOptionException::budgetOutOfRange($invalid);
+        if (!self::fits($connectMs)) {
+            throw InvalidOptionException::budgetOutOfRange('connectMs');
         }
+
+        if (!self::fits($readMs)) {
+            throw InvalidOptionException::budgetOutOfRange('readMs');
+        }
+
+        if (!self::fits($operationMs)) {
+            throw InvalidOptionException::budgetOutOfRange('operationMs');
+        }
+    }
+
+    private static function fits(int $milliseconds): bool
+    {
+        return $milliseconds >= 1 && $milliseconds <= self::MAXIMUM_MS;
     }
 }

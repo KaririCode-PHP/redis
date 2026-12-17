@@ -9,6 +9,7 @@ use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Configuration\Timeouts;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Enum\Protocol;
+use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Credentials;
@@ -16,6 +17,7 @@ use KaririCode\Redis\ValueObject\Endpoint;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -79,6 +81,8 @@ final class ClientConfigTest extends TestCase
         yield 'a key without its certificate' => [static fn(): TlsOptions => new TlsOptions(enabled: true, keyFile: '/k.pem'), RedisCode::OptionsConflict];
         yield 'files while TLS is off' => [static fn(): TlsOptions => new TlsOptions(caFile: '/ca.pem'), RedisCode::OptionsConflict];
         yield 'a server name while TLS is off' => [static fn(): TlsOptions => new TlsOptions(serverName: 'cache'), RedisCode::OptionsConflict];
+        yield 'a certificate while TLS is off' => [static fn(): TlsOptions => new TlsOptions(certFile: '/c.pem'), RedisCode::OptionsConflict];
+        yield 'a key and its certificate while TLS is off' => [static fn(): TlsOptions => new TlsOptions(certFile: '/c.pem', keyFile: '/k.pem'), RedisCode::OptionsConflict];
     }
 
     /** @param \Closure(): mixed $build */
@@ -92,6 +96,22 @@ final class ClientConfigTest extends TestCase
         } catch (RedisException $error) {
             self::assertSame($code, $error->errorCode);
         }
+    }
+
+    /** Each budget is checked at its own line, and the message names the one that failed. */
+    #[Test]
+    #[TestWith(['connectMs', 0])]
+    #[TestWith(['connectMs', 86_400_001])]
+    #[TestWith(['readMs', 0])]
+    #[TestWith(['readMs', 86_400_001])]
+    #[TestWith(['operationMs', 0])]
+    #[TestWith(['operationMs', 86_400_001])]
+    public function namesTheBudgetOutsideItsRange(string $budget, int $milliseconds): void
+    {
+        $this->expectException(InvalidOptionException::class);
+        $this->expectExceptionMessage('[RD_4603] The time budget "' . $budget . '" is a whole number of milliseconds from 1 to 86400000.');
+
+        new Timeouts(...[$budget => $milliseconds]);
     }
 
     #[Test]
@@ -148,5 +168,34 @@ final class ClientConfigTest extends TestCase
         self::assertStringContainsString('app', $printed);
         self::assertStringContainsString('Auto', $printed);
         self::assertStringNotContainsString('hunter2', $printed);
+    }
+
+    #[Test]
+    public function dumpsEveryOptionByName(): void
+    {
+        $timeouts = new Timeouts();
+        $tls = new TlsOptions();
+        $limits = new ParserLimits();
+        $credentials = new Credentials(username: 'app', secret: 'hunter2');
+        $config = new ClientConfig(
+            endpoint: Endpoint::tcp('h', 6380),
+            database: 3,
+            credentials: $credentials,
+            protocol: Protocol::Resp3,
+            clientName: 'billing',
+            timeouts: $timeouts,
+            tls: $tls,
+            persistent: true,
+            prefix: 'app:',
+            limits: $limits,
+        );
+
+        self::assertSame(
+            [
+                'endpoint' => 'h:6380', 'database' => 3, 'credentials' => $credentials, 'protocol' => 'Resp3', 'clientName' => 'billing',
+                'timeouts' => $timeouts, 'tls' => $tls, 'persistent' => true, 'prefix' => 'app:', 'limits' => $limits,
+            ],
+            $config->__debugInfo(),
+        );
     }
 }

@@ -54,7 +54,8 @@ final readonly class TlsOptions
             throw ConflictingOptionsException::keyWithoutCertificate();
         }
 
-        if (!$enabled && $caFile . $certFile . $keyFile . $serverName !== '') {
+        // A key file needs its certificate (checked above), so the certificate stands for both.
+        if (!$enabled && array_any([$caFile, $certFile, $serverName], static fn(string $setting): bool => $setting !== '')) {
             throw ConflictingOptionsException::tlsFilesWhileOff();
         }
 

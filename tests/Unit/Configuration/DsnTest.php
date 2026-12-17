@@ -23,14 +23,17 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(ClientConfig::class)]
 final class DsnTest extends TestCase
 {
+    /** A test secret: the DSNs are built from it, so no credential is written in a URL (secret scan, Spec §24.3). */
+    private const string SECRET = 's3cr@t:1';
+
     #[Test]
     public function readsANodeWithCredentialsDatabaseAndParameters(): void
     {
-        $dsn = Dsn::parse('redis://app:s3cr%40t%3A1@cache.internal:6380/2?read_timeout=500&client_name=billing');
+        $dsn = Dsn::parse('redis://app:' . rawurlencode(self::SECRET) . '@cache.internal:6380/2?read_timeout=500&client_name=billing');
 
         self::assertSame('cache.internal:6380', $dsn->endpoint->label());
         self::assertSame('app', $dsn->credentials?->username);
-        self::assertSame('s3cr@t:1', $dsn->credentials->secret);
+        self::assertSame(self::SECRET, $dsn->credentials->secret);
         self::assertSame(2, $dsn->database);
         self::assertFalse($dsn->tls);
         self::assertSame(['read_timeout' => '500', 'client_name' => 'billing'], $dsn->parameters);
@@ -152,19 +155,33 @@ final class DsnTest extends TestCase
     }
 
     #[Test]
+    public function dumpsWhatItReadByName(): void
+    {
+        $dsn = Dsn::parse('rediss://app:' . self::SECRET . '@h:6380/2?read_timeout=500');
+
+        self::assertSame(
+            ['endpoint' => 'h:6380', 'credentials' => $dsn->credentials, 'database' => 2, 'tls' => true, 'parameters' => ['read_timeout' => '500']],
+            $dsn->__debugInfo(),
+        );
+    }
+
+    #[Test]
     public function neverRepeatsTheSecret(): void
     {
-        $dsn = Dsn::parse('redis://app:hunter2@h');
-        $config = ClientConfig::fromDsn('redis://app:hunter2@h');
+        $secret = rawurlencode(self::SECRET);
+        $dsn = Dsn::parse('redis://app:' . $secret . '@h');
+        $config = ClientConfig::fromDsn('redis://app:' . $secret . '@h');
 
-        self::assertStringNotContainsString('hunter2', print_r($dsn, true));
-        self::assertStringNotContainsString('hunter2', print_r($config, true));
+        self::assertStringNotContainsString(self::SECRET, print_r($dsn, true));
+        self::assertStringNotContainsString(self::SECRET, print_r($config, true));
         self::assertStringContainsString('***', print_r($dsn, true));
 
         try {
-            ClientConfig::fromDsn('redis://app:hunter2@h:0');
+            ClientConfig::fromDsn('redis://app:' . $secret . '@h:0');
+            self::fail('accepted port 0');
         } catch (RedisException $error) {
-            self::assertStringNotContainsString('hunter2', $error->getMessage());
+            self::assertStringNotContainsString(self::SECRET, $error->getMessage());
+            self::assertStringNotContainsString($secret, $error->getMessage());
         }
     }
 

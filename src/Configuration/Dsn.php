@@ -29,10 +29,11 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * Side effects: none. The password never appears in messages or in a dump
  * of the object (`***`).
  *
- * Example:
- *     $dsn = Dsn::parse('rediss://app:s3cr%40t@cache.internal:6380/2?read_timeout=500');
+ * Example: the secret comes from the secret store, percent-encoded, never
+ * from the code (Spec §20.3):
+ *     $dsn = Dsn::parse('rediss://app:' . rawurlencode($secret) . '@cache.internal:6380/2?read_timeout=500');
  *     $dsn->endpoint->label();           // 'cache.internal:6380'
- *     $dsn->credentials?->secret;        // 's3cr@t'
+ *     $dsn->credentials?->secret;        // $secret, decoded
  *     $dsn->parameters['read_timeout'];  // '500'
  *
  * References: ADR-016; SPEC-001 §10.2, §10.3, §10.4; RFC 3986.
@@ -68,7 +69,7 @@ final readonly class Dsn
      */
     public static function parse(#[\SensitiveParameter] string $dsn): self
     {
-        if (preg_match(pattern: '/\A([A-Za-z][A-Za-z0-9+.-]*):\/\/([^#]*)\z/s', subject: $dsn, matches: $parts) !== 1) {
+        if (preg_match(pattern: '/\A([A-Za-z][A-Za-z0-9+.-]*):\/\/([^#]*)\z/', subject: $dsn, matches: $parts) !== 1) {
             throw MalformedDsnException::withoutScheme();
         }
 

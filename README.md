@@ -259,6 +259,12 @@ correlation ID, and the message stays in your logs.
 | `ArgumentRefusedException` | Configuration | RD_4760 | |
 | `InvalidCommandNameException` | Configuration | RD_4761 | |
 | `InvalidOptionException` | Configuration | RD_4603 | |
+| `MalformedDsnException` | Configuration | RD_4600 | |
+| `UnsupportedSchemeException` | Configuration | RD_4601 | |
+| `UnknownParameterException` | Configuration | RD_4602 | |
+| `ConflictingOptionsException` | Configuration | RD_4604 | |
+| `TlsUnavailableException` | Configuration | RD_4605 | |
+| `InvalidPrefixException` | Configuration | RD_4606 | |
 
 The full table of codes, with the milestone that raises each, is SPEC-001
 §9.1.
