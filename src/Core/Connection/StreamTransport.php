@@ -162,9 +162,10 @@ final class StreamTransport implements Transport
     /**
      * A look that does not wait: a socket that reads as ready, while
      * nothing is due, either holds bytes, which stay unread, or has ended.
-     * The peek reads the socket itself, below PHP's buffer and TLS, so an
-     * ended TLS socket whose peer first sent its closing alert reads as
-     * open, and its next exchange fails instead.
+     * `feof()` tells them apart without taking a byte: it peeks below PHP's
+     * buffer, and on TLS it peeks at the next record, so a peer's closing
+     * alert reads as the end too. The socket does not block meanwhile, so a
+     * record that has not all arrived reads as bytes.
      */
     #[\Override]
     public function isClosedByPeer(): bool
@@ -184,7 +185,7 @@ final class StreamTransport implements Transport
 
             stream_set_blocking($socket, false);
             try {
-                return stream_socket_recvfrom(socket: $socket, length: 1, flags: STREAM_PEEK) === '';
+                return feof($socket);
             } finally {
                 stream_set_blocking($socket, true);
             }

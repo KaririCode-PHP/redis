@@ -43,8 +43,10 @@ server, over TCP, a Unix socket or TLS, with deadlines, the handshake, the
 server's errors mapped, retries, persistent connections and the key prefix;
 typed commands cover the string, key, hash, list, set and sorted-set
 families and the server basics; pipelines, transactions and scripts run
-too; and instruction lanes measure the request path. Sentinel comes next
-(M3). Do not depend on this package until a tagged release appears.
+too; and instruction lanes measure the request path. Milestone M3 adds
+Sentinel: the client asks the Sentinels for the primary of a service and
+follows a failover. The cluster comes next (M4). Do not depend on this
+package until a tagged release appears.
 
 ## Overview
 
@@ -127,6 +129,25 @@ What milestone M2 adds:
   counted under Valgrind with OPcache and with the JIT, within 1% of a
   committed baseline (ADR-028).
 
+What milestone M3 adds:
+
+- **Sentinel, step by step as redis.io specifies it**: the Sentinels asked
+  in order on short-lived connections with a 250 ms connect budget, the one
+  that answers moved to the front, the node they name opened with `ROLE`
+  checked inside the handshake, and a 250 ms wait before asking again while
+  a failover ends. Three distinct errors: no Sentinel answered (RD_4730),
+  none knows the service (RD_4731), no node answered as a primary before
+  the deadline (RD_4732).
+- **A failover followed, not suffered**: `READONLY`, `LOADING` or
+  `MASTERDOWN` from the primary, a refused connection, or the socket a
+  Sentinel closes when it demotes a primary make the next attempt ask the
+  Sentinels again; a socket the server closed while idle is replaced before
+  a write is sent to it, over TLS too. A test forces a failover on real
+  Redis and Valkey groups and writes through the same client.
+- **One configuration, one place to go**: the endpoint is a node or a
+  `SentinelService`, never both, from code or from a
+  `redis+sentinel://` DSN; the Sentinels take their own credentials.
+
 ## Requirements
 
 - PHP ^8.4
@@ -201,6 +222,33 @@ do {                                                                 // optimist
     );
 } while ($result->isAborted());
 $client->runScript(Script::of('return redis.call("GET", KEYS[1])'), keys: ['cart:42']); // EVALSHA, EVAL once
+```
+
+Under Sentinel, the endpoint is the service, and everything else applies
+to its primary (SPEC-001 §7.2, §10.2):
+
+```php
+// illustrative: it needs a Sentinel group
+use KaririCode\Redis\Client;
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\SentinelService;
+use KaririCode\Redis\ValueObject\Credentials;
+use KaririCode\Redis\ValueObject\Endpoint;
+
+// The userinfo is the primary's; the Sentinels' credentials are parameters.
+$client = Client::fromDsn('redis+sentinel://app:' . rawurlencode($secret) . '@10.0.0.1,10.0.0.2,10.0.0.3/cache/1'
+    . '?sentinel_username=watcher&sentinel_password=' . rawurlencode($sentinelSecret));
+
+$client = new Client(new ClientConfig(
+    endpoint: new SentinelService(
+        name: 'cache',
+        sentinels: [Endpoint::tcp('10.0.0.1', 26379), Endpoint::tcp('10.0.0.2', 26379), Endpoint::tcp('10.0.0.3', 26379)],
+        credentials: new Credentials('watcher', $sentinelSecret),
+    ),
+    database: 1,
+    credentials: new Credentials('app', $secret),
+));
+$client->set('cart:42', 'ana'); // on the primary the Sentinels name, again after a failover
 ```
 
 The M1 layers work without a server: encode a command, read the server's
@@ -305,11 +353,24 @@ that part is not empty.
 
 ## Limits
 
-- The client runs one server for now: Sentinel and cluster are later
-  milestones (SPEC-001 §18). Typed methods cover the string, key, hash,
-  list, set and sorted-set families and the server basics; `execute()`
-  takes any other command, streams, the set operations and lexical ranges
-  of sorted sets included.
+- The client runs one server or the primary of a Sentinel service: the
+  cluster is a later milestone (SPEC-001 §18). Typed methods cover the
+  string, key, hash, list, set and sorted-set families and the server
+  basics; `execute()` takes any other command, streams, the set operations
+  and lexical ranges of sorted sets included.
+- Under Sentinel, every command goes to the primary: replicas and read
+  preference arrive with the cluster (M4). A client finds a new primary when
+  its connection fails or closes, or on `READONLY`, `LOADING` or
+  `MASTERDOWN`; the `+switch-master` listener that tells a worker sooner
+  arrives with the subscriber (M5). Until the Sentinels demote an old
+  primary that stays up, about 8 s after the failover, a connection to it
+  still writes there, as with every Sentinel client.
+- Each new client asks the Sentinels on its first call, so a PHP-FPM
+  request pays that round trip; a persistent client keeps the socket to a
+  primary that moved until its worker ends. The TLS options apply to the
+  Sentinels and to the primary alike.
+- A connection that went half-open, its peer gone without closing it, is
+  found only when its next read times out (SPEC-001 §6.6).
 - `EXPIRE`'s conditions (`ExpireCondition`) and `EXPIRETIME` need Redis 7.0
   or Valkey 7.2; Redis 6.2 refuses them with its own error. A hash field's
   own expiry needs Redis 7.4 or Valkey 9.0, and `HGETEX` and `HSETEX` Redis

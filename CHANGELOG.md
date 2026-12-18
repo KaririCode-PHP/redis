@@ -307,3 +307,28 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a
   `DEBUG RELOAD` writes the dataset there.
+- Milestone M3, Sentinel (SPEC-001 §7.2, ADR-010):
+  - `Configuration\SentinelService`: a service's name, its Sentinels in the
+    order to ask them, and the Sentinels' credentials. `ClientConfig::$endpoint`
+    is `Endpoint|SentinelService`, so a configuration names one node or one
+    service; `ClientConfig::fromDsn()` reads `redis+sentinel://` and
+    `rediss+sentinel://` (Sentinels on port 26379 by default, the service and
+    the database in the path, the Sentinels' credentials from
+    `sentinel_username` and `sentinel_password`, which no other form takes).
+  - `Core\Routing\Router`, which the client asks for the primary before
+    each attempt and tells each failure: `StandaloneRouter` for one node and
+    `SentinelRouter`, which asks the Sentinels in order, moves the first that
+    names the primary to the front, opens the node with `ROLE` as the
+    handshake's last command, waits 250 ms and asks again while a failover
+    ends, and asks again on `READONLY`, `LOADING`, `MASTERDOWN` and whenever
+    its connection is gone. `SentinelUnreachableException` (RD_4730),
+    `SentinelMasterUnknownException` (RD_4731) and `RoleMismatchException`
+    (RD_4732) end a search. Scenarios S10, S11 and S12 are delivered.
+  - An idle socket the server closed, by a restart, an idle timeout or a
+    Sentinel's `CLIENT KILL`, is replaced before anything is sent instead of
+    failing the next call (`Contract\Transport::isClosedByPeer()`, SPEC-001
+    §6.6, ADR-008); `StreamTransport` reads a TLS closing alert as the end.
+  - CI starts a Sentinel group of Redis and one of Valkey
+    (`tools/sentinel/group.sh`) for the integration suite; the failover
+    test, in the group `failover`, is left out of the mutation run.
+  - Replicas and read preference move to M4 (SPEC-001 §18).

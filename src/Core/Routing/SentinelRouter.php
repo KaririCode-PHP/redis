@@ -13,7 +13,6 @@ use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
-use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\MasterDownException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
@@ -100,11 +99,8 @@ final class SentinelRouter implements Router
     /** @var list<Endpoint> the Sentinels in the order to ask them, the last that named a primary first */
     private array $sentinels;
 
-    /** The connection to the primary, to $address. */
+    /** The connection to the primary the Sentinels named last. */
     private ?Connection $primary = null;
-
-    /** The address the Sentinels gave for the primary. */
-    private ?Endpoint $address = null;
 
     /** @var Closure(int): void */
     private readonly Closure $pause;
@@ -186,18 +182,20 @@ final class SentinelRouter implements Router
     /**
      * Steps 1 and 2 of SPEC-001 §7.2: the address of the primary from the
      * first Sentinel that knows the service, which then moves to the front.
+     * The last Sentinel's silence is RD_4730 when none said `null` before
+     * it; any `null` makes the end RD_4731.
      *
      * @throws SentinelUnreachableException|SentinelMasterUnknownException|RedisException
      */
     private function address(Deadline $operation, Attempt $attempt): Endpoint
     {
-        $silence = null;
         $unknown = false;
+        $last = array_key_last($this->sentinels);
         foreach ($this->sentinels as $position => $sentinel) {
             try {
                 $address = $this->ask(sentinel: $sentinel, operation: $operation, attempt: $attempt);
             } catch (ExchangeFailure $failure) {
-                $silence = self::isUnanswered($failure) ? $failure : throw $failure;
+                $this->skip(failure: $failure, ends: $position === $last && !$unknown, attempt: $attempt);
 
                 continue;
             }
@@ -215,11 +213,26 @@ final class SentinelRouter implements Router
             return $address;
         }
 
-        if ($unknown) {
-            throw SentinelMasterUnknownException::byEverySentinel();
+        throw SentinelMasterUnknownException::byEverySentinel();
+    }
+
+    /**
+     * Goes past a Sentinel that did not answer, or ends the search: with
+     * its failure when it answered an error, a reply of another shape or
+     * the deadline's end, and with RD_4730 when it $ends the list and no
+     * Sentinel before it said `null`.
+     *
+     * @throws SentinelUnreachableException|RedisException
+     */
+    private function skip(ExchangeFailure $failure, bool $ends, Attempt $attempt): void
+    {
+        if (!self::isUnanswered($failure)) {
+            throw $failure;
         }
 
-        throw SentinelUnreachableException::noneAnswered($this->unreachable(silence: $silence, attempt: $attempt));
+        if ($ends) {
+            throw SentinelUnreachableException::noneAnswered($this->unreachable(silence: $failure, attempt: $attempt));
+        }
     }
 
     /**
@@ -248,8 +261,7 @@ final class SentinelRouter implements Router
      */
     private function connectionTo(Endpoint $address): Connection
     {
-        if ($this->primary === null || $this->address?->label() !== $address->label()) {
-            $this->address = $address;
+        if ($this->primary === null || $this->primary->node() !== $address->label()) {
             $this->primary = Connection::checkingRole(config: $this->config->atNode($address), transports: $this->transports, role: 'master');
         }
 
@@ -276,20 +288,20 @@ final class SentinelRouter implements Router
      * The diagnostics of RD_4730: the service, the attempt, and how the
      * last Sentinel failed; the caller's command was not sent.
      */
-    private function unreachable(?ExchangeFailure $silence, Attempt $attempt): Diagnostics
+    private function unreachable(ExchangeFailure $silence, Attempt $attempt): Diagnostics
     {
-        $last = $silence?->diagnostics;
+        $last = $silence->diagnostics;
 
         return new Diagnostics(
             node: $this->service->label(),
-            phase: $last->phase ?? Phase::Connect,
+            phase: $last->phase,
             execution: Execution::NotSent,
             idempotent: $attempt->idempotent,
-            elapsedMs: $last->elapsedMs ?? 0,
-            limitMs: $last?->limitMs,
-            command: $last->command ?? '',
+            elapsedMs: $last->elapsedMs,
+            limitMs: $last->limitMs,
+            command: $last->command,
             attempt: $attempt->number,
-            systemError: $last->systemError ?? '',
+            systemError: $last->systemError,
         );
     }
 

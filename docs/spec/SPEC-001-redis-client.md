@@ -477,9 +477,17 @@ the next one (ADR-008).
 
 ### 6.6 Health
 
-An idle connection (default 30 s since its last reply) is pinged in the same
-round trip as its next command; a failed `PING` replaces the connection
-before the command is sent.
+Before each exchange, an idle connection is looked at without waiting: a
+zero-timeout `stream_select()` and, when the socket reads as ready while no
+reply is due, `feof()`, which peeks below PHP's buffer and, on TLS, at the
+next record, so a closing alert counts as the end. A socket the server
+closed (a restart, an idle timeout, `CLIENT KILL` after a failover) is
+replaced before anything is sent; bytes that wait, a push, stay unread.
+Under Sentinel the router finds the primary again first (§7.2). The look
+costs one non-blocking `select` per exchange; it cannot see a half-open
+connection, whose peer vanished without closing it: a ping in the same round
+trip as the next command after an idle period (default 30 s) answers that,
+and arrives with the failover suite (M8, §18).
 
 ## 7. Topologies
 
@@ -490,22 +498,38 @@ raises RD_4706 with the advice to configure cluster mode.
 
 ### 7.2 Sentinel
 
-Inputs: Sentinel endpoints, service name, optional Sentinel credentials.
-Algorithm (redis.io "Sentinel client spec"):
+Inputs: a `SentinelService`, the configuration's endpoint (§10.1): the
+service name, the Sentinels in order, and optional Sentinel credentials,
+which are not the primary's. Algorithm (redis.io "Sentinel client spec"):
 
-1. Try each Sentinel in order with a 250 ms connect timeout; the first that
-   answers moves to the front of the list.
+1. Ask each Sentinel in order, on a connection of its own with a connect
+   budget of at most 250 ms, its credentials, database 0, no persistent
+   socket and no key prefix, closed after the answer. One that does not
+   answer (refused, timed out, reset, a reply that breaks the protocol) is
+   skipped; one that answers an error (wrong credentials, no `SENTINEL`
+   command) ends the search with that error, and so does the operation's
+   deadline.
 2. `SENTINEL get-master-addr-by-name <service>`: an address, or `null` (try
-   the next Sentinel).
-3. Connect to the address; `ROLE` must answer `master`. Otherwise wait 250 ms
-   and restart at 1, until the operation deadline.
-4. Re-run 1–3 on every reconnection and on the triggers of §7.4.
+   the next Sentinel). The first Sentinel that names an address moves to
+   the front of the list, the others keeping their order.
+3. Connect to the address with `ROLE` as the handshake's last command
+   (§4.5); it must answer `master`, or the handshake fails with RD_4732 and
+   the socket closes, nothing of the caller's sent. Then wait 250 ms and
+   restart at 1, until the operation deadline; without one, until a
+   primary answers.
+4. Re-run 1–3 whenever the connection is gone (closed, failed, or closed by
+   the server while idle, §6.6, as a Sentinel closes the clients of a
+   primary it demotes) and on the triggers of §7.4.
 
-Errors: RD_4730 when no Sentinel answered; RD_4731 when all answered `null`;
-RD_4732 when `ROLE` never matched. Replicas: `SENTINEL replicas <service>`,
-each verified with `ROLE`. A master change closes every pooled connection to
-the old address. In workers, an optional listener subscribes to
-`+switch-master`.
+Errors: RD_4730 when no Sentinel answered, with the service as the node and
+how the last Sentinel failed; RD_4731 when every Sentinel that answered
+said `null`; RD_4732 when `ROLE` never matched before the deadline. A
+primary at a new address gets a connection of its own; the one to the old
+address is closed already, since the router asks again only once it is
+gone. Replicas (`SENTINEL replicas <service>`, each verified with `ROLE`)
+and read preference (ADR-013) arrive with M4; until then every command goes
+to the primary. In workers, an optional listener subscribing to
+`+switch-master` arrives with the subscriber (M5).
 
 ### 7.3 Cluster
 
@@ -528,7 +552,7 @@ the old address. In workers, an optional listener subscribes to
 | --- | --- | --- |
 | `READONLY` from the node used as primary | resolve again | refresh |
 | `LOADING`, `MASTERDOWN` on the primary | resolve again after back-off | refresh |
-| refused or reset connection to a known node | resolve again | refresh |
+| refused or reset connection to a known node, or one the server closed while idle (§6.6) | resolve again | refresh |
 | `MOVED` | — | update slot, refresh |
 | more than 3 `MOVED` in one operation | — | refresh before continuing |
 | `CLUSTERDOWN`, unassigned slot | — | refresh, back off |
@@ -760,7 +784,7 @@ change of configuration or of the calling code fixes it (ADR-027).
 | 4705 | `NoReplicaAvailable` | Runtime | read preference `Replica` and none is healthy |
 | 4706 | `ClusterRedirectUnexpected` | Configuration | `MOVED` or `ASK` on a client not configured for cluster |
 | 4730 | `SentinelUnreachable` | Runtime | no Sentinel answered |
-| 4731 | `SentinelMasterUnknown` | Configuration | every Sentinel answered `null` for the service |
+| 4731 | `SentinelMasterUnknown` | Configuration | every Sentinel that answered said `null` for the service |
 | 4732 | `RoleMismatch` | Runtime | the address never answered the expected `ROLE` |
 | 4750 | `CredentialsUnavailable` | Runtime | the provider failed |
 | 4751 | `ReauthenticationFailed` | Configuration | fresh credentials were refused |
@@ -820,8 +844,7 @@ attempt with nothing sent, no limit and no words.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `topology` | standalone | standalone, sentinel, cluster, multi-endpoint |
-| `endpoints` | `127.0.0.1:6379` | seeds, Sentinels or the single node |
+| `endpoint` | required | an `Endpoint` (one node), or a `SentinelService` (§7.2): the service, its Sentinels and their credentials; cluster seeds (M4) and multiple endpoints (M7) join this union |
 | `database` | 0 | not 0 in cluster unless the server supports it |
 | `credentials` | none | `StaticCredentials` or a `CredentialsProvider` |
 | `protocol` | `auto` | `auto` (RESP3, fall back), `resp3` (required), `resp2` |
@@ -854,9 +877,11 @@ db          = 1*DIGIT
 ```
 
 Schemes are lower case. A `userinfo` without `:` is a username (redis.io's
-portable form writes the username before the password). Until the Sentinel
-and cluster milestones (M3, M4) the parser reads the node and socket forms
-and refuses the other two schemes (RD_4601).
+portable form writes the username before the password). In a Sentinel DSN
+the `userinfo` is the primary's, the service name is percent-encoded, and
+`sentinel_username` and `sentinel_password` are the Sentinels' credentials,
+which no other form takes (RD_4600). Until the cluster milestone (M4) the
+parser refuses the cluster schemes (RD_4601).
 
 ### 10.3 Query parameters (closed list)
 
@@ -867,7 +892,7 @@ and refuses the other two schemes (RD_4601).
 `tls_verify` (`full`, `none`), `sentinel_username`, `sentinel_password`,
 `profile`. Any other parameter is RD_4602, and so is, until its milestone,
 a parameter whose feature does not exist yet (`read_preference`, `zone`,
-the Sentinel credentials, `profile`).
+`profile`).
 
 ### 10.4 Redaction
 
@@ -1061,8 +1086,12 @@ servers, **F** failover (a server is killed or reconfigured during the test).
   name it in their docblock (`Scenario S33.`), and the conformance suite
   fails when a delivered scenario has none (M1: S07, S33).
 - The integration suite runs against the servers `REDIS_ENDPOINT` and
-  `VALKEY_ENDPOINT` name, and the TLS port `REDIS_TLS_ENDPOINT` names, whose
-  certificate authority `REDIS_TLS_CA` names (`tools/tls/certificates.sh`);
+  `VALKEY_ENDPOINT` name, the TLS port `REDIS_TLS_ENDPOINT` names, whose
+  certificate authority `REDIS_TLS_CA` names (`tools/tls/certificates.sh`),
+  and the Sentinel groups `REDIS_SENTINEL_DSN` and `VALKEY_SENTINEL_DSN`
+  name (`tools/sentinel/group.sh`: a primary, a replica and three Sentinels
+  each); its tests of kind F, in the group `failover`, reconfigure a group,
+  so the mutation run, whose mutants run in parallel, leaves them out;
   CI builds the pinned tags of Redis, with TLS, and Valkey from source, with
   the commit checked. Skips are reported by name, and the
   catalog comparison runs only on the exact versions the catalog describes.
@@ -1090,8 +1119,8 @@ per the header table.
 | --- | --- | --- |
 | M1 | protocol, catalog generator and key extraction, hash slots, error table | done (#2) |
 | M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | done (#4) |
-| M3 | Sentinel | planned |
-| M4 | cluster: map, redirects, policies, cross-node pipelines | planned |
+| M3 | Sentinel: the primary of a service (§7.2), the idle-socket look (§6.6); replicas and read preference move to M4 | done (#6) |
+| M4 | cluster: map, redirects, policies, cross-node pipelines; replicas and read preference (ADR-013) for Sentinel and cluster | planned |
 | M5 | Subscriber, client-side cache | planned |
 | M6 | locks and conditional writes, streams, session handler | planned |
 | M7 | credentials providers, profiles, events, multi-endpoint failover | planned |
@@ -1130,4 +1159,18 @@ The README's *Limits* section mirrors this list for each release:
   one more each time, so keep one client per configuration;
 - under a key prefix, a command the catalog does not know (a module's, or a
   newer server's) needs its keys marked with `Key` until the run-time
-  completion of ADR-006 (`COMMAND INFO`) arrives.
+  completion of ADR-006 (`COMMAND INFO`) arrives;
+- under Sentinel, every command goes to the primary: replicas and read
+  preference arrive with M4;
+- under Sentinel, a client finds a new primary when its connection fails or
+  the server closes it, or on `READONLY`, `LOADING` or `MASTERDOWN`; the
+  `+switch-master` listener that tells it sooner arrives with the
+  subscriber (M5). Between a failover and the moment the Sentinels demote
+  the old primary (about 8 s while it stays up), a connection to it still
+  writes there, as with every Sentinel client;
+- each new client asks the Sentinels on its first call: nothing is kept
+  between PHP requests, so a short-lived worker pays that round trip per
+  request;
+- a persistent client keeps the socket to a primary that moved until its
+  worker ends, since a later request cannot know the old address;
+- the TLS options apply to the Sentinels and to the primary alike.

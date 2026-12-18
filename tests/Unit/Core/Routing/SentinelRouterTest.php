@@ -179,16 +179,27 @@ final class SentinelRouterTest extends TestCase
         self::assertSame(3, $network->opensTo('10.0.0.5:6379'), 'the same node, asked about again');
     }
 
-    #[Test]
-    public function failsWhenEverySentinelThatAnsweredKnowsNoSuchService(): void
+    /** @return iterable<string, array{array<string, list<RecordedTransport>>}> */
+    public static function servicesNoSentinelKnows(): iterable
     {
-        $network = new ScriptedNetwork([
-            '10.0.0.1:26379' => [self::sentinel(self::UNKNOWN)],
-            '10.0.0.3:26379' => [self::sentinel("*-1\r\n")],
-        ]);
+        yield 'then the last one down' => [['10.0.0.1:26379' => [self::sentinel(self::UNKNOWN)]]];
+        yield 'the last one, in RESP2' => [['10.0.0.3:26379' => [self::sentinel("*-1\r\n")]]];
+        yield 'every one' => [['10.0.0.1:26379' => [self::sentinel(self::UNKNOWN)], '10.0.0.2:26379' => [self::sentinel(self::UNKNOWN)], '10.0.0.3:26379' => [self::sentinel(self::UNKNOWN)]]];
+    }
 
+    /**
+     * A Sentinel that said `null` makes the end RD_4731, even when the
+     * others were down: the service is what the configuration must fix.
+     *
+     * @param array<string, list<RecordedTransport>> $sockets
+     */
+    #[Test]
+    #[DataProvider('servicesNoSentinelKnows')]
+    public function failsWhenEverySentinelThatAnsweredKnowsNoSuchService(array $sockets): void
+    {
         $this->expectException(SentinelMasterUnknownException::class);
-        $this->router($network, sentinels: ['10.0.0.1', '10.0.0.2', '10.0.0.3'])->primary(Deadline::in(1_000), new Attempt());
+
+        $this->router(new ScriptedNetwork($sockets), sentinels: ['10.0.0.1', '10.0.0.2', '10.0.0.3'])->primary(Deadline::in(1_000), new Attempt());
     }
 
     #[Test]

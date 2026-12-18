@@ -150,6 +150,10 @@ final class ConnectionTest extends TestCase
         self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value);
         self::assertTrue(str_ends_with($transport->written, self::bytes(Command::of('ROLE'), Command::of('PING'))), 'ROLE ends the handshake');
         self::assertSame('10.0.0.5:6381', $connection->node());
+
+        $brief = new RecordedTransport(incoming: [self::HANDSHAKE . "*1\r\n$6\r\nmaster\r\n", "+PONG\r\n"]);
+        $named = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $brief, 'master');
+        self::assertSame('PONG', $named->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value, 'the role is the first element, whatever follows');
     }
 
     /** Scenario S12: a node that answers ROLE as a replica fails the handshake with nothing sent, and its socket closes. */

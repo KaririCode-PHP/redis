@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0
+Accepted — design baseline for 1.0.0; amended 2026-12-18 (milestone M3)
 
 ## Date
 
@@ -87,6 +87,31 @@ study:
   kills the primary of a Sentinel group and of a cluster shard and asserts that
   writes resume within the deadline without restarting the process
   (SPEC-001 §16).
+
+Amended 2026-12-18 (milestone M3), as built for Sentinel:
+
+- The router answers `primary(deadline, attempt)` before each attempt and
+  hears each failure through `failed()` before the retry delay; the client
+  asks `canFindAnotherPrimary()` before retrying `READONLY`, which a single
+  node surfaces and Sentinel answers by asking again.
+- The configuration's endpoint is `Endpoint|SentinelService`, so a
+  configuration names one node or one service and never both; a connection
+  takes only a node (RD_4603), and the router derives the configuration of
+  each node and Sentinel it reaches from the client's.
+- `ROLE` is the last command of the handshake of a node a Sentinel named,
+  so the check costs no round trip and a node of another role receives
+  nothing of the caller's (RD_4732).
+- Sentinel's `CLIENT KILL` after a reconfiguration is caught before a write:
+  an idle socket the server closed is replaced before anything is sent
+  (SPEC-001 §6.6), and the router asks the Sentinels again.
+- A Sentinel is asked on a connection of its own, closed after the answer:
+  resolutions are rare (a new client, a failover) and a socket kept for
+  them would be the one most likely to be stale. An error reply from a
+  Sentinel ends the search, since only the configuration can fix it.
+- Deferred: replicas with read preference (ADR-013) to M4, where both
+  topologies get them; the `+switch-master` listener to the subscriber
+  (M5). The failover test forces a failover (`SENTINEL FAILOVER`) on a live
+  group; killing a node belongs to the failover suite of M8.
 
 ## Consequences
 

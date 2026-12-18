@@ -9,6 +9,7 @@ use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Tests\Support\LocalServer;
+use KaririCode\Redis\Tests\Support\ServerConnection;
 use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\IoFailure;
@@ -276,6 +277,53 @@ final class StreamTransportTest extends ServerTestCase
         usleep(20_000);
         self::assertTrue($this->transport->isClosedByPeer());
         $server->close();
+    }
+
+    /**
+     * The look never waits, whatever the socket's read timeout, and leaves
+     * the socket waiting for replies as before (SPEC-001 §6.6).
+     */
+    #[Test]
+    public function looksAtAnIdleSocketWithoutWaitingOrChangingHowItReads(): void
+    {
+        self::assertNull($this->transport->open(self::endpoint(ServerFamily::Redis), new TlsOptions(), Deadline::in(2_000)));
+        self::assertSame("+PONG\r\n", $this->exchange(self::PING, Deadline::in(2_000)));
+
+        $start = hrtime(true);
+        self::assertFalse($this->transport->isClosedByPeer(), 'open and silent');
+        self::assertLessThan(50_000_000, hrtime(true) - $start, 'the look does not wait for bytes');
+
+        self::assertSame(strlen(self::PING), $this->transport->send(self::PING, Deadline::in(2_000)));
+        usleep(50_000);
+        self::assertFalse($this->transport->isClosedByPeer(), 'a reply waits to be read');
+        self::assertSame("+PONG\r\n", $this->transport->receive(Deadline::in(2_000)));
+        self::assertSame("+OK\r\n", $this->exchange(self::SLEEP, Deadline::in(2_000)), 'reads wait again after the look');
+    }
+
+    /**
+     * A TLS socket the server closed reads as closed too: the server sends
+     * its closing alert first, which the look tells from a reply.
+     */
+    #[Test]
+    public function tellsAnIdleTlsSocketTheServerClosed(): void
+    {
+        [$endpoint, $authority] = self::tlsEndpoint();
+        self::assertNull($this->transport->open($endpoint, new TlsOptions(enabled: true, caFile: $authority), Deadline::in(2_000)));
+        $id = trim(substr($this->exchange(self::CLIENT_ID, Deadline::in(2_000)), 1));
+        self::assertFalse($this->transport->isClosedByPeer(), 'open and silent');
+
+        self::assertSame(strlen(self::PING), $this->transport->send(self::PING, Deadline::in(2_000)));
+        usleep(50_000);
+        self::assertFalse($this->transport->isClosedByPeer(), 'a reply waits to be read');
+        self::assertSame("+PONG\r\n", $this->transport->receive(Deadline::in(2_000)), 'the look took none of it');
+        self::assertSame("+OK\r\n", $this->exchange(self::SLEEP, Deadline::in(2_000)), 'reads wait again after the look');
+
+        $admin = ServerConnection::open(self::endpoint(ServerFamily::Redis)->address());
+        self::assertSame(1, $admin->call('CLIENT', 'KILL', 'ID', $id));
+        $admin->close();
+        usleep(50_000);
+
+        self::assertTrue($this->transport->isClosedByPeer());
     }
 
     #[Test]
