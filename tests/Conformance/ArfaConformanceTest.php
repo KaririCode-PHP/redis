@@ -80,7 +80,10 @@ final class ArfaConformanceTest extends TestCase
      * transports: the socket a stream transport owns, and the script and the
      * bytes written of a recorded one (ADR-003), and the connection: its
      * state, transport, parser, owner process and server, and the bytes of
-     * the exchange in progress (ADR-008).
+     * the exchange in progress (ADR-008), and the routers: the primary and
+     * the Sentinels the Sentinel router found, and the slot map of the
+     * cluster router, its connection to each node, when it read the map and
+     * the redirects of the attempt in progress (ADR-010, ADR-011).
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
@@ -112,6 +115,12 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Protocol\Parser::$lineEnd',
         'KaririCode\Redis\Core\Protocol\Parser::$offset',
         'KaririCode\Redis\Core\Protocol\Parser::$stack',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$connections',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$endpoints',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$map',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$moved',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$readAt',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$stale',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$sentinels',
     ];

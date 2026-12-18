@@ -9,6 +9,7 @@ use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Deadline;
+use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\ServerInfo;
 
 /**
@@ -25,7 +26,7 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  *
  * Side effects: network I/O when primary() finds or opens the node.
  *
- * Example: see StandaloneRouter and SentinelRouter.
+ * Example: see StandaloneRouter, SentinelRouter and ClusterRouter.
  *
  * References: ADR-010; SPEC-001 §3.1, §7.
  *
@@ -34,12 +35,28 @@ use KaririCode\Redis\ValueObject\ServerInfo;
 interface Router
 {
     /**
-     * The connection to the primary for the next attempt; the node is
-     * found again first when the last connection is gone.
+     * The connection to the primary for the next attempt, the primary of
+     * hash slot $slot in a cluster (null: a command without keys); the node
+     * is found again first when the last connection is gone.
      *
      * @throws RedisException when no primary can be found or reached before the deadline
      */
-    public function primary(Deadline $operation, Attempt $attempt): Connection;
+    public function primary(Deadline $operation, Attempt $attempt, ?int $slot = null): Connection;
+
+    /** Whether primary() takes the hash slot of each command: in a cluster (SPEC-001 §8.4). */
+    public function routesBySlot(): bool;
+
+    /**
+     * Where a command goes again after a node answered it with $error:
+     * the connection, and whether `ASKING` goes first (SPEC-001 §7.3). Null
+     * for an error that is no redirect, and for every error outside a
+     * cluster.
+     *
+     * @return array{Connection, bool}|null
+     *
+     * @throws RedisException when the slot map read again fails
+     */
+    public function redirected(ErrorReply $error, Connection $from, Deadline $operation, Attempt $attempt): ?array;
 
     /** Takes an attempt's failure: a signal of SPEC-001 §7.4 makes the next primary() find the node again. */
     public function failed(ExchangeFailure $failure): void;

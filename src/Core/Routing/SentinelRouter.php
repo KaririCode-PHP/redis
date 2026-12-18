@@ -15,7 +15,6 @@ use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\MasterDownException;
-use KaririCode\Redis\Exception\OperationDeadlineExceededException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\RoleMismatchException;
@@ -24,6 +23,7 @@ use KaririCode\Redis\Exception\SentinelUnreachableException;
 use KaririCode\Redis\Exception\ServerLoadingException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
+use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\ServerInfo;
@@ -132,7 +132,7 @@ final class SentinelRouter implements Router
      * @throws RedisException a Sentinel's error reply, or a failure to open the node they named
      */
     #[\Override]
-    public function primary(Deadline $operation, Attempt $attempt): Connection
+    public function primary(Deadline $operation, Attempt $attempt, ?int $slot = null): Connection
     {
         $current = $this->primary;
         if ($current !== null && $current->tidy() === ConnectionState::Ready) {
@@ -158,6 +158,20 @@ final class SentinelRouter implements Router
         if (in_array(needle: $failure::class, haystack: self::DEMOTED, strict: true)) {
             $this->primary?->close();
         }
+    }
+
+    /** Never: one primary serves every key. */
+    #[\Override]
+    public function routesBySlot(): bool
+    {
+        return false;
+    }
+
+    /** Never: outside a cluster, a redirect is the error RD_4706. */
+    #[\Override]
+    public function redirected(ErrorReply $error, Connection $from, Deadline $operation, Attempt $attempt): ?array
+    {
+        return null;
     }
 
     /** Always: after a failover the Sentinels name another node (ADR-010). */
@@ -226,7 +240,7 @@ final class SentinelRouter implements Router
      */
     private function skip(ExchangeFailure $failure, bool $ends, Attempt $attempt): void
     {
-        if (!self::isUnanswered($failure)) {
+        if (!Unanswered::is($failure)) {
             throw $failure;
         }
 
@@ -303,16 +317,5 @@ final class SentinelRouter implements Router
             attempt: $attempt->number,
             systemError: $last->systemError,
         );
-    }
-
-    /**
-     * Whether $failure means the Sentinel did not answer: anything but an
-     * error reply, a reply of another shape, or the operation's deadline.
-     */
-    private static function isUnanswered(ExchangeFailure $failure): bool
-    {
-        $execution = $failure->diagnostics->execution;
-
-        return !$failure instanceof OperationDeadlineExceededException && $execution !== Execution::Rejected && $execution !== Execution::Executed;
     }
 }

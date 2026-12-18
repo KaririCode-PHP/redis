@@ -6,6 +6,7 @@ namespace KaririCode\Redis;
 
 use Closure;
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Contract\HashCommands;
 use KaririCode\Redis\Contract\KeyCommands;
@@ -29,11 +30,14 @@ use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Core\Execution\KeyPrefix;
+use KaririCode\Redis\Core\Routing\ClusterRouter;
 use KaririCode\Redis\Core\Routing\Router;
 use KaririCode\Redis\Core\Routing\SentinelRouter;
+use KaririCode\Redis\Core\Routing\SlotFinder;
 use KaririCode\Redis\Core\Routing\StandaloneRouter;
 use KaririCode\Redis\Core\Execution\Script;
 use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\FrameKind;
 use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\Enum\ServerFamily;
@@ -42,11 +46,13 @@ use KaririCode\Redis\Exception\CommandNotAllowedException;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\KeysUnknownException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
+use KaririCode\Redis\Exception\RedirectLimitExceededException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ScriptNotFoundException;
 use KaririCode\Redis\Exception\TransactionDiscardedException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
+use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Frame;
 use KaririCode\Redis\ValueObject\PipelineResult;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
@@ -140,6 +146,9 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     /** Commands after which the server no longer sends one reply per command. */
     private const array REPLY_COUNT = ['MONITOR', 'SYNC', 'PSYNC'];
 
+    /** The redirects one call follows before RD_4700 (SPEC-001 §7.3). */
+    private const int MOST_REDIRECTS = 5;
+
     /** Commands that transaction() sends itself, around the commands it queues. */
     private const array TRANSACTION = ['MULTI', 'EXEC', 'DISCARD', 'WATCH', 'UNWATCH'];
 
@@ -153,6 +162,8 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
     private ReplyShape $shape;
 
+    private SlotFinder $slots;
+
     /**
      * @param (Closure(): Transport)|null $transports makes the transport of each connection; a StreamTransport by default
      */
@@ -162,11 +173,14 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     ) {
         $transports ??= static fn(): Transport => new StreamTransport();
         $endpoint = $config->endpoint;
-        $this->router = $endpoint instanceof SentinelService
-            ? new SentinelRouter(config: $config, service: $endpoint, transports: $transports)
-            : new StandaloneRouter($config, $transports);
+        $this->router = match (true) {
+            $endpoint instanceof SentinelService => new SentinelRouter(config: $config, service: $endpoint, transports: $transports),
+            $endpoint instanceof ClusterSeeds => new ClusterRouter($config, $transports),
+            default => new StandaloneRouter($config, $transports),
+        };
         $this->blockTimes = new BlockTime();
         $this->catalog = new CommandCatalog();
+        $this->slots = new SlotFinder($this->catalog);
         $this->prefix = $config->prefix === '' ? null : new KeyPrefix($config->prefix);
         $this->shape = new ReplyShape($config->endpoint->label());
     }
@@ -213,9 +227,9 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
         return $this->retrying(
             exchange: function (Attempt $attempt) use ($sent, $operation, $readBudgets): mixed {
-                $connection = $this->router->primary($operation, $attempt);
+                [$connection, $reply] = $this->routed(command: $sent, operation: $operation, readBudgets: $readBudgets, attempt: $attempt);
 
-                return $this->valueOf(connection: $connection, command: $sent, reply: $connection->exchange(commands: [$sent], operation: $operation, readBudgets: $readBudgets, attempt: $attempt)[0]);
+                return $this->valueOf(connection: $connection, command: $sent, reply: $reply);
             },
             operation: $operation,
             attempt: $attempt,
@@ -401,6 +415,51 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
                 $attempt = $attempt->next();
             }
         }
+    }
+
+    /**
+     * Sends one command to the node the router names for it, by the slot of
+     * its keys in a cluster, and follows `MOVED` and `ASK` to the node they
+     * name, up to five times (SPEC-001 §7.3).
+     *
+     * @param array<int, int|null> $readBudgets as Connection::exchange() takes them
+     *
+     * @return array{Connection, Frame} the connection that answered and its reply
+     *
+     * @throws RedirectLimitExceededException at the sixth redirect
+     * @throws RedisException a failure of the connection or of the router
+     */
+    private function routed(Command $command, Deadline $operation, array $readBudgets, Attempt $attempt): array
+    {
+        $slot = $this->router->routesBySlot() ? $this->slots->of($command, $this->family()) : null;
+        $connection = $this->router->primary(operation: $operation, attempt: $attempt, slot: $slot);
+        $reply = $connection->exchange(commands: [$command], operation: $operation, readBudgets: $readBudgets, attempt: $attempt)[0];
+        $redirects = 0;
+        while ($reply->value instanceof ErrorReply) {
+            $detour = $this->router->redirected(error: $reply->value, from: $connection, operation: $operation, attempt: $attempt);
+            if ($detour === null) {
+                break;
+            }
+
+            if (++$redirects > self::MOST_REDIRECTS) {
+                throw RedirectLimitExceededException::afterFive(new Diagnostics(
+                    node: $connection->node(),
+                    phase: Phase::Read,
+                    execution: Execution::Rejected,
+                    idempotent: $attempt->idempotent,
+                    command: $command->name,
+                    attempt: $attempt->number,
+                    redirects: $redirects,
+                ));
+            }
+
+            [$connection, $asking] = $detour;
+            $reply = $asking
+                ? $connection->exchange(commands: [Command::of('ASKING'), $command], operation: $operation, readBudgets: array_key_exists(0, $readBudgets) ? [1 => $readBudgets[0]] : [], attempt: $attempt)[1]
+                : $connection->exchange(commands: [$command], operation: $operation, readBudgets: $readBudgets, attempt: $attempt)[0];
+        }
+
+        return [$connection, $reply];
     }
 
     /**
