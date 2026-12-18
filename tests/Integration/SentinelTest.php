@@ -36,7 +36,10 @@ final class SentinelTest extends ServerTestCase
     private const int DOWN = 1;
 
     /** How long a failover may take: the promotion, then the demotion of the old primary, 8 s after the switch. */
-    private const int FAILOVER_SECONDS = 30;
+    private const int FAILOVER_SECONDS = 60;
+
+    /** A forced failover the Sentinel gave up on (failover-timeout 5 s) is asked for again after this long. */
+    private const int ASK_AGAIN_SECONDS = 12;
 
     /** @return iterable<string, array{ServerFamily}> */
     public static function families(): iterable
@@ -124,7 +127,8 @@ final class SentinelTest extends ServerTestCase
      * Scenario S10: a Sentinel failover during a worker's life. Once the
      * Sentinels promote the replica and turn the old primary into a
      * replica, which closes its clients, the same client writes to the new
-     * primary.
+     * primary. A forced failover that the Sentinel abandons, or refuses
+     * while the replica still syncs after the last one, is asked for again.
      */
     #[Test]
     #[Group('failover')]
@@ -137,11 +141,18 @@ final class SentinelTest extends ServerTestCase
         self::assertTrue($client->set($key, 'before'));
         $old = self::primaryOf($family);
 
-        self::failOver($service);
-        $new = self::eventually(static function () use ($family, $old): ?Endpoint {
+        $asked = 0.0;
+        $new = self::eventually(static function () use ($family, $service, $old, &$asked): ?Endpoint {
             $now = self::primaryOf($family);
+            if ($now->label() !== $old->label()) {
+                return $now;
+            }
 
-            return $now->label() === $old->label() ? null : $now;
+            if (microtime(true) - $asked > self::ASK_AGAIN_SECONDS && self::failOver($service)) {
+                $asked = microtime(true);
+            }
+
+            return null;
         }, 'the Sentinels name a new primary');
         self::eventually(static fn(): ?bool => self::roleOf($old) === 'slave' ? true : null, 'the old primary is a replica');
 
@@ -181,13 +192,13 @@ final class SentinelTest extends ServerTestCase
         return $role[0];
     }
 
-    /** Asks a Sentinel to fail the service over, again while one is in progress or no replica is ready yet. */
-    private static function failOver(SentinelService $service): void
+    /**
+     * Asks a Sentinel to fail the service over: false while one is in
+     * progress or no replica is ready yet, as after the last failover.
+     */
+    private static function failOver(SentinelService $service): bool
     {
-        self::eventually(
-            static fn(): ?bool => self::open($service->sentinels[0])->call('SENTINEL', 'FAILOVER', $service->name) instanceof ErrorReply ? null : true,
-            'a Sentinel starts the failover',
-        );
+        return !self::open($service->sentinels[0])->call('SENTINEL', 'FAILOVER', $service->name) instanceof ErrorReply;
     }
 
     /**
