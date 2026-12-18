@@ -131,14 +131,14 @@ the milestone of §18 that brings each part is in brackets:
 | Namespace | Holds |
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
-| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`, ...) [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement`, `Order`, `ScoreEnd`, `Flush` [M2]; `ReadPreference` [M3–M4] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`, ...) [M2–M7] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement`, `Order`, `ScoreEnd`, `Flush` [M2]; `ReadPreference` [M4] |
 | `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields`, `ListPop`, `ScoredMember`, `SortedSetPop`, `PipelineResult` and `TransactionResult` [M2–M6] |
-| `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
+| `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2]; `SentinelService` [M3]; `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
 | `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
-| `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
+| `…\Core\Routing` | `Router`, internal, since it hands out connections; `StandaloneRouter`, `SentinelRouter` [M3]; `ClusterRouter`, `SlotMap`, decisions [M4] |
 | `…\Core\Execution` | `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2]; pipelines and transactions run in `Client`, their results are `ValueObject\PipelineResult` and `ValueObject\TransactionResult` [M2] |
 | `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, `ListMove`, `Block`, `ScoreCondition`, `ScoreRange`, `Limit`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
 | `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, `SetMethods`, `SortedSetMethods`, `ServerMethods`, ...) [M2] |

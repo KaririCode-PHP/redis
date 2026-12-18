@@ -412,14 +412,15 @@ The core is pure PHP and sans-I/O (ADR-002, ADR-003): the protocol, the
 catalog and key extraction compute, and only a transport touches a socket.
 The layers and the namespace of each part are in SPEC-001 §3.
 
-| Layer | Namespace | M1 | M2 |
-| --- | --- | --- | --- |
-| Values | `ValueObject`, `Enum`, `Configuration`, `Command` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` | `ClientConfig`, `Dsn`, `TlsOptions`, `Endpoint`, `Deadline`, `ServerInfo`, the results of typed commands and batches, command options |
-| Protocol | `Core\Protocol` | `Encoder`, `Parser` | |
-| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` | `BlockTime` |
-| Connection | `Core\Connection` | | `Connection`, `Handshake`, `StreamTransport`, `RecordedTransport`, `ShutdownGuard` |
-| Execution | `KaririCode\Redis`, `Contract`, `Core\Command`, `Core\Execution` | | `Client`, the typed command families, `ReplyShape`, `DefaultRetryPolicy`, `KeyPrefix`, `Script` |
-| Errors | `Exception` | `RedisCode` and the classes of the protocol's failures | the classes of connection, server and argument failures; 50 final classes in all, one per failure (ADR-027) |
+| Layer | Namespace | M1 | M2 | M3 |
+| --- | --- | --- | --- | --- |
+| Values | `ValueObject`, `Enum`, `Configuration`, `Command` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` | `ClientConfig`, `Dsn`, `TlsOptions`, `Endpoint`, `Deadline`, `ServerInfo`, the results of typed commands and batches, command options | `SentinelService`, the Sentinel DSN |
+| Protocol | `Core\Protocol` | `Encoder`, `Parser` | | |
+| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` | `BlockTime` | |
+| Connection | `Core\Connection` | | `Connection`, `Handshake`, `StreamTransport`, `RecordedTransport`, `ShutdownGuard` | `ROLE` in the handshake, the idle look |
+| Routing | `Core\Routing` | | | `Router`, `StandaloneRouter`, `SentinelRouter` |
+| Execution | `KaririCode\Redis`, `Contract`, `Core\Command`, `Core\Execution` | | `Client`, the typed command families, `ReplyShape`, `DefaultRetryPolicy`, `KeyPrefix`, `Script` | the client asks its router before each attempt |
+| Errors | `Exception` | `RedisCode` and the classes of the protocol's failures | the classes of connection, server and argument failures; 50 final classes in all, one per failure (ADR-027) | RD_4730, RD_4731 and RD_4732; 53 final classes |
 
 ## Ecosystem
 
@@ -458,6 +459,9 @@ correlation ID, and the message stays in your logs.
 | `ConflictingOptionsException` | Configuration | RD_4604 | |
 | `TlsUnavailableException` | Configuration | RD_4605 | |
 | `InvalidPrefixException` | Configuration | RD_4606 | |
+| `SentinelUnreachableException` | Runtime | RD_4730 | `diagnostics`: the service and how the last Sentinel failed |
+| `SentinelMasterUnknownException` | Configuration | RD_4731 | |
+| `RoleMismatchException` | Runtime | RD_4732 | `diagnostics`: the node and the role it answered |
 
 The full table of codes, with the milestone that raises each, is SPEC-001
 §9.1.
