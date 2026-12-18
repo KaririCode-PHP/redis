@@ -45,7 +45,7 @@ trait StringMethods
     #[\Override]
     public function set(string $key, string $value, ?Expiry $expiry = null, ?SetCondition $condition = null): bool
     {
-        $set = Command::of('SET', $key, $value, ...self::setOptions(expiry: $expiry, condition: $condition));
+        $set = Command::of('SET', $key, $value, ...self::wordsOfSet(expiry: $expiry, condition: $condition));
 
         return $this->shape->written($set, $this->execute($set));
     }
@@ -53,7 +53,7 @@ trait StringMethods
     #[\Override]
     public function swap(string $key, string $value, ?Expiry $expiry = null, ?SetCondition $condition = null): ?string
     {
-        $set = Command::of('SET', $key, $value, ...[...self::setOptions(expiry: $expiry, condition: $condition), 'GET']);
+        $set = Command::of('SET', $key, $value, ...[...self::wordsOfSet(expiry: $expiry, condition: $condition), 'GET']);
 
         return $this->shape->nullableText($set, $this->execute($set));
     }
@@ -193,7 +193,7 @@ trait StringMethods
      *
      * @throws ArgumentRefusedException for `Expiry::persist()`
      */
-    private static function setOptions(?Expiry $expiry, ?SetCondition $condition): array
+    private static function wordsOfSet(?Expiry $expiry, ?SetCondition $condition): array
     {
         if ($expiry !== null && $expiry->persists()) {
             throw ArgumentRefusedException::expiryOfAnotherCommand('SET');

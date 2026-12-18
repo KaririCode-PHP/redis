@@ -61,7 +61,7 @@
                 "version": "5.0",
                 "level": 2
             },
-            "spec": "4.6.2",
+            "spec": "4.8.1",
             "error-code-range": "RD 4600–4799"
         },
         "branch-alias": {
@@ -77,6 +77,7 @@
         "psalm": "kcode run psalm --no-cache --show-info=false",
         "complexity": "kcode complexity src tools/complexity-baseline.json",
         "perf-audit": "kcode perf:audit",
+        "perf-cachegrind": "kcode --no-docker perf:cachegrind",
         "mutation": [
             "Composer\\Config::disableProcessTimeout",
             "kcode run infection --threads=max --only-covering-test-cases --no-progress --show-mutations=0"

@@ -65,15 +65,15 @@ final readonly class KeyExtractor
         foreach ($spec->keySpecs as $keySpec) {
             $positions = $keySpec->positions($argv);
             if ($keySpec->isNotKey()) {
-                $slotOnly = [...$slotOnly, ...$positions ?? []];
+                $slotOnly[] = $positions ?? [];
                 continue;
             }
             if ($positions === null && $complete) {
                 return KeyPositions::none();
             }
-            $keys = [...$keys, ...$positions ?? []];
+            $keys[] = $positions ?? [];
         }
 
-        return KeyPositions::of(keys: $keys, slotOnly: $slotOnly, isComplete: $complete);
+        return KeyPositions::of(keys: array_merge(...$keys), slotOnly: array_merge(...$slotOnly), isComplete: $complete);
     }
 }

@@ -48,6 +48,7 @@ final class BlockTimeTest extends TestCase
         yield 'XREADGROUP with a consumer named BLOCK' => [Command::of('XREADGROUP', 'GROUP', 'g', 'BLOCK', 'STREAMS', 'a', '>'), null];
         yield 'XREADGROUP with a consumer named BLOCK that blocks' => [Command::of('XREADGROUP', 'GROUP', 'g', 'BLOCK', 'BLOCK', 700, 'STREAMS', 'a', '>'), 700];
         yield 'BLOCK without its value' => [Command::of('XREAD', 'BLOCK'), null];
+        yield 'XREAD with neither BLOCK nor STREAMS' => [Command::of('XREAD', 'COUNT', 10), null];
         yield 'zero: without end' => [Command::of('BLPOP', 'a', 0), 0];
         yield 'WAIT zero' => [Command::of('WAIT', 0, 0), 0];
         yield 'not a number' => [Command::of('BLPOP', 'a', 'soon'), null];

@@ -1,14 +1,14 @@
 # Contributing to KaririCode Redis
 
 Part of the KaririCode Framework. Contributions follow **ARFA 1.3 (Level 1)**
-and the **KaririCode Specification 4.6.2**. A pull request is mergeable only
+and the **KaririCode Specification 4.8.1**. A pull request is mergeable only
 when `composer check` passes.
 
 ## Requirements
 
 - PHP 8.4+ and Composer 2
 - [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`)
-  1.8.0, checked against its published SHA-256; pcov or Xdebug for mutation
+  1.9.1, checked against its published SHA-256; pcov or Xdebug for mutation
   testing
 - For the integration suite, a Redis and a Valkey server at the versions the
   catalog describes (below)
@@ -96,6 +96,8 @@ versions), never the text of the sources, whose licences differ by version
 | PER Coding Style | `composer cs-check` (`composer cs-fix` to apply) | 0 files to fix |
 | Complexity (§13) | `composer complexity` (`kcode complexity`) | cyclomatic ≤ 10, cognitive ≤ 15, nesting ≤ 3, parameters ≤ 4; `tools/complexity-baseline.json` may only shrink |
 | Mutation testing | `composer mutation` | MSI ≥ 80 and covered MSI ≥ 80 |
+| Algorithmic cost (§13.3) | `composer perf-audit` | 0 findings |
+| Instruction counts (§13.4) | `composer perf-cachegrind`, with Valgrind, OPcache loaded and `opcache.file_update_protection=0` | every lane `passed`; on another PHP build than the baseline's (8.4.28) a lane is undecided, so CI only runs each lane to check its total (ADR-028) |
 | Security | `composer security` (`kcode secret:scan`) | valid manifest and lock, no advisories in either lock, no secrets |
 | SBOM | `composer sbom` (`kcode sbom`) | CycloneDX 1.5 written to `sbom.cdx.json` |
 

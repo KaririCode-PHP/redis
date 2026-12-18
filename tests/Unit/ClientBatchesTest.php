@@ -6,6 +6,7 @@ namespace KaririCode\Redis\Tests\Unit;
 
 use KaririCode\Redis\Client;
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Core\Command\ReplyShape;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\RecordedTransport;
 use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
@@ -42,6 +43,7 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(PipelineResult::class)]
 #[CoversClass(TransactionResult::class)]
 #[CoversClass(Script::class)]
+#[CoversClass(ReplyShape::class)]
 final class ClientBatchesTest extends TestCase
 {
     private const string HANDSHAKE = "%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n";

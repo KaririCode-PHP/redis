@@ -14,6 +14,9 @@ the client does, and read an ADR when you need to know why.
 
 ## Quality record
 
+- [QD-V480-COMPLIANCE](quality/QD-V480-COMPLIANCE.md): the gates of
+  milestone M2 on Specification 4.8.1 and Devkit 1.9.1, the instruction
+  lanes, the end-to-end runs and the findings against the official sources.
 - [QD-V462-COMPLIANCE](quality/QD-V462-COMPLIANCE.md): the gates of
   milestone M1, the end-to-end runs against Redis 8.12.2 and Valkey 9.2.2,
   the equivalent mutants and the defects the official sources revealed.
@@ -49,3 +52,4 @@ the client does, and read an ADR when you need to know why.
 | [ADR-025](adr/ADR-025-compatibility-tests-and-toolchain.md) | Compatibility promise, server matrix and tests |
 | [ADR-026](adr/ADR-026-typed-commands-and-generated-builders.md) | Typed commands where the shape matters, generated builders for the rest |
 | [ADR-027](adr/ADR-027-one-class-per-failure-in-the-family-of-whoever-must-act.md) | One class per failure, in the family of whoever must act; corrects ADR-007 and ADR-012 |
+| [ADR-028](adr/ADR-028-instruction-lanes-for-the-request-path.md) | Instruction lanes for the parser, the encoder, the hash slot and a pipeline |

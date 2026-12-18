@@ -99,7 +99,8 @@ interface StringCommands
 
     /**
      * `SETRANGE`: overwrites from $offset, padding with zero bytes; the
-     * string's length after.
+     * string's length after. The name, a setter's that returns a value, is
+     * the protocol's: Redis's `SETRANGE` command imposes it (E-089).
      *
      * @throws RedisException ArgumentRefusedException for a negative offset
      *

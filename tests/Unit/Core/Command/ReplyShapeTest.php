@@ -67,6 +67,9 @@ final class ReplyShapeTest extends TestCase
         self::assertSame([ExpiryOutcome::Missing, ExpiryOutcome::Missing], $shape->expiryOutcomes(command: $command, value: [], asked: 2), 'an empty reply: a missing key');
         [$cursor, $page] = $shape->fieldsPage($command, ['0', ['a', '1']]);
         self::assertSame(['0', ['a'], ['1']], [$cursor, $page->names(), $page->values()]);
+        self::assertNull($shape->execReplies(exec: $command, value: null, queued: 2), 'a watched key changed: the server ran none');
+        self::assertSame(['OK', 7], $shape->execReplies(exec: $command, value: [4 => 'OK', 9 => 7], queued: 2), 'one reply per queued command, as a list');
+        self::assertSame([], $shape->execReplies(exec: $command, value: [], queued: 0));
     }
 
     /** @return iterable<string, array{\Closure(ReplyShape, Command, mixed): mixed, mixed}> */
@@ -86,6 +89,7 @@ final class ReplyShapeTest extends TestCase
         $integers = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->integers($command, $value);
         $flags = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->flags($command, $value);
         $nullableInteger = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->nullableInteger($command, $value);
+        $execReplies = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->execReplies(exec: $command, value: $value, queued: 2);
         $ok = static function (ReplyShape $shape, Command $command, mixed $value): mixed {
             $shape->ok($command, $value);
 
@@ -124,6 +128,9 @@ final class ReplyShapeTest extends TestCase
         yield 'flags: an integer' => [$flags, 1];
         yield 'integers: an integer' => [$integers, 1];
         yield 'nullable integer: a string' => [$nullableInteger, '1'];
+        yield 'EXEC replies: one reply fewer than the commands queued' => [$execReplies, ['OK']];
+        yield 'EXEC replies: one reply more than the commands queued' => [$execReplies, ['OK', 1, 2]];
+        yield 'EXEC replies: a string' => [$execReplies, 'OK'];
     }
 
     /** @param \Closure(ReplyShape, Command, mixed): mixed $read */

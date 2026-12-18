@@ -35,16 +35,16 @@ Redis and Valkey client for PHP 8.4, built from the official RESP specification 
 ## Status
 
 No release yet. The design is in [`docs/`](docs/): the client
-specification (SPEC-001) and 27 decision records. The code follows its
-milestones (SPEC-001 §18), one pull request each. Milestone M1 is merged:
+specification (SPEC-001) and 28 decision records. The code follows its
+milestones (SPEC-001 §18), one pull request each. Milestone M1 delivered
 the protocol, the command catalog, key extraction, hash slots and the error
-table. Milestone M2 is in progress: the client runs any command against one
+table. Milestone M2 is complete: the client runs any command against one
 server, over TCP, a Unix socket or TLS, with deadlines, the handshake, the
-server's errors mapped, retries, persistent connections and the key prefix.
-The typed commands cover the string, key, hash, list, set and sorted-set
+server's errors mapped, retries, persistent connections and the key prefix;
+typed commands cover the string, key, hash, list, set and sorted-set
 families and the server basics; pipelines, transactions and scripts run
-too. The gates and the quality record of the milestone close it. Do not
-depend on this package until a tagged release appears.
+too; and instruction lanes measure the request path. Sentinel comes next
+(M3). Do not depend on this package until a tagged release appears.
 
 ## Overview
 
@@ -86,7 +86,7 @@ What milestone M1 delivers:
 - **Coded exceptions** in block RD 4600–4799, on kariricode/exception's
   family bases, with messages that name the cause and the remedy.
 
-What milestone M2 has added so far:
+What milestone M2 adds:
 
 - **One connection per client, discarded on any doubt**: TCP, Unix sockets
   and TLS (peer and host name verified by default). A timeout, an end of
@@ -122,6 +122,10 @@ What milestone M2 has added so far:
   each refusal at its position; `WATCH`, the caller's reads, then `MULTI` and
   `EXEC` in one round trip, aborted rather than run when the `WATCH` was
   lost; `EVALSHA` with `EVAL` once the server lacks the script.
+- **A request path whose cost is measured**: the parser, the encoder, the
+  hash slot and a pipeline of 1,000 commands each keep an instruction lane,
+  counted under Valgrind with OPcache and with the JIT, within 1% of a
+  committed baseline (ADR-028).
 
 ## Requirements
 
@@ -344,15 +348,17 @@ that part is not empty.
 ## Architecture
 
 The core is pure PHP and sans-I/O (ADR-002, ADR-003): the protocol, the
-catalog and key extraction compute; only the transports of M2 will touch
-sockets. The layers and the namespace of each part are in SPEC-001 §3.
+catalog and key extraction compute, and only a transport touches a socket.
+The layers and the namespace of each part are in SPEC-001 §3.
 
-| Layer | Namespace | M1 |
-| --- | --- | --- |
-| Values | `ValueObject`, `Enum`, `Configuration` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` |
-| Protocol | `Core\Protocol` | `Encoder`, `Parser` |
-| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` |
-| Errors | `Exception` | `RedisCode` and three exception classes |
+| Layer | Namespace | M1 | M2 |
+| --- | --- | --- | --- |
+| Values | `ValueObject`, `Enum`, `Configuration`, `Command` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` | `ClientConfig`, `Dsn`, `TlsOptions`, `Endpoint`, `Deadline`, `ServerInfo`, the results of typed commands and batches, command options |
+| Protocol | `Core\Protocol` | `Encoder`, `Parser` | |
+| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` | `BlockTime` |
+| Connection | `Core\Connection` | | `Connection`, `Handshake`, `StreamTransport`, `RecordedTransport`, `ShutdownGuard` |
+| Execution | `KaririCode\Redis`, `Contract`, `Core\Command`, `Core\Execution` | | `Client`, the typed command families, `ReplyShape`, `DefaultRetryPolicy`, `KeyPrefix`, `Script` |
+| Errors | `Exception` | `RedisCode` and the classes of the protocol's failures | the classes of connection, server and argument failures; 50 final classes in all, one per failure (ADR-027) |
 
 ## Ecosystem
 
@@ -397,12 +403,13 @@ The full table of codes, with the milestone that raises each, is SPEC-001
 
 ## Conformance
 
-KaririCode Specification 4.6.2, ARFA 1.3 level 1 and OWASP ASVS 5.0 level 2,
+KaririCode Specification 4.8.1, ARFA 1.3 level 1 and OWASP ASVS 5.0 level 2,
 as `extra.kariricode` in `composer.json` declares. The conformance suite
 checks the rules it can measure (`tests/Conformance`),
-[SECURITY.md](SECURITY.md) maps the ASVS requirements to tests, and
-[QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) records the gates
-of milestone M1.
+[SECURITY.md](SECURITY.md) maps the ASVS requirements to tests, and the
+quality records hold the measured gates:
+[QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) for milestone M2
+and [QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) for M1.
 
 ## Compatibility
 
@@ -423,6 +430,8 @@ The tools come from [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit
 | `composer test-integration` | the suite against the servers `REDIS_ENDPOINT` and `VALKEY_ENDPOINT` name |
 | `composer catalog` | the catalog, from the checkouts `tools/catalog/fetch.sh` makes |
 | `composer security` | manifest validation, audit of both locks, secret scan |
+| `composer perf-audit` | the loops whose cost grows with the square of their array (Spec §13.3) |
+| `composer perf-cachegrind` | the instruction lanes under Valgrind, against `tools/quality/devkit-instructions.json` (ADR-028) |
 | `composer sbom` | a CycloneDX 1.5 document |
 
 ## Documentation

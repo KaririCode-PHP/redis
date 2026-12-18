@@ -13,6 +13,10 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line. The conformance suite now refuses a method outside the exception
   classes that returns an exception, and a `throw` of what a method of the
   thrower built.
+- The integration test of the server commands puts `maxmemory-samples`
+  back in a `finally` and compares it with the value it found: a run that
+  failed between the two writes left the server changed, and every later
+  run failed on it.
 - One final class per failure, as kariricode/exception sets (ADR-027,
   which corrects ADR-007): `MalformedFrameException`,
   `ReplyLimitExceededException`, `ArgumentRefusedException`,
@@ -32,6 +36,24 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   which only a change fixes. The conformance suite builds every named
   constructor and refuses one that `Category::of()` reads as a fault of
   the caller.
+
+### Changed
+
+- Specification 4.8.1 and Devkit 1.9.1, from 4.6.2 and 1.8.0: CI installs
+  kcode 1.9.1 checked against its SHA-256, `extra.kariricode.spec` is
+  4.8.1, PHP-CS-Fixer's set is spelled `@PER-CS3x0`, and the conformance
+  suite reads the quality record of the declared version (QD-V480 for
+  4.8.x).
+- The key extractor gathers the positions of each key specification and
+  merges them once after its loop, instead of copying the array on every
+  specification (`KC-PERF-007`, which Devkit 1.9.0 added).
+- The private helper that writes the words of `SET` is `wordsOfSet()`: as
+  `setOptions()` it read as a setter that returns a value (Spec §18,
+  E-089). The conformance suite now checks the promise of every name: a
+  question returns a bool, a setter nothing or itself, a getter or a
+  conversion something, and a property named as a boolean holds one;
+  `setRange()` keeps the name Redis's `SETRANGE` imposes, with that reason
+  recorded in the test.
 
 ### Added
 
@@ -63,7 +85,7 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The quality record of M1, `docs/quality/QD-V462-COMPLIANCE.md`: every
   automated gate, MSI 97.9 % with the equivalent mutants named, and the
   defects the comparison with the official sources revealed.
-- Milestone M2, in progress:
+- Milestone M2:
   - `Configuration\ClientConfig`, `Dsn`, `Timeouts` and `TlsOptions`, and
     `ValueObject\Endpoint` and `Credentials`: the node and socket DSN forms
     read strictly (RD_4600 to RD_4606), the time budgets of ADR-009, TLS
@@ -265,6 +287,19 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   - `Command::word()` is public: the word an argument is sent as. A whole
     float below 10^15 is now written in plain digits (`100`, not
     `1.0e+2`); both read as the same double on the server.
+  - Instruction lanes for the request path (ADR-028): `parser`, `encoder`,
+    `hash-slot` and `pipeline` (1,000 commands through the client and a
+    recorded transport) in `tools/quality/`, declared in `devkit.php` and
+    counted by `composer perf-cachegrind` in the `opcache` and `jit` modes
+    within 1% of `tools/quality/devkit-instructions.json`, measured on PHP
+    8.4.28. Each lane checks its own total, which CI checks by running each
+    once, and PHPStan analyses them. The runs need OPcache loaded and
+    `opcache.file_update_protection=0`: Devkit writes its probe just before
+    the first lane, and OPcache keeps a file younger than 2 seconds out of
+    its cache, which moved the first lane by 1.9% between two runs.
+  - The quality record of M2, `docs/quality/QD-V480-COMPLIANCE.md` (Spec
+    §29.4): every automated gate, the lanes, the equivalent mutants and the
+    findings against the official sources.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

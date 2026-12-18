@@ -11,7 +11,7 @@ to implement and test it.
 | --- | --- |
 | Package | `kariricode/redis`, namespace `KaririCode\Redis` |
 | Status | Design baseline; no release yet (§18) |
-| Conformance | KaririCode Specification 4.6.2, ARFA 1.3 level 1, OWASP ASVS 5.0 level 2 |
+| Conformance | KaririCode Specification 4.8.1, ARFA 1.3 level 1, OWASP ASVS 5.0 level 2 |
 | Error block | `RD` 4600–4799, claimed in kariricode/exception `CODE-BLOCKS.md` (2.1.11); 4500–4699 before kariricode/rest-api claimed 4500–4599 (ADR-007) |
 | PHP | 8.4 and 8.5 |
 | Servers | Redis 6.2, 7.2, 7.4, newest two 8.x; Valkey 7.2, 8.1, newest 9.x (ADR-025) |
@@ -1067,8 +1067,11 @@ servers, **F** failover (a server is killed or reconfigured during the test).
   the commit checked. Skips are reported by name, and the
   catalog comparison runs only on the exact versions the catalog describes.
 - Mutation score ≥ 80% (Infection), coverage ≥ 90% for `Core`, ≥ 80% overall.
-- Instruction-count gate for parser, encoder, slot calculation and a
-  1,000-command pipeline (Spec §13.4).
+- Instruction lanes `parser`, `encoder`, `hash-slot` and `pipeline` (a
+  pipeline of 1,000 commands), counted by `kcode perf:cachegrind` in the
+  `opcache` and `jit` modes within 1% of `tools/quality/devkit-instructions.json`
+  (Spec §13.4, ADR-028); each checks its own total, which CI checks too,
+  while the counts need the PHP build of the baseline.
 - Before each release: regenerate the catalog from the newest server tags,
   re-verify the profiles of §10.5 against their providers' documentation,
   and record the result in `docs/quality/`.
@@ -1086,7 +1089,7 @@ per the header table.
 | Milestone | Content | State |
 | --- | --- | --- |
 | M1 | protocol, catalog generator and key extraction, hash slots, error table | done (#2) |
-| M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | in progress |
+| M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | done (#4) |
 | M3 | Sentinel | planned |
 | M4 | cluster: map, redirects, policies, cross-node pipelines | planned |
 | M5 | Subscriber, client-side cache | planned |

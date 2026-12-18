@@ -1,4 +1,4 @@
-# Quality gates of the KaririCode Specification 4.6 (§13.3, §29.1) and the
+# Quality gates of the KaririCode Specification 4.8 (§13.3, §29.1) and the
 # supply chain of §32, through KaririCode Devkit with the root configs
 # (ADR-025). Actions are pinned by commit SHA, with the release each pin
 # resolves to in a comment; kcode is pinned by version and SHA-256, and
@@ -25,8 +25,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KCODE_VERSION: 1.8.0
-  KCODE_SHA256: ceb1ad0875cf3ddeea85d073d5339d8b768903a0b3b40a8b9b3ce059338d025d
+  KCODE_VERSION: 1.9.1
+  KCODE_SHA256: af1dbe384f48608f66f9ab1ede4daa97fa38d9ee409a622127ed3253d8e72e5e
   REDIS_TAG: 8.12.2
   REDIS_COMMIT: 048c952b2e2625af56ed152431a18556804a322d
   VALKEY_TAG: 9.2.2
@@ -96,6 +96,12 @@ jobs:
 
       - name: Algorithmic cost, the KC-PERF rules (Spec §13.3)
         run: kcode --no-docker perf:audit
+
+      # The lanes' instructions are counted on the baseline's PHP build with
+      # composer perf-cachegrind (ADR-028); here each lane runs once and
+      # checks its own total, so a change that breaks one fails CI.
+      - name: The instruction lanes check their totals (Spec §13.4)
+        run: for lane in tools/quality/lane-*.php; do php "$lane" 2; done
 
       - name: The PHP examples of the README and docs/ (§17.3)
         run: kcode --no-docker docs:examples:run

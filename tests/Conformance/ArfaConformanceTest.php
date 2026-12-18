@@ -33,7 +33,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 /**
- * Executable checks of the ARFA 1.3 and Spec 4.6.2 rules the package
+ * Executable checks of the ARFA 1.3 and Spec 4.8.1 rules the package
  * claims, so conformance is measured rather than asserted in prose.
  */
 #[CoversNothing]
@@ -72,7 +72,7 @@ final class ArfaConformanceTest extends TestCase
     ];
 
     /**
-     * Spec 4.6.2 §12: values and services keep no mutable state, except the
+     * Spec 4.8.1 §12: values and services keep no mutable state, except the
      * parser, which holds the unread bytes of the one connection that owns
      * it, its open aggregates (ADR-005, ADR-008), the catalog's memo of
      * specifications, built deterministically from constants (ADR-006), the
@@ -117,13 +117,20 @@ final class ArfaConformanceTest extends TestCase
         'Exception/RedisCode.php',
     ];
 
+    /** Names a protocol imposes against the rows of §18 on names (E-089), with the reason recorded beside each. */
+    private const array IMPOSED_NAMES = [
+        'KaririCode\\Redis\\Client::setRange' => 'Redis\'s SETRANGE command names it, and it returns the length',
+        'KaririCode\\Redis\\Contract\\StringCommands::setRange' => 'Redis\'s SETRANGE command names it, and it returns the length',
+        'KaririCode\\Redis\\Core\\Command\\StringMethods::setRange' => 'Redis\'s SETRANGE command names it, and it returns the length',
+    ];
+
     /** The enums no external contract reads. */
     private const array PURE_ENUMS = [
         'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/Distinct.php', 'Enum/Flush.php', 'Enum/FrameKind.php', 'Enum/Idempotent.php',
         'Enum/ExpiryOutcome.php', 'Enum/IoFault.php', 'Enum/ListEnd.php', 'Enum/Order.php', 'Enum/Overwrite.php', 'Enum/ParseSignal.php', 'Enum/PersistOutcome.php', 'Enum/Phase.php', 'Enum/Placement.php', 'Enum/Protocol.php', 'Enum/ScoreEnd.php',
     ];
 
-    /** Spec 4.6.2 §17: the comment criteria C2 to C5 every type documents. */
+    /** Spec 4.8.1 §17: the comment criteria C2 to C5 every type documents. */
     private const array COMMENT_MARKERS = ['Preconditions:', 'Thread-safety:', 'Side effects:', 'Example', 'References:'];
 
     private const array STABILITY_TAGS = ['@api', '@internal', '@experimental'];
@@ -214,6 +221,56 @@ final class ArfaConformanceTest extends TestCase
         }
 
         self::assertSame(36, $values);
+    }
+
+    /**
+     * Spec 4.8.1 §18 (E-089): a question returns a bool, a setter returns
+     * nothing or itself, a getter or a conversion returns something, and a
+     * property named as a boolean holds one, unless a protocol imposes the
+     * name, whose reason is written here.
+     */
+    #[Test]
+    public function namesKeepThePromiseOfTheirDeclarationsPerErrataE089(): void
+    {
+        $named = 0;
+
+        foreach (self::sourceFiles() as $relative => $code) {
+            $type = self::reflect($relative);
+            foreach ($type->getMethods() as $method) {
+                $returns = (string) $method->getReturnType();
+                $name = $type->getName() . '::' . $method->getName();
+                if (isset(self::IMPOSED_NAMES[$name]) || $method->getDeclaringClass()->getName() !== $type->getName()) {
+                    continue;
+                }
+
+                if (preg_match('/^(is|has|can|should|was|needs)[A-Z]/', $method->getName()) === 1) {
+                    ++$named;
+                    self::assertSame('bool', $returns, $name . ': a question returns a bool');
+                }
+
+                if (preg_match('/^(get|to|as)[A-Z]/', $method->getName()) === 1) {
+                    ++$named;
+                    self::assertNotSame('void', $returns, $name . ': a getter or a conversion returns something');
+                }
+
+                if (preg_match('/^set[A-Z]/', $method->getName()) === 1) {
+                    ++$named;
+                    self::assertContains($returns, ['void', 'self', 'static', $type->getName()], $name . ': a setter returns nothing or itself');
+                }
+            }
+
+            foreach ($type->getProperties() as $property) {
+                if (preg_match('/^(is|has)[A-Z]/', $property->getName()) === 1) {
+                    ++$named;
+                    self::assertSame('bool', (string) $property->getType(), $type->getName() . '::$' . $property->getName() . ': a boolean name holds a bool');
+                }
+            }
+        }
+
+        self::assertGreaterThan(10, $named, 'the rule saw the names it checks');
+        foreach (self::IMPOSED_NAMES as $name => $reason) {
+            self::assertTrue(method_exists(...explode('::', $name)), $name . ' is still declared, ' . $reason);
+        }
     }
 
     #[Test]
@@ -382,7 +439,7 @@ final class ArfaConformanceTest extends TestCase
         }
 
         self::assertGreaterThan(0, $checked);
-        self::assertSame([], $offenders, 'Spec 4.6.2 §30: name the arguments of every call with three or more.');
+        self::assertSame([], $offenders, 'Spec 4.8.1 §30: name the arguments of every call with three or more.');
     }
 
     #[Test]
@@ -636,11 +693,11 @@ final class ArfaConformanceTest extends TestCase
         $composer = self::composer();
 
         self::assertSame(
-            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.6.2', 'error-code-range' => 'RD 4600–4799'],
+            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.8.1', 'error-code-range' => 'RD 4600–4799'],
             self::at($composer, 'extra', 'kariricode'),
         );
 
-        // Spec 4.6.2 §31: PHP and the integrator packages; the exceptions
+        // Spec 4.8.1 §31: PHP and the integrator packages; the exceptions
         // are kariricode/exception's, whose families callers catch through
         // kariricode/contract. No runtime dependency beyond them (ADR-002).
         self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^2.1.11'], self::at($composer, 'require'));
@@ -717,7 +774,7 @@ final class ArfaConformanceTest extends TestCase
     public function documentationFollowsTheCanonicalLayout(): void
     {
         $adrs = self::glob('/docs/adr/ADR-*.md');
-        self::assertCount(27, $adrs);
+        self::assertCount(28, $adrs);
 
         foreach ($adrs as $path) {
             $adr = (string) file_get_contents($path);
@@ -727,7 +784,11 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertMatchesRegularExpression('/^- \*\*Status: (PENDING|PASS|FAIL)\*\*/m', self::document('docs/quality/QD-V462-COMPLIANCE.md'));
+        // Spec §29.4: the record of the declared minor version, QD-V480 for 4.8.x.
+        $spec = self::at(self::composer(), 'extra', 'kariricode', 'spec');
+        self::assertIsString($spec);
+        [$major, $minor] = explode('.', $spec);
+        self::assertMatchesRegularExpression('/^- \*\*Status: (PENDING|PASS|FAIL)\*\*/m', self::document(sprintf('docs/quality/QD-V%s%s0-COMPLIANCE.md', $major, $minor)));
 
         foreach (['## Threat Model', '## ASVS 5.0', '## Supply Chain'] as $section) {
             self::assertStringContainsString($section, self::document('SECURITY.md'));

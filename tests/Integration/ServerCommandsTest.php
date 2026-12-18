@@ -31,7 +31,7 @@ final class ServerCommandsTest extends ServerTestCase
         'DBSIZE and FLUSHDB' => [2, 0, 0],
         'INFO' => [true, true, true],
         'CLIENT ID and GETNAME' => [true, 'kariricode-server-test'],
-        'CONFIG GET and SET' => [['maxmemory-samples' => '7'], ['maxmemory-samples' => '5']],
+        'CONFIG GET and SET' => [['maxmemory-samples' => '7'], true],
         'MEMORY USAGE' => [true, null],
         'OBJECT ENCODING' => ['int', 'embstr', null],
     ];
@@ -65,11 +65,16 @@ final class ServerCommandsTest extends ServerTestCase
         $info = $client->info('server', 'keyspace');
         $calls['INFO'] = [isset($info['server']['redis_version']), isset($info['server']['tcp_port']), array_key_exists('keyspace', $info)];
         $calls['CLIENT ID and GETNAME'] = [$client->clientId() > 0, $client->clientGetName()];
+        // The setting goes back to what the server had, even when a read
+        // fails between the two writes, so no run leaves the server changed.
         $samples = $client->configGet('maxmemory-samples');
-        $client->configSet(['maxmemory-samples' => '7']);
-        $changed = $client->configGet('maxmemory-samples');
-        $client->configSet($samples);
-        $calls['CONFIG GET and SET'] = [$changed, $client->configGet('maxmemory-samples')];
+        try {
+            $client->configSet(['maxmemory-samples' => '7']);
+            $changed = $client->configGet('maxmemory-samples');
+        } finally {
+            $client->configSet($samples);
+        }
+        $calls['CONFIG GET and SET'] = [$changed, $client->configGet('maxmemory-samples') === $samples];
 
         return [
             'PING and ECHO' => $calls['PING and ECHO'],
