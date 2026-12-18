@@ -13,10 +13,12 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Runs a suite against the server REDIS_ENDPOINT or VALKEY_ENDPOINT names
- * (`tcp://127.0.0.1:6379`, `unix:///tmp/redis.sock`), and skips, naming
- * the variable, when it is not set. The server answers what the
- * specification only describes: it is the final source of truth
- * (ADR-001, ADR-025).
+ * (`tcp://127.0.0.1:6379`, `unix:///tmp/redis.sock`), or the Sentinel
+ * group REDIS_SENTINEL_DSN or VALKEY_SENTINEL_DSN names
+ * (`redis+sentinel://127.0.0.1:26381,127.0.0.1:26382/redis-group`, which
+ * tools/sentinel/group.sh starts), and skips, naming the variable, when it
+ * is not set. The server answers what the specification only describes:
+ * it is the final source of truth (ADR-001, ADR-025).
  */
 abstract class ServerTestCase extends TestCase
 {
@@ -102,6 +104,18 @@ abstract class ServerTestCase extends TestCase
         }
 
         return Endpoint::tcp(trim($parts[1], '[]'), (int) $parts[2]);
+    }
+
+    /** The Sentinel DSN of a family's group, or a skipped test when the family has none. */
+    final protected static function sentinelDsn(ServerFamily $family): string
+    {
+        $variable = $family === ServerFamily::Valkey ? 'VALKEY_SENTINEL_DSN' : 'REDIS_SENTINEL_DSN';
+        $value = getenv($variable);
+        if (!is_string($value) || $value === '') {
+            self::markTestSkipped($variable . ' names no Sentinel group.');
+        }
+
+        return $value;
     }
 
     /** The server version, from the `HELLO` reply. */

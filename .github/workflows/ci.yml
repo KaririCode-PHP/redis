@@ -34,6 +34,8 @@ env:
   REDIS_ENDPOINT: tcp://127.0.0.1:6379
   REDIS_TLS_ENDPOINT: tcp://127.0.0.1:6390
   VALKEY_ENDPOINT: tcp://127.0.0.1:6380
+  REDIS_SENTINEL_DSN: redis+sentinel://127.0.0.1:26381,127.0.0.1:26382,127.0.0.1:26383/redis-group
+  VALKEY_SENTINEL_DSN: redis+sentinel://127.0.0.1:26389,127.0.0.1:26390,127.0.0.1:26391/valkey-group
 
 jobs:
   gates:
@@ -72,6 +74,11 @@ jobs:
             --enable-debug-command local --daemonize yes --logfile "$RUNNER_TEMP/redis.log"
           "$RUNNER_TEMP/valkey/src/valkey-server" --bind 127.0.0.1 --port 6380 --save '' --appendonly no --dir "$RUNNER_TEMP/valkey-data" \
             --enable-debug-command local --daemonize yes --logfile "$RUNNER_TEMP/valkey.log"
+
+      - name: A Sentinel group of each, a primary, a replica and three Sentinels (SPEC-001 §7.2, §16)
+        run: |
+          tools/sentinel/group.sh "$RUNNER_TEMP/redis/src/redis-server" redis-group "$RUNNER_TEMP/sentinel-redis" 6381 6382 26381 26382 26383
+          tools/sentinel/group.sh "$RUNNER_TEMP/valkey/src/valkey-server" valkey-group "$RUNNER_TEMP/sentinel-valkey" 6383 6384 26389 26390 26391
 
       - name: A locale with a decimal comma, for the float formatting test
         run: sudo locale-gen pt_BR.UTF-8

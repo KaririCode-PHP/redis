@@ -19,7 +19,7 @@ final class ScenarioTraceabilityTest extends TestCase
     private const string ROOT = __DIR__ . '/../..';
 
     /** The scenarios delivered so far, by milestone: M1, then M2's connection. */
-    private const array DELIVERED = ['S07', 'S33', 'S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S08', 'S09', 'S11', 'S12', 'S17', 'S31', 'S32', 'S35'];
+    private const array DELIVERED = ['S07', 'S33', 'S01', 'S02', 'S03', 'S04', 'S05', 'S06', 'S08', 'S09', 'S10', 'S11', 'S12', 'S17', 'S31', 'S32', 'S35'];
 
     #[Test]
     public function everyDeliveredScenarioIsInTheCatalog(): void
