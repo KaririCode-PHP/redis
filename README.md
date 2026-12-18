@@ -42,9 +42,9 @@ table. Milestone M2 is in progress: the client runs any command against one
 server, over TCP, a Unix socket or TLS, with deadlines, the handshake, the
 server's errors mapped, retries, persistent connections and the key prefix.
 The typed commands cover the string, key, hash, list, set and sorted-set
-families and the server basics; pipelines, transactions and scripts
-follow. Do not depend on this
-package until a tagged release appears.
+families and the server basics; pipelines, transactions and scripts run
+too. The gates and the quality record of the milestone close it. Do not
+depend on this package until a tagged release appears.
 
 ## Overview
 
@@ -114,6 +114,14 @@ What milestone M2 has added so far:
   name (`BLPOP`, `SCAN`, `XREAD`), with `SCAN` kept inside it even when the
   prefix holds glob characters, and `FLUSHDB`, `KEYS` and their like
   refused under it.
+- **Typed commands with one shape in both protocols**: strings, keys,
+  hashes with each field's own expiry, lists, sets, sorted sets and the
+  server basics, sentinels read as results (`Expiration`, `ExpiryOutcome`)
+  and field and member names kept as strings.
+- **Pipelines, transactions and scripts**: a batch in one round trip with
+  each refusal at its position; `WATCH`, the caller's reads, then `MULTI` and
+  `EXEC` in one round trip, aborted rather than run when the `WATCH` was
+  lost; `EVALSHA` with `EVAL` once the server lacks the script.
 
 ## Requirements
 
@@ -151,6 +159,7 @@ use KaririCode\Redis\Command\Block;
 use KaririCode\Redis\Command\ExpireCondition;
 use KaririCode\Redis\Command\Expiry;
 use KaririCode\Redis\Command\SetCondition;
+use KaririCode\Redis\Core\Execution\Script;
 use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\Enum\Order;
 use KaririCode\Redis\ValueObject\Command;
@@ -179,6 +188,15 @@ $client->execute(Command::of('GET', 'cart:43'));                   // null
 $client->execute(Command::of('BLPOP', 'jobs', 30));                // waits up to 30 s
 $client->execute(Command::of('GET', 'cart:42'), Deadline::in(50)); // or fails within 50 ms
 $client->execute(Command::of('SET', 'cart:42:seen', 1), idempotent: Idempotent::Yes); // again after a lost reply
+
+$client->pipeline(Command::of('INCR', 'hits'), Command::of('GET', 'cart:42'))->values(); // [1, 'ana']: one round trip
+do {                                                                 // optimistic locking
+    $result = $client->transaction(
+        fn(): array => [Command::of('SET', 'stock:7', (int) $client->get('stock:7') - 1)],
+        watch: ['stock:7'],
+    );
+} while ($result->isAborted());
+$client->runScript(Script::of('return redis.call("GET", KEYS[1])'), keys: ['cart:42']); // EVALSHA, EVAL once
 ```
 
 The M1 layers work without a server: encode a command, read the server's
@@ -296,6 +314,10 @@ that part is not empty.
   `execute()`. `LMPOP` and `BLMPOP` need Redis 7.0 or Valkey 7.2.
 - A name lookup runs in the system resolver, whose own timeouts apply: the
   connect budget counts its time but cannot cut it short.
+- A persistent client on a server without `RESET` (before 6.2) closes its
+  socket after each exchange, so a transaction with `WATCH` always reads as
+  aborted there; use a client that is not persistent for it.
+- A script's reply keeps the key prefix on any key it returns.
 - Two clients of the same configuration in one process share its persistent
   socket, as PHP shares persistent streams by key: `close()` on one closes
   the other's, whose next call opens a new one, and a `MULTI` or `WATCH` one

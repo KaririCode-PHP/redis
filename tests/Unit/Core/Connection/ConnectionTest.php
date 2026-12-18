@@ -860,6 +860,21 @@ final class ConnectionTest extends TestCase
         $connection->open(Deadline::in(1_000));
     }
 
+    #[Test]
+    public function numbersEachSocketItOpens(): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n", self::HANDSHAKE, "+PONG\r\n"]);
+        $connection = self::connection($transport);
+
+        self::assertNull($connection->session(), 'no socket before the first exchange');
+        $connection->exchange([Command::of('PING')], Deadline::in(1_000));
+        self::assertSame(1, $connection->session());
+        $connection->close();
+        self::assertNull($connection->session(), 'none while closed');
+        $connection->exchange([Command::of('PING')], Deadline::in(1_000));
+        self::assertSame(2, $connection->session(), 'the second socket');
+    }
+
     /** @param (Closure(Frame): void)|null $pushes */
     private static function connection(RecordedTransport $transport, ?Closure $pushes = null): Connection
     {

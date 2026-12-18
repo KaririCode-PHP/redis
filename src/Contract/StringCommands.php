@@ -41,6 +41,8 @@ interface StringCommands
      * `GET`: the value of $key, null when it does not exist.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function get(string $key): ?string;
 
@@ -49,6 +51,8 @@ interface StringCommands
      * condition was not met.
      *
      * @throws RedisException ArgumentRefusedException for `Expiry::persist()`, which is GETEX's
+     *
+     * @phpstan-impure
      */
     public function set(string $key, string $value, ?Expiry $expiry = null, ?SetCondition $condition = null): bool;
 
@@ -58,6 +62,8 @@ interface StringCommands
      * writes nothing and still returns the current value.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function swap(string $key, string $value, ?Expiry $expiry = null, ?SetCondition $condition = null): ?string;
 
@@ -66,6 +72,8 @@ interface StringCommands
      * not exist.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function getDel(string $key): ?string;
 
@@ -74,6 +82,8 @@ interface StringCommands
      * does not exist.
      *
      * @throws RedisException ArgumentRefusedException for `Expiry::keepTtl()`, which is SET's
+     *
+     * @phpstan-impure
      */
     public function getEx(string $key, Expiry $expiry): ?string;
 
@@ -82,6 +92,8 @@ interface StringCommands
      * offsets count from the end. An empty string for a missing key.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function getRange(string $key, int $start, int $end): string;
 
@@ -90,6 +102,8 @@ interface StringCommands
      * string's length after.
      *
      * @throws RedisException ArgumentRefusedException for a negative offset
+     *
+     * @phpstan-impure
      */
     public function setRange(string $key, int $offset, string $value): int;
 
@@ -97,6 +111,8 @@ interface StringCommands
      * `APPEND`: the string's length after.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function append(string $key, string $value): int;
 
@@ -104,25 +120,45 @@ interface StringCommands
      * `STRLEN`: the value's length in bytes, 0 for a missing key.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function strlen(string $key): int;
 
-    /** @throws RedisException */
+    /**
+     * @throws RedisException
+     *
+     * @phpstan-impure
+     */
     public function incr(string $key): int;
 
-    /** @throws RedisException */
+    /**
+     * @throws RedisException
+     *
+     * @phpstan-impure
+     */
     public function incrBy(string $key, int $increment): int;
 
-    /** @throws RedisException */
+    /**
+     * @throws RedisException
+     *
+     * @phpstan-impure
+     */
     public function decr(string $key): int;
 
-    /** @throws RedisException */
+    /**
+     * @throws RedisException
+     *
+     * @phpstan-impure
+     */
     public function decrBy(string $key, int $decrement): int;
 
     /**
      * `INCRBYFLOAT`: the value after.
      *
      * @throws RedisException ArgumentRefusedException for an infinite or NaN increment
+     *
+     * @phpstan-impure
      */
     public function incrByFloat(string $key, float $increment): float;
 
@@ -132,6 +168,8 @@ interface StringCommands
      * @return list<?string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function mget(string $key, string ...$keys): array;
 
@@ -150,6 +188,8 @@ interface StringCommands
      * @param array<array-key, string> $values as `mset()` takes them
      *
      * @throws RedisException ArgumentRefusedException when $values is empty
+     *
+     * @phpstan-impure
      */
     public function msetNx(array $values): bool;
 }

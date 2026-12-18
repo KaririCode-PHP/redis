@@ -85,6 +85,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
         'KaririCode\Redis\Core\Connection\Connection::$attempt',
         'KaririCode\Redis\Core\Connection\Connection::$lifecycle',
+        'KaririCode\Redis\Core\Connection\Connection::$opens',
         'KaririCode\Redis\Core\Connection\Connection::$owner',
         'KaririCode\Redis\Core\Connection\Connection::$parser',
         'KaririCode\Redis\Core\Connection\Connection::$received',
@@ -212,7 +213,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(34, $values);
+        self::assertSame(36, $values);
     }
 
     #[Test]

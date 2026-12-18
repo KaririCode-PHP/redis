@@ -241,6 +241,27 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     server's default), `clientId`, `clientGetName`, `configGet`,
     `configSet`, `memoryUsage` and `objectEncoding`. `DBSIZE` and the
     flushes stay refused under a key prefix.
+  - Pipelines (SPEC-001 §8.2): `Client::pipeline()` sends a batch in one
+    round trip and returns a `ValueObject\PipelineResult`, a refused
+    command as a `Reply\ErrorReply` at its position and
+    `throwFirstError()` for callers that want the exception. Blocking
+    commands are refused there (RD_4762) and taken by
+    `blockingPipeline()`, which gives each its block time.
+  - Transactions (§8.3): `Client::transaction()` sends `WATCH` when asked,
+    runs the callable that returns the commands, and sends `MULTI`, the
+    commands and `EXEC` in one round trip; a `ValueObject\TransactionResult`
+    says committed or aborted, and `EXECABORT` throws RD_4678 naming the
+    refused command. A transaction whose socket closed after `WATCH` reads
+    as aborted with nothing sent, and a watched one never runs again by
+    itself. `execute()` now refuses `MULTI`, `EXEC`, `DISCARD`, `WATCH` and
+    `UNWATCH` (RD_4762).
+  - Scripts (§8.6): `Core\Execution\Script` keeps a source and its SHA1;
+    `Client::runScript()` sends `EVALSHA`, and `EVAL` when the server
+    answers `NOSCRIPT`; `Script::readsOnly()` uses `EVALSHA_RO` and
+    `EVAL_RO`.
+  - Every typed method that returns a value, and `execute()` and the
+    batches, are marked `@phpstan-impure`: PHPStan no longer takes two
+    reads of the same key for the same value.
   - `Command::word()` is public: the word an argument is sent as. A whole
     float below 10^15 is now written in plain digits (`100`, not
     `1.0e+2`); both read as the same double on the server.

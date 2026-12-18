@@ -318,6 +318,23 @@ final readonly class ReplyShape
         return array_values(array_map(fn(mixed $element): int => $this->integer($command, $element), $value));
     }
 
+    /**
+     * `EXEC`'s replies, one per queued command, or null when a watched key
+     * changed and the server ran none.
+     *
+     * @return list<mixed>|null
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function execReplies(Command $exec, mixed $value, int $queued): ?array
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        return is_array($value) && count($value) === $queued ? array_values($value) : $this->unreadable($exec);
+    }
+
     /** @throws UnexpectedReplyException */
     public function integer(Command $command, mixed $value): int
     {

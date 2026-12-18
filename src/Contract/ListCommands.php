@@ -42,6 +42,8 @@ interface ListCommands
      * `LPUSH`: puts each element at the head, in turn; the list's length.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function lpush(string $key, string $element, string ...$elements): int;
 
@@ -49,6 +51,8 @@ interface ListCommands
      * `RPUSH`: puts each element at the tail, in turn; the list's length.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function rpush(string $key, string $element, string ...$elements): int;
 
@@ -56,6 +60,8 @@ interface ListCommands
      * `LPUSHX`: as `lpush()`, only when the list exists; 0 when it does not.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function lpushX(string $key, string $element, string ...$elements): int;
 
@@ -63,6 +69,8 @@ interface ListCommands
      * `RPUSHX`: as `rpush()`, only when the list exists; 0 when it does not.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function rpushX(string $key, string $element, string ...$elements): int;
 
@@ -70,6 +78,8 @@ interface ListCommands
      * `LPOP`: takes the head, null when the list is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function lpop(string $key): ?string;
 
@@ -77,6 +87,8 @@ interface ListCommands
      * `RPOP`: takes the tail, null when the list is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function rpop(string $key): ?string;
 
@@ -87,6 +99,8 @@ interface ListCommands
      * @return list<string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function lpopCount(string $key, int $count): array;
 
@@ -96,6 +110,8 @@ interface ListCommands
      * @return list<string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function rpopCount(string $key, int $count): array;
 
@@ -103,6 +119,8 @@ interface ListCommands
      * `LLEN`: the list's length, 0 when it is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function llen(string $key): int;
 
@@ -112,6 +130,8 @@ interface ListCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function lrange(string $key, int $start, int $stop): array;
 
@@ -119,6 +139,8 @@ interface ListCommands
      * `LINDEX`: the element at $index, null when there is none.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function lindex(string $key, int $index): ?string;
 
@@ -135,6 +157,8 @@ interface ListCommands
      * not in it (ADR-014).
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function linsert(string $key, Placement $placement, string $pivot, string $element): ?int;
 
@@ -143,6 +167,8 @@ interface ListCommands
      * from the end given; the number removed.
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function lrem(string $key, string $element, ?int $count = null, ListEnd $from = ListEnd::Left): int;
 
@@ -158,6 +184,8 @@ interface ListCommands
      * when negative; null when there is none.
      *
      * @throws RedisException ArgumentRefusedException for a rank of 0
+     *
+     * @phpstan-impure
      */
     public function lpos(string $key, string $element, int $rank = 1): ?int;
 
@@ -168,6 +196,8 @@ interface ListCommands
      * @return list<int>
      *
      * @throws RedisException ArgumentRefusedException for a rank of 0
+     *
+     * @phpstan-impure
      */
     public function lposAll(string $key, string $element, int $rank = 1): array;
 
@@ -176,6 +206,8 @@ interface ListCommands
      * end of $destination; the element, null when $source is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function lmove(string $source, string $destination, ListMove $move): ?string;
 
@@ -184,6 +216,8 @@ interface ListCommands
      * an element; null when the wait ends first.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function blmove(string $source, string $destination, ListMove $move, Block $block): ?string;
 
@@ -194,6 +228,8 @@ interface ListCommands
      * @param array<array-key, string> $keys the lists, in the order tried; the array's keys are not read
      *
      * @throws RedisException ArgumentRefusedException when $keys is empty or for a count below 1
+     *
+     * @phpstan-impure
      */
     public function lmpop(array $keys, ListEnd $from, int $count = 1): ?ListPop;
 
@@ -204,6 +240,8 @@ interface ListCommands
      * @param array<array-key, string> $keys the lists, in the order tried; the array's keys are not read
      *
      * @throws RedisException ArgumentRefusedException when $keys is empty or for a count below 1
+     *
+     * @phpstan-impure
      */
     public function blmpop(Block $block, array $keys, ListEnd $from, int $count = 1): ?ListPop;
 
@@ -212,6 +250,8 @@ interface ListCommands
      * element, waiting as $block says; null when the wait ends first.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function blpop(Block $block, string $key, string ...$keys): ?ListPop;
 
@@ -219,6 +259,8 @@ interface ListCommands
      * `BRPOP`: as `blpop()`, from the tail.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function brpop(Block $block, string $key, string ...$keys): ?ListPop;
 }

@@ -56,6 +56,16 @@ final class CommandNotAllowedException extends ConfigurationFailure implements R
         return new self(self::quote($command) . ' was not sent: it changes how many replies the server sends, and the connection reads one reply per command.');
     }
 
+    public static function blocksInABatch(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: a blocking command holds every reply after it in a pipeline or a transaction (ADR-009); blockingPipeline() takes one.');
+    }
+
+    public static function belongsToTheTransaction(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: transaction() sends WATCH, MULTI and EXEC itself, around the commands it queues.');
+    }
+
     public static function reachesBeyondThePrefix(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it reaches every key of the database, beyond the key prefix (ADR-015).');

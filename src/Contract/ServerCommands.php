@@ -39,6 +39,8 @@ interface ServerCommands
      * `PING`: `PONG`, or the message given back.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function ping(?string $message = null): string;
 
@@ -46,6 +48,8 @@ interface ServerCommands
      * `ECHO`: the message given back.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function echo(string $message): string;
 
@@ -53,6 +57,8 @@ interface ServerCommands
      * `TIME`: the server's clock, to the microsecond, in UTC.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function time(): DateTimeImmutable;
 
@@ -60,6 +66,8 @@ interface ServerCommands
      * `LASTSAVE`: when the last snapshot on disk succeeded, in UTC.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function lastSave(): DateTimeImmutable;
 
@@ -67,6 +75,8 @@ interface ServerCommands
      * `DBSIZE`: the number of keys in the database.
      *
      * @throws RedisException CommandNotAllowedException under a key prefix
+     *
+     * @phpstan-impure
      */
     public function dbSize(): int;
 
@@ -77,6 +87,8 @@ interface ServerCommands
      * @return array<string, array<string, string>>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function info(string ...$sections): array;
 
@@ -100,6 +112,8 @@ interface ServerCommands
      * reconnects.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function clientId(): int;
 
@@ -107,6 +121,8 @@ interface ServerCommands
      * `CLIENT GETNAME`: the connection's name, null when it has none.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function clientGetName(): ?string;
 
@@ -116,6 +132,8 @@ interface ServerCommands
      * @return array<string, string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function configGet(string $pattern, string ...$patterns): array;
 
@@ -134,6 +152,8 @@ interface ServerCommands
      * key is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function memoryUsage(string $key): ?int;
 
@@ -142,6 +162,8 @@ interface ServerCommands
      * `hashtable`, ...), null when the key is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function objectEncoding(string $key): ?string;
 }

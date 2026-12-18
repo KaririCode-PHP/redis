@@ -234,6 +234,18 @@ final class ExceptionsTest extends TestCase
             ConfigurationFailure::class,
             '[RD_4762] "MONITOR" was not sent: it changes how many replies the server sends, and the connection reads one reply per command.',
         ];
+        yield 'a blocking command in a batch' => [
+            static fn(): Throwable => CommandNotAllowedException::blocksInABatch('BLPOP'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "BLPOP" was not sent: a blocking command holds every reply after it in a pipeline or a transaction (ADR-009); blockingPipeline() takes one.',
+        ];
+        yield 'a command of the transaction' => [
+            static fn(): Throwable => CommandNotAllowedException::belongsToTheTransaction('MULTI'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "MULTI" was not sent: transaction() sends WATCH, MULTI and EXEC itself, around the commands it queues.',
+        ];
         yield 'a command beyond the prefix' => [
             static fn(): Throwable => CommandNotAllowedException::reachesBeyondThePrefix('FLUSHDB'),
             RedisCode::CommandNotAllowed,

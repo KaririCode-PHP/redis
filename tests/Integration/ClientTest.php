@@ -220,9 +220,10 @@ final class ClientTest extends ServerTestCase
     /**
      * Scenario S06: a persistent socket outlives its client, and the next
      * client of the same configuration takes it back with RESET and the
-     * handshake, so nothing the earlier one left open (here a MULTI) reaches
-     * it. A call that fails discards the socket, and its late reply is
-     * never read.
+     * handshake, so nothing the earlier one left on (here the tracking of
+     * client-side caching) reaches it; a MULTI, which RESET discards too, no
+     * call can leave open, since execute() refuses it. A call that fails
+     * discards the socket, and its late reply is never read.
      */
     #[Test]
     #[TestWith([ServerFamily::Redis])]
@@ -234,11 +235,14 @@ final class ClientTest extends ServerTestCase
         $first = new Client($config);
         $first->execute(Command::of('SET', $key, 'kept'));
         $id = self::id($first);
-        self::assertSame('OK', $first->execute(Command::of('MULTI')), 'a transaction left open');
+        self::assertSame('OK', $first->execute(Command::of('CLIENT', 'TRACKING', 'ON')), 'tracking left on');
         unset($first);
 
         $second = new Client($config);
-        self::assertSame('kept', $second->execute(Command::of('GET', $key)), 'RESET discarded the MULTI');
+        $tracking = $second->execute(Command::of('CLIENT', 'TRACKINGINFO'));
+        self::assertInstanceOf(Map::class, $tracking);
+        self::assertSame(['off'], $tracking->get('flags'), 'RESET turned the tracking off');
+        self::assertSame('kept', $second->execute(Command::of('GET', $key)));
         self::assertSame($id, self::id($second), 'the same socket');
 
         try {

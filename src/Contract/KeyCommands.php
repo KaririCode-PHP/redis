@@ -41,6 +41,8 @@ interface KeyCommands
      * `DEL`: the number of keys deleted.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function del(string $key, string ...$keys): int;
 
@@ -49,6 +51,8 @@ interface KeyCommands
      * background; the number of keys unlinked.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function unlink(string $key, string ...$keys): int;
 
@@ -56,6 +60,8 @@ interface KeyCommands
      * `EXISTS`: how many of the keys exist.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function exists(string $key, string ...$keys): int;
 
@@ -64,39 +70,35 @@ interface KeyCommands
      * condition not met.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function expire(string $key, int $seconds, ?ExpireCondition $condition = null): bool;
 
     /**
-
      * `PEXPIRE`, in milliseconds.
-
      *
-
      * @throws RedisException
-
+     *
+     * @phpstan-impure
      */
     public function pexpire(string $key, int $milliseconds, ?ExpireCondition $condition = null): bool;
 
     /**
-
      * `EXPIREAT`, at a Unix time in seconds.
-
      *
-
      * @throws RedisException
-
+     *
+     * @phpstan-impure
      */
     public function expireAt(string $key, int $unixSeconds, ?ExpireCondition $condition = null): bool;
 
     /**
-
      * `PEXPIREAT`, at a Unix time in milliseconds.
-
      *
-
      * @throws RedisException
-
+     *
+     * @phpstan-impure
      */
     public function pexpireAt(string $key, int $unixMilliseconds, ?ExpireCondition $condition = null): bool;
 
@@ -104,39 +106,35 @@ interface KeyCommands
      * `TTL`: the seconds left.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function ttl(string $key): Expiration;
 
     /**
-
      * `PTTL`: the milliseconds left.
-
      *
-
      * @throws RedisException
-
+     *
+     * @phpstan-impure
      */
     public function pttl(string $key): Expiration;
 
     /**
-
      * `EXPIRETIME`: the Unix time, in seconds, the key expires at.
-
      *
-
      * @throws RedisException
-
+     *
+     * @phpstan-impure
      */
     public function expireTime(string $key): Expiration;
 
     /**
-
      * `PEXPIRETIME`: the Unix time, in milliseconds, the key expires at.
-
      *
-
      * @throws RedisException
-
+     *
+     * @phpstan-impure
      */
     public function pexpireTime(string $key): Expiration;
 
@@ -144,6 +142,8 @@ interface KeyCommands
      * `PERSIST`: whether an expiry was removed.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function persist(string $key): bool;
 
@@ -152,6 +152,8 @@ interface KeyCommands
      * `hash`, `stream`, or a module's), null for a missing key.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function type(string $key): ?string;
 
@@ -166,6 +168,8 @@ interface KeyCommands
      * `RENAMENX`: whether the key was renamed, false when $newKey exists.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function renameNx(string $key, string $newKey): bool;
 
@@ -174,6 +178,8 @@ interface KeyCommands
      * given; false when the destination exists and may not be replaced.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function copy(string $source, string $destination, ?int $database = null, Overwrite $overwrite = Overwrite::No): bool;
 
@@ -182,6 +188,8 @@ interface KeyCommands
      * now.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function touch(string $key, string ...$keys): int;
 
@@ -197,6 +205,8 @@ interface KeyCommands
      * @return Generator<int, string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function scan(?string $match = null, ?int $count = null, ?string $type = null): Generator;
 
@@ -207,6 +217,8 @@ interface KeyCommands
      * @return list<string>
      *
      * @throws RedisException CommandNotAllowedException under a key prefix
+     *
+     * @phpstan-impure
      */
     public function keys(string $pattern): array;
 
@@ -214,6 +226,8 @@ interface KeyCommands
      * `RANDOMKEY`: a key, null for an empty database.
      *
      * @throws RedisException CommandNotAllowedException under a key prefix
+     *
+     * @phpstan-impure
      */
     public function randomKey(): ?string;
 }

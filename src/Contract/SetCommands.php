@@ -39,6 +39,8 @@ interface SetCommands
      * set had.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sadd(string $key, string $member, string ...$members): int;
 
@@ -46,6 +48,8 @@ interface SetCommands
      * `SREM`: removes each member; the number removed.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function srem(string $key, string $member, string ...$members): int;
 
@@ -55,6 +59,8 @@ interface SetCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function smembers(string $key): array;
 
@@ -62,6 +68,8 @@ interface SetCommands
      * `SISMEMBER`: whether the set has the member.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sismember(string $key, string $member): bool;
 
@@ -72,6 +80,8 @@ interface SetCommands
      * @return list<bool>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function smismember(string $key, string $member, string ...$members): array;
 
@@ -79,6 +89,8 @@ interface SetCommands
      * `SCARD`: the number of members, 0 when the set is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function scard(string $key): int;
 
@@ -87,6 +99,8 @@ interface SetCommands
      * missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function spop(string $key): ?string;
 
@@ -97,6 +111,8 @@ interface SetCommands
      * @return list<string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function spopCount(string $key, int $count): array;
 
@@ -104,6 +120,8 @@ interface SetCommands
      * `SRANDMEMBER`: a member at random, null when the set is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function srandMember(string $key): ?string;
 
@@ -114,6 +132,8 @@ interface SetCommands
      * @return list<string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function srandMembers(string $key, int $count, Distinct $distinct = Distinct::Yes): array;
 
@@ -122,6 +142,8 @@ interface SetCommands
      * $source had it.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function smove(string $source, string $destination, string $member): bool;
 
@@ -131,6 +153,8 @@ interface SetCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sdiff(string $key, string ...$keys): array;
 
@@ -139,6 +163,8 @@ interface SetCommands
      * number.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sdiffStore(string $destination, string $key, string ...$keys): int;
 
@@ -148,6 +174,8 @@ interface SetCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sinter(string $key, string ...$keys): array;
 
@@ -158,6 +186,8 @@ interface SetCommands
      * @param array<array-key, string> $keys the sets; the array's keys are not read
      *
      * @throws RedisException ArgumentRefusedException when $keys is empty
+     *
+     * @phpstan-impure
      */
     public function sinterCard(array $keys, int $limit = 0): int;
 
@@ -166,6 +196,8 @@ interface SetCommands
      * number.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sinterStore(string $destination, string $key, string ...$keys): int;
 
@@ -175,6 +207,8 @@ interface SetCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sunion(string $key, string ...$keys): array;
 
@@ -183,6 +217,8 @@ interface SetCommands
      * number.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function sunionStore(string $destination, string $key, string ...$keys): int;
 
@@ -197,6 +233,8 @@ interface SetCommands
      * @return Generator<int, string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1, at the call
+     *
+     * @phpstan-impure
      */
     public function sscan(string $key, ?string $match = null, ?int $count = null): Generator;
 }

@@ -48,6 +48,8 @@ interface HashCommands
      * `HGET`: the field's value, null when the field or the key is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hget(string $key, string $field): ?string;
 
@@ -58,6 +60,8 @@ interface HashCommands
      * @param array<array-key, string> $fields the values by field; a field PHP holds as an integer is sent as its decimal
      *
      * @throws RedisException ArgumentRefusedException when $fields is empty
+     *
+     * @phpstan-impure
      */
     public function hset(string $key, array $fields): int;
 
@@ -66,6 +70,8 @@ interface HashCommands
      * written.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hsetNx(string $key, string $field, string $value): bool;
 
@@ -76,6 +82,8 @@ interface HashCommands
      * @return list<?string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hmget(string $key, string $field, string ...$fields): array;
 
@@ -83,6 +91,8 @@ interface HashCommands
      * `HGETALL`: every field and value, none when the key is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hgetAll(string $key): HashFields;
 
@@ -90,6 +100,8 @@ interface HashCommands
      * `HDEL`: the number of fields deleted.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hdel(string $key, string $field, string ...$fields): int;
 
@@ -97,6 +109,8 @@ interface HashCommands
      * `HEXISTS`: whether the hash has the field.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hexists(string $key, string $field): bool;
 
@@ -104,6 +118,8 @@ interface HashCommands
      * `HLEN`: the number of fields, 0 when the key is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hlen(string $key): int;
 
@@ -113,6 +129,8 @@ interface HashCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hkeys(string $key): array;
 
@@ -122,6 +140,8 @@ interface HashCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hvals(string $key): array;
 
@@ -130,6 +150,8 @@ interface HashCommands
      * value.
      *
      * @throws RedisException WrongTypeException when the value is not an integer
+     *
+     * @phpstan-impure
      */
     public function hincrBy(string $key, string $field, int $increment): int;
 
@@ -138,6 +160,8 @@ interface HashCommands
      * new value.
      *
      * @throws RedisException ArgumentRefusedException for NaN or an infinity
+     *
+     * @phpstan-impure
      */
     public function hincrByFloat(string $key, string $field, float $increment): float;
 
@@ -145,6 +169,8 @@ interface HashCommands
      * `HSTRLEN`: the length in bytes of the field's value, 0 when missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hstrlen(string $key, string $field): int;
 
@@ -159,6 +185,8 @@ interface HashCommands
      * @return Generator<string, string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1, at the call
+     *
+     * @phpstan-impure
      */
     public function hscan(string $key, ?string $match = null, ?int $count = null): Generator;
 
@@ -166,6 +194,8 @@ interface HashCommands
      * `HRANDFIELD`: one field at random, null when the key is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hrandField(string $key): ?string;
 
@@ -176,6 +206,8 @@ interface HashCommands
      * @return list<string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function hrandFields(string $key, int $count, Distinct $distinct = Distinct::Yes): array;
 
@@ -189,6 +221,8 @@ interface HashCommands
      * @return list<ExpiryOutcome>
      *
      * @throws RedisException ArgumentRefusedException when $fields is empty
+     *
+     * @phpstan-impure
      */
     public function hexpire(string $key, int $seconds, array $fields, ?ExpireCondition $condition = null): array;
 
@@ -200,6 +234,8 @@ interface HashCommands
      * @return list<ExpiryOutcome>
      *
      * @throws RedisException ArgumentRefusedException when $fields is empty
+     *
+     * @phpstan-impure
      */
     public function hpexpire(string $key, int $milliseconds, array $fields, ?ExpireCondition $condition = null): array;
 
@@ -211,6 +247,8 @@ interface HashCommands
      * @return list<ExpiryOutcome>
      *
      * @throws RedisException ArgumentRefusedException when $fields is empty
+     *
+     * @phpstan-impure
      */
     public function hexpireAt(string $key, int $unixSeconds, array $fields, ?ExpireCondition $condition = null): array;
 
@@ -222,6 +260,8 @@ interface HashCommands
      * @return list<ExpiryOutcome>
      *
      * @throws RedisException ArgumentRefusedException when $fields is empty
+     *
+     * @phpstan-impure
      */
     public function hpexpireAt(string $key, int $unixMilliseconds, array $fields, ?ExpireCondition $condition = null): array;
 
@@ -232,6 +272,8 @@ interface HashCommands
      * @return list<Expiration>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function httl(string $key, string $field, string ...$fields): array;
 
@@ -241,6 +283,8 @@ interface HashCommands
      * @return list<Expiration>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hpttl(string $key, string $field, string ...$fields): array;
 
@@ -250,6 +294,8 @@ interface HashCommands
      * @return list<Expiration>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hexpireTime(string $key, string $field, string ...$fields): array;
 
@@ -260,6 +306,8 @@ interface HashCommands
      * @return list<Expiration>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hpexpireTime(string $key, string $field, string ...$fields): array;
 
@@ -270,6 +318,8 @@ interface HashCommands
      * @return list<PersistOutcome>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hpersist(string $key, string $field, string ...$fields): array;
 
@@ -280,6 +330,8 @@ interface HashCommands
      * @return list<?string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function hgetDel(string $key, string $field, string ...$fields): array;
 
@@ -291,6 +343,8 @@ interface HashCommands
      * @return list<?string>
      *
      * @throws RedisException ArgumentRefusedException for `Expiry::keepTtl()`, which `HGETEX` does not take
+     *
+     * @phpstan-impure
      */
     public function hgetEx(string $key, Expiry $expiry, string $field, string ...$fields): array;
 
@@ -302,6 +356,8 @@ interface HashCommands
      * @param array<array-key, string> $fields the values by field, as `hset()` takes them
      *
      * @throws RedisException ArgumentRefusedException when $fields is empty, or for `Expiry::persist()`, which `HSETEX` does not take
+     *
+     * @phpstan-impure
      */
     public function hsetEx(string $key, array $fields, ?Expiry $expiry = null, ?FieldCondition $condition = null): bool;
 }

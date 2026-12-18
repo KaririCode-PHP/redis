@@ -133,13 +133,13 @@ the milestone of §18 that brings each part is in brackets:
 | `KaririCode\Redis` | `Client` [M2] |
 | `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`, ...) [M2–M7] |
 | `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement`, `Order`, `ScoreEnd`, `Flush` [M2]; `ReadPreference` [M3–M4] |
-| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields`, `ListPop`, `ScoredMember` and `SortedSetPop` [M2–M6] |
+| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields`, `ListPop`, `ScoredMember`, `SortedSetPop`, `PipelineResult` and `TransactionResult` [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
 | `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
-| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2] |
+| `…\Core\Execution` | `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2]; pipelines and transactions run in `Client`, their results are `ValueObject\PipelineResult` and `ValueObject\TransactionResult` [M2] |
 | `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, `ListMove`, `Block`, `ScoreCondition`, `ScoreRange`, `Limit`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
 | `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, `SetMethods`, `SortedSetMethods`, `ServerMethods`, ...) [M2] |
 | `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
@@ -587,28 +587,47 @@ the caller passed. A block time of 0 waits without end and is refused unless
 the deadline is `Deadline::none()` (RD_4760). Before sending, `execute()`
 refuses (RD_4762) Pub/Sub, which holds a connection of its own (ADR-018);
 `SELECT`, `AUTH`, `HELLO`, `RESET` and `QUIT`, which change what the client
-keeps for its connection and the handshake restores; and `MONITOR`, `SYNC`,
+keeps for its connection and the handshake restores; `MONITOR`, `SYNC`,
 `PSYNC` and `CLIENT REPLY`, after which the server no longer sends one reply
-per command.
+per command; and `MULTI`, `EXEC`, `DISCARD`, `WATCH` and `UNWATCH`, which
+`transaction()` sends itself (§8.3).
 
 ### 8.2 Pipelines
 
-`$client->pipeline(Command ...$commands): PipelineResult` or the builder
-form. Commands are grouped by node, every group is written before any reply
-is read, replies are read with `stream_select()` across nodes, and results
-are returned in submission order. A redirect re-sends only the redirected
-command. An error is a `Reply\ErrorReply` at its position. Blocking commands
-are refused inside pipelines unless allowed for the batch (RD_4762).
+`$client->pipeline(Command ...$commands): PipelineResult`. Commands are
+grouped by node, every group is written before any reply is read, replies
+are read with `stream_select()` across nodes, and results are returned in
+submission order. A redirect re-sends only the redirected command. An error
+is a `Reply\ErrorReply` at its position; `PipelineResult::throwFirstError()`
+throws what `execute()` would have thrown for it. Commands `execute()`
+refuses are refused here too, and so are blocking commands (RD_4762), unless
+the batch goes through `blockingPipeline(?Deadline $deadline, Command
+...$commands)`: each blocking command adds its block time to its reply's
+read budget and, with no deadline given, to the batch's default deadline; a
+block time of 0 needs `Deadline::none()`. A batch runs again by the rules of
+§8.5 when the server ran none of it, or when every command only reads. An
+empty batch sends nothing. In M2, one server: the whole batch is one write
+and one read in order.
 
 ### 8.3 Transactions
 
 `$client->transaction(callable $build, list<string> $watch = []):
-TransactionResult`. In a cluster, every key (watched and used) must share a
-slot, checked before sending (RD_4703). The client sends `WATCH` (if any),
-`MULTI`, the commands, `EXEC` in one round trip after the watched reads the
-callable performs. `EXEC` nil is `TransactionResult::aborted()`; `EXECABORT`
-throws RD_4678 with the queued error; an error inside `EXEC` is an
-`ErrorReply` at its position (the other commands ran, as Redis defines).
+TransactionResult`, where `$build` returns the commands to queue. In a
+cluster, every key (watched and used) must share a slot, checked before
+sending (RD_4703). The client sends `WATCH` (if any), runs `$build`, whose
+reads through the client see the watched values, and sends `MULTI`, the
+commands and `EXEC` in one round trip. `EXEC` nil is
+`TransactionResult::aborted()`; `EXECABORT` throws RD_4678 naming the
+queued command the server refused, with its words; an error inside `EXEC`
+is an `ErrorReply` at its position (the other commands ran, as Redis
+defines). A `WATCH` lives on one socket: when that socket closed before
+`EXEC`, the result is aborted with nothing sent, and a transaction with
+`WATCH` never runs again by itself (its new socket would not hold the
+`WATCH`); one without runs again only when it was not sent. When `$build`
+throws, the client sends `UNWATCH` before the exception goes on. The
+queued commands follow the batch rules of §8.2, blocking ones refused, and
+`execute()` refuses `MULTI`, `EXEC`, `DISCARD`, `WATCH` and `UNWATCH`
+(RD_4762): `transaction()` sends them.
 
 ### 8.4 Policies in cluster
 
@@ -660,9 +679,13 @@ the attempts made.
 
 ### 8.6 Scripts and functions
 
-`Script` (source, SHA1 computed once) runs with `EVALSHA`; on `NOSCRIPT` the
-client sends `EVAL` with the same keys and arguments and continues. Read-only
-scripts use `EVALSHA_RO`/`EVAL_RO` (7.0+) and may go to replicas.
+`Script` (source, SHA1 computed once) runs through `$client->runScript(Script
+$script, list<string> $keys = [], list<string|int|float> $arguments = [])`
+with `EVALSHA`; on `NOSCRIPT` the client sends `EVAL` with the same keys and
+arguments and continues. Read-only scripts (`Script::readsOnly()`) use
+`EVALSHA_RO`/`EVAL_RO` (7.0+), may be retried like any read (§8.5) and may
+go to replicas. The keys take the key prefix (§13.6); what the script
+returns is the server's, prefix included.
 `FCALL`/`FCALL_RO` route by their keys. In a cluster, all keys of a script
 share one slot (RD_4703). `SCRIPT LOAD` fans out to all nodes when asked
 explicitly.
@@ -1094,6 +1117,11 @@ The README's *Limits* section mirrors this list for each release:
   one closes the other's, whose next call opens a new one, and a `MULTI` or
   `WATCH` one leaves open is reset when the other opens; give each a client
   name of its own;
+- a persistent client on a server that cannot `RESET` (before 6.2) closes
+  its socket after each exchange, so a transaction with `WATCH` always
+  reads as aborted there: use a client that is not persistent for it;
+- a script's reply keeps the key prefix on any key it returns: the client
+  cannot tell a key from a value in what a script computes;
 - a persistent client registers a shutdown function, which PHP keeps until
   the process ends: a worker that builds a persistent client per job keeps
   one more each time, so keep one client per configuration;

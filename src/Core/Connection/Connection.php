@@ -151,6 +151,9 @@ final class Connection
     /** False after a server refused `RESET` (before 6.2): its socket is then closed after each exchange (ADR-008). */
     private bool $reusable = true;
 
+    /** How many sockets this connection has opened: a transaction's `WATCH` lives on one (SPEC-001 §8.3). */
+    private int $opens = 0;
+
     /** Holds the connection during each exchange on a persistent socket, for the shutdown function. */
     private readonly ?ShutdownGuard $guard;
 
@@ -210,6 +213,7 @@ final class Connection
     public function open(Deadline $operation): void
     {
         $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Open);
+        ++$this->opens;
         $this->owner = ($this->processId)();
         $this->parser = new Parser($this->config->limits);
         $connect = Deadline::in($this->config->timeouts->connectMs)->earliest($operation);
@@ -276,6 +280,38 @@ final class Connection
         $this->guard?->release();
 
         return $replies;
+    }
+
+    /**
+     * The socket the connection holds, numbered by the sockets it has
+     * opened; null while none is open and idle in this process. A `WATCH`
+     * lives on one socket, so it still holds while this stays the same
+     * (SPEC-001 §8.3).
+     */
+    public function session(): ?int
+    {
+        return $this->lifecycle->state === ConnectionState::Ready && ($this->processId)() === $this->owner ? $this->opens : null;
+    }
+
+    /**
+     * Throws RD_4678 for a transaction the server discarded at `EXEC`, with
+     * the words of the queued command it refused (SPEC-001 §8.3).
+     *
+     * @throws TransactionDiscardedException always
+     */
+    public function discarded(Command $refused, ErrorReply $error): never
+    {
+        throw TransactionDiscardedException::byServer(new Diagnostics(
+            node: $this->config->endpoint->label(),
+            phase: Phase::Read,
+            execution: Execution::Rejected,
+            idempotent: $this->attempt->idempotent,
+            command: $this->name($refused),
+            bytesWritten: $this->written,
+            bytesRead: $this->received,
+            attempt: $this->attempt->number,
+            serverError: $error->withoutArguments(),
+        ));
     }
 
     /** What the server said about itself in the handshake; null before the first one. */

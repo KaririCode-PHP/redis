@@ -51,6 +51,8 @@ interface SortedSetCommands
      * @param array<array-key, float|int> $scores the scores by member; a member PHP holds as an integer is sent as its decimal
      *
      * @throws RedisException ArgumentRefusedException when $scores is empty or a score is NaN
+     *
+     * @phpstan-impure
      */
     public function zadd(string $key, array $scores, ?ScoreCondition $condition = null): int;
 
@@ -58,6 +60,8 @@ interface SortedSetCommands
      * `ZREM`: removes each member; the number removed.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrem(string $key, string $member, string ...$members): int;
 
@@ -66,6 +70,8 @@ interface SortedSetCommands
      * missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zscore(string $key, string $member): ?float;
 
@@ -76,6 +82,8 @@ interface SortedSetCommands
      * @return list<?float>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zmscore(string $key, string $member, string ...$members): array;
 
@@ -84,6 +92,8 @@ interface SortedSetCommands
      * score.
      *
      * @throws RedisException ArgumentRefusedException for a NaN increment
+     *
+     * @phpstan-impure
      */
     public function zincrBy(string $key, float $increment, string $member): float;
 
@@ -91,6 +101,8 @@ interface SortedSetCommands
      * `ZCARD`: the number of members, 0 when the set is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zcard(string $key): int;
 
@@ -98,6 +110,8 @@ interface SortedSetCommands
      * `ZCOUNT`: the number of members whose score is in the range.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zcount(string $key, ScoreRange $range): int;
 
@@ -106,6 +120,8 @@ interface SortedSetCommands
      * the member or the set is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrank(string $key, string $member): ?int;
 
@@ -113,6 +129,8 @@ interface SortedSetCommands
      * `ZREVRANK`: the member's rank from the highest score, 0 first.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrevRank(string $key, string $member): ?int;
 
@@ -123,6 +141,8 @@ interface SortedSetCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrange(string $key, int $start, int $stop, Order $order = Order::Ascending): array;
 
@@ -132,6 +152,8 @@ interface SortedSetCommands
      * @return list<ScoredMember>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrangeWithScores(string $key, int $start, int $stop, Order $order = Order::Ascending): array;
 
@@ -142,6 +164,8 @@ interface SortedSetCommands
      * @return list<string>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrangeByScore(string $key, ScoreRange $range, Order $order = Order::Ascending, ?Limit $limit = null): array;
 
@@ -152,6 +176,8 @@ interface SortedSetCommands
      * @return list<ScoredMember>
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrangeByScoreWithScores(string $key, ScoreRange $range, Order $order = Order::Ascending, ?Limit $limit = null): array;
 
@@ -160,6 +186,8 @@ interface SortedSetCommands
      * the number removed.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zremRangeByRank(string $key, int $start, int $stop): int;
 
@@ -168,6 +196,8 @@ interface SortedSetCommands
      * the number removed.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zremRangeByScore(string $key, ScoreRange $range): int;
 
@@ -176,6 +206,8 @@ interface SortedSetCommands
      * is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zpopMin(string $key): ?ScoredMember;
 
@@ -183,6 +215,8 @@ interface SortedSetCommands
      * `ZPOPMAX`: takes the member with the highest score.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zpopMax(string $key): ?ScoredMember;
 
@@ -192,6 +226,8 @@ interface SortedSetCommands
      * @return list<ScoredMember>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function zpopMinCount(string $key, int $count): array;
 
@@ -201,6 +237,8 @@ interface SortedSetCommands
      * @return list<ScoredMember>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function zpopMaxCount(string $key, int $count): array;
 
@@ -209,6 +247,8 @@ interface SortedSetCommands
      * waiting as $block says; null when the wait ends first.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function bzpopMin(Block $block, string $key, string ...$keys): ?SortedSetPop;
 
@@ -216,6 +256,8 @@ interface SortedSetCommands
      * `BZPOPMAX`: as `bzpopMin()`, the highest.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function bzpopMax(Block $block, string $key, string ...$keys): ?SortedSetPop;
 
@@ -226,6 +268,8 @@ interface SortedSetCommands
      * @param array<array-key, string> $keys the sets, in the order tried; the array's keys are not read
      *
      * @throws RedisException ArgumentRefusedException when $keys is empty or for a count below 1
+     *
+     * @phpstan-impure
      */
     public function zmpop(array $keys, ScoreEnd $from, int $count = 1): ?SortedSetPop;
 
@@ -236,6 +280,8 @@ interface SortedSetCommands
      * @param array<array-key, string> $keys the sets, in the order tried; the array's keys are not read
      *
      * @throws RedisException ArgumentRefusedException when $keys is empty or for a count below 1
+     *
+     * @phpstan-impure
      */
     public function bzmpop(Block $block, array $keys, ScoreEnd $from, int $count = 1): ?SortedSetPop;
 
@@ -243,6 +289,8 @@ interface SortedSetCommands
      * `ZRANDMEMBER`: a member at random, null when the set is missing.
      *
      * @throws RedisException
+     *
+     * @phpstan-impure
      */
     public function zrandMember(string $key): ?string;
 
@@ -253,6 +301,8 @@ interface SortedSetCommands
      * @return list<string>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1
+     *
+     * @phpstan-impure
      */
     public function zrandMembers(string $key, int $count, Distinct $distinct = Distinct::Yes): array;
 
@@ -267,6 +317,8 @@ interface SortedSetCommands
      * @return Generator<string, float>
      *
      * @throws RedisException ArgumentRefusedException for a count below 1, at the call
+     *
+     * @phpstan-impure
      */
     public function zscan(string $key, ?string $match = null, ?int $count = null): Generator;
 }
