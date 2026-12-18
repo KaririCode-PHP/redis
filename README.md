@@ -35,11 +35,16 @@ Redis and Valkey client for PHP 8.4, built from the official RESP specification 
 ## Status
 
 No release yet. The design is in [`docs/`](docs/): the client
-specification (SPEC-001) and 26 decision records. The code follows its
-milestones (SPEC-001 §18), one pull request each. Milestone M1 is in this
-branch: the protocol, the command catalog, key extraction, hash slots and
-the error table. There is no connection yet: that is M2. Do not depend on
-this package until a tagged release appears.
+specification (SPEC-001) and 28 decision records. The code follows its
+milestones (SPEC-001 §18), one pull request each. Milestone M1 delivered
+the protocol, the command catalog, key extraction, hash slots and the error
+table. Milestone M2 is complete: the client runs any command against one
+server, over TCP, a Unix socket or TLS, with deadlines, the handshake, the
+server's errors mapped, retries, persistent connections and the key prefix;
+typed commands cover the string, key, hash, list, set and sorted-set
+families and the server basics; pipelines, transactions and scripts run
+too; and instruction lanes measure the request path. Sentinel comes next
+(M3). Do not depend on this package until a tagged release appears.
 
 ## Overview
 
@@ -81,13 +86,54 @@ What milestone M1 delivers:
 - **Coded exceptions** in block RD 4600–4799, on kariricode/exception's
   family bases, with messages that name the cause and the remedy.
 
+What milestone M2 adds:
+
+- **One connection per client, discarded on any doubt**: TCP, Unix sockets
+  and TLS (peer and host name verified by default). A timeout, an end of
+  file, a reset or a malformed reply closes the socket, so a late reply is
+  never read as another command's; after `fork()` the child opens its own.
+- **One deadline per call**, bounding the connect, the handshake, the write
+  and the read; a blocking command adds its block time, read where the
+  official argument schemas put it.
+- **The handshake in one round trip**: `HELLO 3` with the credentials and
+  the client name, the library's name and version, and the database; RESP2
+  when the server cannot switch, unless RESP3 is required.
+- **Every error reply mapped to its exception**, with diagnostics that name
+  the node, the command (never its arguments), the phase, the budget, the
+  attempt and whether the command may have run.
+- **Retries that never run a write twice**: a call the server did not run,
+  or one whose command only reads, runs again after a full-jitter back-off
+  inside its deadline; the policy is replaceable.
+- **Persistent sockets taken back safely**: one per node, TLS settings, user,
+  database, protocol, client name and process, so two databases never swap
+  sockets; every checkout starts with `RESET` and the handshake in one round
+  trip, a socket that still holds an earlier reply is discarded unread, and
+  one left in the middle of an exchange is closed, at shutdown too.
+- **A key prefix that reaches every key**: found by the key specifications,
+  so script `KEYS` and `SORT` patterns get it, taken off the keys replies
+  name (`BLPOP`, `SCAN`, `XREAD`), with `SCAN` kept inside it even when the
+  prefix holds glob characters, and `FLUSHDB`, `KEYS` and their like
+  refused under it.
+- **Typed commands with one shape in both protocols**: strings, keys,
+  hashes with each field's own expiry, lists, sets, sorted sets and the
+  server basics, sentinels read as results (`Expiration`, `ExpiryOutcome`)
+  and field and member names kept as strings.
+- **Pipelines, transactions and scripts**: a batch in one round trip with
+  each refusal at its position; `WATCH`, the caller's reads, then `MULTI` and
+  `EXEC` in one round trip, aborted rather than run when the `WATCH` was
+  lost; `EVALSHA` with `EVAL` once the server lacks the script.
+- **A request path whose cost is measured**: the parser, the encoder, the
+  hash slot and a pipeline of 1,000 commands each keep an instruction lane,
+  counted under Valgrind with OPcache and with the JIT, within 1% of a
+  committed baseline (ADR-028).
+
 ## Requirements
 
 - PHP ^8.4
 - [kariricode/contract](https://github.com/KaririCode-PHP/contract) ^2.16
   and [kariricode/exception](https://github.com/KaririCode-PHP/exception)
   ^2.1.11
-- ext-openssl, suggested, for TLS connections once they exist (M2)
+- ext-openssl, suggested, for TLS connections
 
 ## Installation
 
@@ -100,6 +146,62 @@ composer require kariricode/redis:1.x-dev
 ```
 
 ## Usage
+
+The client runs any command against one server and returns the reply in
+PHP values: a missing key is `null`, a server error the exception of its
+code. Typed methods cover the string, key, hash, list, set and
+sorted-set commands and the server basics, each reading one shape in
+RESP2 and RESP3; `execute()` takes any other. Each call has one deadline, and a blocking command adds its block
+time to it (SPEC-001 §6.3, §8.1). A failed call runs again when the server
+did not run it or its command only reads; `Idempotent::Yes` marks a write
+that may run twice (§8.5).
+
+```php
+// illustrative: it needs a server
+use KaririCode\Redis\Client;
+use KaririCode\Redis\Command\Block;
+use KaririCode\Redis\Command\ExpireCondition;
+use KaririCode\Redis\Command\Expiry;
+use KaririCode\Redis\Command\SetCondition;
+use KaririCode\Redis\Core\Execution\Script;
+use KaririCode\Redis\Enum\Idempotent;
+use KaririCode\Redis\Enum\Order;
+use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Deadline;
+
+$client = Client::fromDsn('rediss://cache.internal:6380/0?client_name=checkout');
+
+$client->set('cart:42', 'ana', Expiry::seconds(600));                 // true
+$client->set('lock:7', 'w3', Expiry::seconds(30), SetCondition::ifAbsent()); // false when held
+$client->mget('cart:42', 'cart:43');                                 // ['ana', null]
+$client->incrByFloat('balance:7', 2.5);                              // 2.5
+$client->expire('cart:42', 900, ExpireCondition::ifLater());         // true: 900 s is later
+$client->ttl('cart:43')->exists;                                  // false
+foreach ($client->scan(match: 'cart:*') as $key) { /* each key, page by page */ }
+$client->hset('user:7', ['name' => 'ana', 7 => 'seven']);            // 2
+$client->hgetAll('user:7')->names();                                 // ['name', '7']: names stay strings
+$client->hexpire('user:7', 60, ['7']);                               // [ExpiryOutcome::Set]: that field alone expires
+$client->rpush('jobs', 'job:7');                                     // 1
+$client->blpop(Block::seconds(5), 'jobs')?->elements;                // ['job:7'], or null after 5 s
+$client->zadd('board', ['ana' => 98.5, 'bia' => 91]);                // 2
+$client->zrangeWithScores('board', 0, 0, Order::Descending)[0]->member; // 'ana'
+
+$client->execute(Command::of('SET', 'cart:42', 'ana', 'EX', 600)); // 'OK'
+$client->execute(Command::of('GET', 'cart:42'));                   // 'ana'
+$client->execute(Command::of('GET', 'cart:43'));                   // null
+$client->execute(Command::of('BLPOP', 'jobs', 30));                // waits up to 30 s
+$client->execute(Command::of('GET', 'cart:42'), Deadline::in(50)); // or fails within 50 ms
+$client->execute(Command::of('SET', 'cart:42:seen', 1), idempotent: Idempotent::Yes); // again after a lost reply
+
+$client->pipeline(Command::of('INCR', 'hits'), Command::of('GET', 'cart:42'))->values(); // [1, 'ana']: one round trip
+do {                                                                 // optimistic locking
+    $result = $client->transaction(
+        fn(): array => [Command::of('SET', 'stock:7', (int) $client->get('stock:7') - 1)],
+        watch: ['stock:7'],
+    );
+} while ($result->isAborted());
+$client->runScript(Script::of('return redis.call("GET", KEYS[1])'), keys: ['cart:42']); // EVALSHA, EVAL once
+```
 
 The M1 layers work without a server: encode a command, read the server's
 bytes, find the keys of a call and the slot that serves them.
@@ -203,8 +305,36 @@ that part is not empty.
 
 ## Limits
 
-- No connection, transport, router or client yet: those are milestones M2
-  to M7 (SPEC-001 §18). Until M2, the package cannot talk to a server.
+- The client runs one server for now: Sentinel and cluster are later
+  milestones (SPEC-001 §18). Typed methods cover the string, key, hash,
+  list, set and sorted-set families and the server basics; `execute()`
+  takes any other command, streams, the set operations and lexical ranges
+  of sorted sets included.
+- `EXPIRE`'s conditions (`ExpireCondition`) and `EXPIRETIME` need Redis 7.0
+  or Valkey 7.2; Redis 6.2 refuses them with its own error. A hash field's
+  own expiry needs Redis 7.4 or Valkey 9.0, and `HGETEX` and `HSETEX` Redis
+  8.0 or Valkey 9.0, `HGETDEL` Redis 8.0 or Valkey 9.1. `HSETEX`'s key
+  condition (`NX`, `XX`), which only Valkey takes, goes through
+  `execute()`. `LMPOP` and `BLMPOP` need Redis 7.0 or Valkey 7.2.
+- A name lookup runs in the system resolver, whose own timeouts apply: the
+  connect budget counts its time but cannot cut it short.
+- A persistent client on a server without `RESET` (before 6.2) closes its
+  socket after each exchange, so a transaction with `WATCH` always reads as
+  aborted there; use a client that is not persistent for it.
+- A script's reply keeps the key prefix on any key it returns.
+- Two clients of the same configuration in one process share its persistent
+  socket, as PHP shares persistent streams by key: `close()` on one closes
+  the other's, whose next call opens a new one, and a `MULTI` or `WATCH` one
+  leaves open is reset when the other opens. Give each a client name of its
+  own (SPEC-001 §19).
+- A persistent client registers a shutdown function, which PHP keeps until
+  the process ends: in a long-running worker, keep one client per
+  configuration rather than one per job.
+- Under a key prefix, a command the catalog does not know (a module's, or a
+  newer server's) needs its keys marked with `Key` (SPEC-001 §13.6).
+- A process created by `fork()` that inherits a TLS connection sends the TLS
+  close alert on the shared socket when PHP frees it, which ends the
+  parent's session: connect after forking (SPEC-001 §19).
 - The catalog describes the pinned versions. A command a newer server adds
   is unknown until the table is regenerated; a module command is unknown
   too, and its keys must be marked with `Key` (ADR-006).
@@ -218,15 +348,17 @@ that part is not empty.
 ## Architecture
 
 The core is pure PHP and sans-I/O (ADR-002, ADR-003): the protocol, the
-catalog and key extraction compute; only the transports of M2 will touch
-sockets. The layers and the namespace of each part are in SPEC-001 §3.
+catalog and key extraction compute, and only a transport touches a socket.
+The layers and the namespace of each part are in SPEC-001 §3.
 
-| Layer | Namespace | M1 |
-| --- | --- | --- |
-| Values | `ValueObject`, `Enum`, `Configuration` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` |
-| Protocol | `Core\Protocol` | `Encoder`, `Parser` |
-| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` |
-| Errors | `Exception` | `RedisCode` and three exception classes |
+| Layer | Namespace | M1 | M2 |
+| --- | --- | --- | --- |
+| Values | `ValueObject`, `Enum`, `Configuration`, `Command` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` | `ClientConfig`, `Dsn`, `TlsOptions`, `Endpoint`, `Deadline`, `ServerInfo`, the results of typed commands and batches, command options |
+| Protocol | `Core\Protocol` | `Encoder`, `Parser` | |
+| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` | `BlockTime` |
+| Connection | `Core\Connection` | | `Connection`, `Handshake`, `StreamTransport`, `RecordedTransport`, `ShutdownGuard` |
+| Execution | `KaririCode\Redis`, `Contract`, `Core\Command`, `Core\Execution` | | `Client`, the typed command families, `ReplyShape`, `DefaultRetryPolicy`, `KeyPrefix`, `Script` |
+| Errors | `Exception` | `RedisCode` and the classes of the protocol's failures | the classes of connection, server and argument failures; 50 final classes in all, one per failure (ADR-027) |
 
 ## Ecosystem
 
@@ -259,18 +391,25 @@ correlation ID, and the message stays in your logs.
 | `ArgumentRefusedException` | Configuration | RD_4760 | |
 | `InvalidCommandNameException` | Configuration | RD_4761 | |
 | `InvalidOptionException` | Configuration | RD_4603 | |
+| `MalformedDsnException` | Configuration | RD_4600 | |
+| `UnsupportedSchemeException` | Configuration | RD_4601 | |
+| `UnknownParameterException` | Configuration | RD_4602 | |
+| `ConflictingOptionsException` | Configuration | RD_4604 | |
+| `TlsUnavailableException` | Configuration | RD_4605 | |
+| `InvalidPrefixException` | Configuration | RD_4606 | |
 
 The full table of codes, with the milestone that raises each, is SPEC-001
 §9.1.
 
 ## Conformance
 
-KaririCode Specification 4.6.2, ARFA 1.3 level 1 and OWASP ASVS 5.0 level 2,
+KaririCode Specification 4.8.1, ARFA 1.3 level 1 and OWASP ASVS 5.0 level 2,
 as `extra.kariricode` in `composer.json` declares. The conformance suite
 checks the rules it can measure (`tests/Conformance`),
-[SECURITY.md](SECURITY.md) maps the ASVS requirements to tests, and
-[QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) records the gates
-of milestone M1.
+[SECURITY.md](SECURITY.md) maps the ASVS requirements to tests, and the
+quality records hold the measured gates:
+[QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) for milestone M2
+and [QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) for M1.
 
 ## Compatibility
 
@@ -291,6 +430,8 @@ The tools come from [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit
 | `composer test-integration` | the suite against the servers `REDIS_ENDPOINT` and `VALKEY_ENDPOINT` name |
 | `composer catalog` | the catalog, from the checkouts `tools/catalog/fetch.sh` makes |
 | `composer security` | manifest validation, audit of both locks, secret scan |
+| `composer perf-audit` | the loops whose cost grows with the square of their array (Spec §13.3) |
+| `composer perf-cachegrind` | the instruction lanes under Valgrind, against `tools/quality/devkit-instructions.json` (ADR-028) |
 | `composer sbom` | a CycloneDX 1.5 document |
 
 ## Documentation

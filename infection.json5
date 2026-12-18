@@ -1,6 +1,6 @@
 {
     "$schema": ".kcode/vendor/infection/infection/resources/schema.json",
-    // Spec 4.6.2 §19.4 and §29.1: MSI >= 80 for all of the code the unit
+    // Spec 4.8.1 §19.4 and §29.1: MSI >= 80 for all of the code the unit
     // and integration suites cover (ADR-025). The unit suite talks to no
     // server; the integration suite needs the servers REDIS_ENDPOINT and
     // VALKEY_ENDPOINT name, and skips, naming the variable, without them.

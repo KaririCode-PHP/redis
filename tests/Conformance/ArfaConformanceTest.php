@@ -16,10 +16,15 @@ use KaririCode\Contract\Exception\Runtime;
 use KaririCode\Contract\Exception\Unauthenticated;
 use KaririCode\Contract\Exception\Validation;
 use KaririCode\Exception\Category;
+use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\ValueObject\Diagnostics;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PhpToken;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -28,7 +33,7 @@ use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
 /**
- * Executable checks of the ARFA 1.3 and Spec 4.6.2 rules the package
+ * Executable checks of the ARFA 1.3 and Spec 4.8.1 rules the package
  * claims, so conformance is measured rather than asserted in prose.
  */
 #[CoversNothing]
@@ -50,16 +55,51 @@ final class ArfaConformanceTest extends TestCase
     ];
 
     /** The concrete exceptions of the package, each built by named constructors only. */
-    private const array EXCEPTIONS = ['ArgumentRefusedException', 'InvalidCommandNameException', 'InvalidOptionException', 'MalformedFrameException', 'ReplyLimitExceededException'];
+    private const array EXCEPTIONS = [
+        'ArgumentRefusedException', 'ClosedByPeerException', 'ClusterDownException', 'ClusterRedirectUnexpectedException',
+        'CommandNotAllowedException', 'CommandRejectedException', 'ConflictingOptionsException', 'ConnectTimedOutException',
+        'ConnectionRefusedException', 'ConnectionResetException', 'CrossSlotException', 'GroupExistsException',
+        'GroupNotFoundException', 'HostUnresolvedException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
+        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysUnknownException', 'MalformedDsnException',
+        'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
+        'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
+        'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
+        'ReadTimedOutException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'ScriptBusyException',
+        'ScriptNotFoundException', 'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException',
+        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
+        'UnexpectedReplyException', 'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException',
+        'WrongCredentialsException', 'WrongTypeException',
+    ];
 
     /**
-     * Spec 4.6.2 §12: values and services keep no mutable state, except the
+     * Spec 4.8.1 §12: values and services keep no mutable state, except the
      * parser, which holds the unread bytes of the one connection that owns
-     * it, its open aggregates (ADR-005, ADR-008), and the catalog's memo of
-     * specifications, built deterministically from constants (ADR-006).
+     * it, its open aggregates (ADR-005, ADR-008), the catalog's memo of
+     * specifications, built deterministically from constants (ADR-006), the
+     * transports: the socket a stream transport owns, and the script and the
+     * bytes written of a recorded one (ADR-003), and the connection: its
+     * state, transport, parser, owner process and server, and the bytes of
+     * the exchange in progress (ADR-008).
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
+        'KaririCode\Redis\Core\Connection\Connection::$attempt',
+        'KaririCode\Redis\Core\Connection\Connection::$lifecycle',
+        'KaririCode\Redis\Core\Connection\Connection::$opens',
+        'KaririCode\Redis\Core\Connection\Connection::$owner',
+        'KaririCode\Redis\Core\Connection\Connection::$parser',
+        'KaririCode\Redis\Core\Connection\Connection::$received',
+        'KaririCode\Redis\Core\Connection\Connection::$reusable',
+        'KaririCode\Redis\Core\Connection\Connection::$server',
+        'KaririCode\Redis\Core\Connection\Connection::$transport',
+        'KaririCode\Redis\Core\Connection\Connection::$written',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$incoming',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$open',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$opens',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$reuseKeys',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$written',
+        'KaririCode\Redis\Core\Connection\ShutdownGuard::$watched',
+        'KaririCode\Redis\Core\Connection\StreamTransport::$socket',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$items',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$remaining',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$text',
@@ -77,10 +117,20 @@ final class ArfaConformanceTest extends TestCase
         'Exception/RedisCode.php',
     ];
 
-    /** The enums no external contract reads. */
-    private const array PURE_ENUMS = ['Enum/FrameKind.php', 'Enum/ParseSignal.php'];
+    /** Names a protocol imposes against the rows of §18 on names (E-089), with the reason recorded beside each. */
+    private const array IMPOSED_NAMES = [
+        'KaririCode\\Redis\\Client::setRange' => 'Redis\'s SETRANGE command names it, and it returns the length',
+        'KaririCode\\Redis\\Contract\\StringCommands::setRange' => 'Redis\'s SETRANGE command names it, and it returns the length',
+        'KaririCode\\Redis\\Core\\Command\\StringMethods::setRange' => 'Redis\'s SETRANGE command names it, and it returns the length',
+    ];
 
-    /** Spec 4.6.2 §17: the comment criteria C2 to C5 every type documents. */
+    /** The enums no external contract reads. */
+    private const array PURE_ENUMS = [
+        'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/Distinct.php', 'Enum/Flush.php', 'Enum/FrameKind.php', 'Enum/Idempotent.php',
+        'Enum/ExpiryOutcome.php', 'Enum/IoFault.php', 'Enum/ListEnd.php', 'Enum/Order.php', 'Enum/Overwrite.php', 'Enum/ParseSignal.php', 'Enum/PersistOutcome.php', 'Enum/Phase.php', 'Enum/Placement.php', 'Enum/Protocol.php', 'Enum/ScoreEnd.php',
+    ];
+
+    /** Spec 4.8.1 §17: the comment criteria C2 to C5 every type documents. */
     private const array COMMENT_MARKERS = ['Preconditions:', 'Thread-safety:', 'Side effects:', 'Example', 'References:'];
 
     private const array STABILITY_TAGS = ['@api', '@internal', '@experimental'];
@@ -90,6 +140,7 @@ final class ArfaConformanceTest extends TestCase
     /** Imports from outside the package, and the only places that may use them. */
     private const array IMPORTS = [
         'KaririCode\\Exception' => ['Exception/'],
+        'KaririCode\\Contract\\Resilience' => ['Configuration/ClientConfig.php', 'Core/Execution/'],
     ];
 
     private const int MARKER_WIDTH = 72;
@@ -169,7 +220,57 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(19, $values);
+        self::assertSame(36, $values);
+    }
+
+    /**
+     * Spec 4.8.1 §18 (E-089): a question returns a bool, a setter returns
+     * nothing or itself, a getter or a conversion returns something, and a
+     * property named as a boolean holds one, unless a protocol imposes the
+     * name, whose reason is written here.
+     */
+    #[Test]
+    public function namesKeepThePromiseOfTheirDeclarationsPerErrataE089(): void
+    {
+        $named = 0;
+
+        foreach (self::sourceFiles() as $relative => $code) {
+            $type = self::reflect($relative);
+            foreach ($type->getMethods() as $method) {
+                $returns = (string) $method->getReturnType();
+                $name = $type->getName() . '::' . $method->getName();
+                if (isset(self::IMPOSED_NAMES[$name]) || $method->getDeclaringClass()->getName() !== $type->getName()) {
+                    continue;
+                }
+
+                if (preg_match('/^(is|has|can|should|was|needs)[A-Z]/', $method->getName()) === 1) {
+                    ++$named;
+                    self::assertSame('bool', $returns, $name . ': a question returns a bool');
+                }
+
+                if (preg_match('/^(get|to|as)[A-Z]/', $method->getName()) === 1) {
+                    ++$named;
+                    self::assertNotSame('void', $returns, $name . ': a getter or a conversion returns something');
+                }
+
+                if (preg_match('/^set[A-Z]/', $method->getName()) === 1) {
+                    ++$named;
+                    self::assertContains($returns, ['void', 'self', 'static', $type->getName()], $name . ': a setter returns nothing or itself');
+                }
+            }
+
+            foreach ($type->getProperties() as $property) {
+                if (preg_match('/^(is|has)[A-Z]/', $property->getName()) === 1) {
+                    ++$named;
+                    self::assertSame('bool', (string) $property->getType(), $type->getName() . '::$' . $property->getName() . ': a boolean name holds a bool');
+                }
+            }
+        }
+
+        self::assertGreaterThan(10, $named, 'the rule saw the names it checks');
+        foreach (self::IMPOSED_NAMES as $name => $reason) {
+            self::assertTrue(method_exists(...explode('::', $name)), $name . ' is still declared, ' . $reason);
+        }
     }
 
     #[Test]
@@ -319,7 +420,8 @@ final class ArfaConformanceTest extends TestCase
                 continue;
             }
 
-            foreach ($finder->findInstanceOf($parser->parse($code) ?? [], Node\Expr\CallLike::class) as $call) {
+            $resolver = new NodeTraverser(new NameResolver());
+            foreach ($finder->findInstanceOf($resolver->traverse($parser->parse($code) ?? []), Node\Expr\CallLike::class) as $call) {
                 if ($call->isFirstClassCallable() || count($call->getArgs()) < 3 || self::isExempt($call)) {
                     continue;
                 }
@@ -337,7 +439,7 @@ final class ArfaConformanceTest extends TestCase
         }
 
         self::assertGreaterThan(0, $checked);
-        self::assertSame([], $offenders, 'Spec 4.6.2 §30: name the arguments of every call with three or more.');
+        self::assertSame([], $offenders, 'Spec 4.8.1 §30: name the arguments of every call with three or more.');
     }
 
     #[Test]
@@ -352,7 +454,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(2, $checked);
+        self::assertGreaterThanOrEqual(4, $checked, 'the key searches, the transport and the typed command families');
     }
 
     #[Test]
@@ -591,11 +693,11 @@ final class ArfaConformanceTest extends TestCase
         $composer = self::composer();
 
         self::assertSame(
-            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.6.2', 'error-code-range' => 'RD 4600–4799'],
+            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.8.1', 'error-code-range' => 'RD 4600–4799'],
             self::at($composer, 'extra', 'kariricode'),
         );
 
-        // Spec 4.6.2 §31: PHP and the integrator packages; the exceptions
+        // Spec 4.8.1 §31: PHP and the integrator packages; the exceptions
         // are kariricode/exception's, whose families callers catch through
         // kariricode/contract. No runtime dependency beyond them (ADR-002).
         self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^2.1.11'], self::at($composer, 'require'));
@@ -672,7 +774,7 @@ final class ArfaConformanceTest extends TestCase
     public function documentationFollowsTheCanonicalLayout(): void
     {
         $adrs = self::glob('/docs/adr/ADR-*.md');
-        self::assertCount(27, $adrs);
+        self::assertCount(28, $adrs);
 
         foreach ($adrs as $path) {
             $adr = (string) file_get_contents($path);
@@ -682,7 +784,11 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertMatchesRegularExpression('/^- \*\*Status: (PENDING|PASS|FAIL)\*\*/m', self::document('docs/quality/QD-V462-COMPLIANCE.md'));
+        // Spec §29.4: the record of the declared minor version, QD-V480 for 4.8.x.
+        $spec = self::at(self::composer(), 'extra', 'kariricode', 'spec');
+        self::assertIsString($spec);
+        [$major, $minor] = explode('.', $spec);
+        self::assertMatchesRegularExpression('/^- \*\*Status: (PENDING|PASS|FAIL)\*\*/m', self::document(sprintf('docs/quality/QD-V%s%s0-COMPLIANCE.md', $major, $minor)));
 
         foreach (['## Threat Model', '## ASVS 5.0', '## Supply Chain'] as $section) {
             self::assertStringContainsString($section, self::document('SECURITY.md'));
@@ -786,10 +892,16 @@ final class ArfaConformanceTest extends TestCase
         }
 
         $type = $parameter->getType();
+        $name = $type instanceof \ReflectionNamedType ? $type->getName() : 'mixed';
 
-        return match ($type instanceof \ReflectionNamedType ? $type->getName() : 'mixed') {
+        if (enum_exists($name)) {
+            return (new \ReflectionEnum($name))->getCases()[0]->getValue();
+        }
+
+        return match ($name) {
             'int' => 1,
             'string' => 'GET',
+            Diagnostics::class => new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Read, execution: Execution::Unknown),
             default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
         };
     }
@@ -813,14 +925,48 @@ final class ArfaConformanceTest extends TestCase
     }
 
     /** The printf family, whose arguments follow the format, and calls of a callable the caller supplies. */
+    /**
+     * Spec §30 names the arguments of a call to a function of three or more
+     * parameters. A call that passes its extra arguments into a variadic
+     * parameter (`sprintf()`, `array_push()`, `Command::of()`) has fewer
+     * than three to name, and a call through a variable cannot be resolved.
+     */
     private static function isExempt(Node\Expr\CallLike $call): bool
     {
-        if (!$call instanceof Node\Expr\FuncCall) {
+        $callee = match (true) {
+            $call instanceof Node\Expr\FuncCall && $call->name instanceof Node\Name => self::function($call->name->toString()),
+            $call instanceof Node\Expr\FuncCall => null,
+            $call instanceof Node\Expr\StaticCall && $call->class instanceof Node\Name && $call->name instanceof Node\Identifier => self::method($call->class->toString(), $call->name->toString()),
+            default => false,
+        };
+
+        if ($callee === false) {
             return false;
         }
 
-        return !$call->name instanceof Node\Name
-            || in_array(needle: $call->name->toLowerString(), haystack: ['sprintf', 'printf', 'vsprintf'], strict: true);
+        return $callee === null || $callee->isVariadic() && $callee->getNumberOfParameters() - 1 < 3;
+    }
+
+    /** The function a resolved name calls, null when it cannot be found; a namespaced call may fall back to the global function. */
+    private static function function(string $name): ?\ReflectionFunction
+    {
+        foreach ([$name, substr(string: $name, offset: (int) strrpos($name, '\\') + 1)] as $candidate) {
+            if (function_exists($candidate)) {
+                return new \ReflectionFunction($candidate);
+            }
+        }
+
+        return null;
+    }
+
+    /** The static method a resolved class name calls, false for `self`, `static` and `parent`, which the rule checks as written. */
+    private static function method(string $class, string $method): \ReflectionMethod|false
+    {
+        if (in_array(needle: strtolower($class), haystack: ['self', 'static', 'parent'], strict: true) || !method_exists($class, $method)) {
+            return false;
+        }
+
+        return new \ReflectionMethod($class, $method);
     }
 
     /**

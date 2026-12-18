@@ -11,7 +11,7 @@ to implement and test it.
 | --- | --- |
 | Package | `kariricode/redis`, namespace `KaririCode\Redis` |
 | Status | Design baseline; no release yet (§18) |
-| Conformance | KaririCode Specification 4.6.2, ARFA 1.3 level 1, OWASP ASVS 5.0 level 2 |
+| Conformance | KaririCode Specification 4.8.1, ARFA 1.3 level 1, OWASP ASVS 5.0 level 2 |
 | Error block | `RD` 4600–4799, claimed in kariricode/exception `CODE-BLOCKS.md` (2.1.11); 4500–4699 before kariricode/rest-api claimed 4500–4599 (ADR-007) |
 | PHP | 8.4 and 8.5 |
 | Servers | Redis 6.2, 7.2, 7.4, newest two 8.x; Valkey 7.2, 8.1, newest 9.x (ADR-025) |
@@ -131,17 +131,18 @@ the milestone of §18 that brings each part is in brackets:
 | Namespace | Holds |
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
-| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `ReadPreference`, `ConnectionState` [M2–M4] |
-| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `ServerInfo`, `Diagnostics`, results [M2–M6] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`, ...) [M2–M7] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement`, `Order`, `ScoreEnd`, `Flush` [M2]; `ReadPreference` [M3–M4] |
+| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields`, `ListPop`, `ScoredMember`, `SortedSetPop`, `PipelineResult` and `TransactionResult` [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
-| `…\Core\Connection` | `Connection`, `Handshake`, `Deadline`, `StreamTransport`, `RecordedTransport` [M2] |
+| `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
-| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
-| `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
-| `…\Exception` | `RedisCode`, `RedisException`, and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
+| `…\Core\Execution` | `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2]; pipelines and transactions run in `Client`, their results are `ValueObject\PipelineResult` and `ValueObject\TransactionResult` [M2] |
+| `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, `ListMove`, `Block`, `ScoreCondition`, `ScoreRange`, `Limit`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
+| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, `SetMethods`, `SortedSetMethods`, `ServerMethods`, ...) [M2] |
+| `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
 | `…\Provider` | `RedisServiceProvider` [M8] |
@@ -162,7 +163,8 @@ phpredis). No `require-dev` for tools (ADR-025).
 - A command is a RESP array of bulk strings: `*<n>\r\n` then
   `$<len>\r\n<bytes>\r\n` per argument; inline commands are never sent.
 - `string` arguments are sent as bytes; `int` in decimal; `float` in the
-  shortest decimal that round-trips, `inf` and `-inf` for infinities; `NAN`
+  shortest decimal that round-trips, a whole number below 10^15 in plain
+  digits (`100`, not `1.0e+2`), `inf` and `-inf` for infinities; `NAN`
   is refused (RD_4760); `bool` and `null` are refused, so a caller never sends
   `"1"` or `""` by accident.
 - A pipeline is the concatenation of its commands' frames, written with as
@@ -215,10 +217,11 @@ aggregates (`*?`, `%?`, `~?` terminated by `.`), and validates:
 
 ### 4.5 Handshake
 
-A connection's first round trip is one pipeline (ADR-004, ADR-008):
+A connection's first round trip is one pipeline (ADR-004, ADR-008), planned
+by `Core\Connection\Handshake`:
 
-1. `HELLO 3 [AUTH <user> <secret>] [SETNAME <name>]` (or `RESET` first when
-   reusing a connection);
+1. `HELLO 3 [AUTH <user> <secret>] [SETNAME <name>]`, after `RESET` on a
+   persistent socket (§6.2);
 2. `CLIENT SETINFO LIB-NAME kariricode-redis`, `CLIENT SETINFO LIB-VER
    <version>` (servers from 7.2; errors from older servers are ignored);
 3. `SELECT <db>` when the database is not 0;
@@ -227,9 +230,24 @@ A connection's first round trip is one pipeline (ADR-004, ADR-008):
 5. `READONLY` on a cluster replica connection.
 
 If `HELLO 3` fails with `NOPROTO` or an unknown-command error, the
-connection uses RESP2: `AUTH`, `CLIENT SETNAME`, then steps 2, 3 and 5 (the
-cache needs RESP3). An authentication error in step 1 is RD_4664 and never a
-fallback.
+connection uses RESP2 in a second round trip: `AUTH`, `CLIENT SETNAME`, then
+steps 2, 3 and 5 (the cache needs RESP3); a configuration that requires
+RESP3 fails instead with RD_4653, and one that pins RESP2 starts with that
+plan and never sends `HELLO`. `AUTH` names the user only when it is not
+`default`, the form servers before 6.0 accept. An authentication error in
+step 1 is RD_4664 and never a fallback. Any other error reply, except to
+`CLIENT SETINFO`, fails the handshake with the exception of its code
+(§9.2), phase `Handshake`, and poisons the connection; so does an I/O
+failure, and the caller's command, not sent yet, is `NotSent`. `HELLO 3`
+answers its map or an error: any other reply means the replies are out of
+step with the commands, RD_4652, and the connection is poisoned the same
+way.
+
+The `HELLO` reply is kept as `ValueObject\ServerInfo`: the server's name,
+which tells Redis from Valkey and so the catalog that names its commands,
+its version, the protocol, mode, role, the connection's ID and Valkey's
+availability zone. `LIB-VER` is the package's version, with `-dev` while it
+is unreleased.
 
 ## 5. Command catalog, keys and slots
 
@@ -328,38 +346,136 @@ slot("{user1000}.followers")`; `slot("foo{}{bar}")` hashes the whole key;
 
 | From | Event | To |
 | --- | --- | --- |
-| Closed | open | Connecting |
-| Connecting | socket ready | Handshaking |
-| Connecting | refused, unresolved, timeout, TLS failure | Closed (exception) |
-| Handshaking | handshake replies ok | Ready |
-| Handshaking | error | Poisoned |
-| Ready | commands written | Busy(n) |
-| Busy(n) | n-th reply read | Ready |
-| Busy(n) | timeout, reset, EOF, protocol error | Poisoned |
-| Ready | `SUBSCRIBE` family (RESP2) | Subscribed |
-| Subscribed | last subscription removed | Ready |
-| any | process ID changed | Abandoned (dropped without I/O) |
-| Poisoned | — | Closed (socket closed, never read again) |
+| Closed | `Open` | Connecting |
+| Connecting | `SocketReady`: the socket, and TLS when enabled, is up | Handshaking |
+| Connecting | `ConnectFailed`: refused, unresolved, timeout, TLS failure | Closed (exception) |
+| Handshaking | `Sent` and `Replied`: the handshake's commands and replies | Handshaking |
+| Handshaking | `HandshakeDone`: every handshake reply read and accepted | Ready |
+| Ready | `Sent`: a command, from its first byte | Busy(1) |
+| Busy(n) | `Sent` | Busy(n + 1) |
+| Busy(n) | `Replied`: a reply read | Busy(n − 1), or Ready when n is 1 |
+| Ready | `Reuse`: `RESET` and the handshake again (§6.2) | Handshaking |
+| Ready | `Subscribe`: the `SUBSCRIBE` family (RESP2) | Subscribed |
+| Subscribed | `Unsubscribe`: the last subscription removed | Ready |
+| Handshaking, Ready, Busy(n), Subscribed | `Failed`: timeout, reset, EOF, protocol error, an error reply to the handshake | Poisoned |
+| Handshaking, Ready, Busy(n), Subscribed | `ProcessChanged`: the process ID changed | Abandoned (dropped without I/O) |
+| any | `Close` | Closed (a poisoned socket is closed and never read again) |
+
+Each command is one `Sent` from its first byte and each reply read one
+`Replied`, so the replies due are counted at every step: `Ready` has none,
+a reply cannot be read for the wrong command, and a connection that is not
+`Ready` or `Closed` between exchanges was broken off in the middle of one
+(ADR-008). A reply that is not due, a `HandshakeDone` with replies still
+due, and every pair the table does not list throw RD_4628.
+`Core\Connection\Lifecycle` holds the state and the replies due, and its
+`after()` is the table as a pure function.
 
 ### 6.2 Reuse
 
 A persistent or pooled connection is checked out with `RESET` and the
 handshake replayed in the same round trip (§4.5). Connections to servers
-before 6.2 are closed after each operation. The reuse key is a hash of host,
+before 6.2 are closed after each exchange. The reuse key is a hash of host,
 port, TLS settings, username, database, protocol and client name.
+
+A persistent socket (`ClientConfig::$persistent`, `persistent=1` in a DSN)
+outlives its client: PHP keeps it for the process, and the next client of
+the same configuration takes it back. `ClientConfig::reuseKey()` is the
+SHA-256 of those fields (the node as `Endpoint::label()` names it), never of
+the secret; the connection adds the owner's process ID, so a child of
+`fork()` never takes the parent's socket. `StreamTransport` hands the key
+to PHP as a path after a TCP address, which the connect ignores, and as the
+port of a Unix socket's, which a socket path ignores when it is not
+positive (`pfsockopen()`); a socket that comes back secured skips the TLS
+handshake.
+
+Every handshake on a persistent socket starts with `RESET`. Its reply must
+be `RESET`: any other is a reply of an earlier exchange the socket still
+held, so the socket is discarded unread, RD_4652, and the caller's command,
+`NotSent`, runs on a new socket (§8.5). A server that answers that it does
+not know `RESET` has its socket closed after each exchange.
+
+A socket is kept only idle. A shutdown function closes one that the
+process leaves in the middle of an exchange (connecting, shaking hands, or
+owing replies), after a fatal error too: `Core\Connection\ShutdownGuard`
+holds the connection during each exchange, since a fatal error skips
+destructors and frees the objects of the functions it stops before the
+shutdown functions run. The connection's next exchange closes one that
+something outside it broke off, such as an exception from a listener.
+`close()` ends a persistent socket; letting the client go keeps it.
 
 ### 6.3 Deadlines
 
 | Budget | Default | Covers |
 | --- | --- | --- |
 | `connectTimeout` | 1,000 ms | DNS, TCP, TLS |
-| `readTimeout` | 2,000 ms | each reply; blocking commands add their own block time (ADR-009) |
+| `readTimeout` | 2,000 ms | each write and each reply; blocking commands add their own block time to their reply's (ADR-009) |
 | `operationDeadline` | 5,000 ms | the whole call: connections, handshake, redirects, retries |
 
 All are monotonic (`hrtime()`); per-call overrides are allowed. A blocking
 command with block time 0 requires `Deadline::none()` explicitly.
 
-### 6.4 Health
+`ValueObject\Deadline` is an absolute instant: `Deadline::in($ms)` starts
+a budget of 0 to 10^12 ms now (RD_4603 outside that range), and its queries
+take a reading of `hrtime(true)`, so they are pure. What is left is rounded
+up to the whole millisecond, the unit PHP waits on a socket in, so a wait
+never ends before its deadline and only a deadline that has passed has
+nothing left; `earliest()` picks the one that ends first, which is how a
+read budget is capped by the operation's. A failure names the budget that ran out: the
+connect or read budget (RD_4622, RD_4624, RD_4625), or the operation's
+(RD_4629) when it was the earlier one.
+
+### 6.4 Transport
+
+`Contract\Transport` is the only port that moves bytes (ADR-003): `open()`
+within the connect deadline, `send()` and `receive()` within theirs, and
+`close()`. It returns a failure as an `IoFailure`, the `IoFault` with the
+system's words, instead of throwing, so a recorded script states a failure
+as plainly as bytes, and the connection builds the exception with the phase
+and the budget only it knows.
+
+- `StreamTransport` is the blocking implementation: TCP with `TCP_NODELAY`,
+  Unix sockets, and TLS negotiated on the TCP socket, non-blocking under
+  `stream_select()`, so the handshake spends what is left of the connect
+  budget and never a second one. A write and a read set the socket's
+  timeout to what is left first. PHP's warnings are caught while each step
+  runs and become the failure's words; none reaches the application's error
+  handler. A connect that fails once the deadline has passed is `TimedOut`,
+  one PHP cannot resolve is `Unresolved`, any other is `Refused` (a missing
+  socket path included). PHP reports a reset seen while reading as an end
+  of file, so a read reports `Closed` for both; a write reports `Reset`.
+- `RecordedTransport` replays a script: each read returns the next step,
+  bytes or a failure, and an exhausted script times out; opens and a write
+  failure after a number of bytes are scripted too.
+
+### 6.5 Exchanges
+
+`Core\Connection\Connection` writes a batch of commands whole and reads one
+reply for each, opening the socket first when it is closed; RESP3 pushes
+that arrive between replies go to a listener (ADR-018). A failure is the
+exception of its fault and of the step it struck:
+
+| Fault | Connecting | Writing | Reading |
+| --- | --- | --- | --- |
+| `Refused`, `Closed` | RD_4620 | RD_4627 | RD_4626 |
+| `Unresolved` | RD_4621 | RD_4627 | RD_4626 |
+| `TlsFailed` | RD_4623 | RD_4627 | RD_4626 |
+| `Reset` | RD_4620 | RD_4627 | RD_4627 |
+| `TimedOut` | RD_4622 | RD_4624 | RD_4625 |
+| `TimedOut`, the operation's deadline first | RD_4629 | RD_4629 | RD_4629 |
+
+Each carries `Diagnostics`: the command in flight, by name and subcommand;
+the bytes the exchange wrote and read; the time and the limit of the
+deadline that applied; the system's words. A connect failure is `NotSent`;
+a write failure is `NotSent` while no command of the batch was written
+whole, `Unknown` after; a read failure is `Unknown`. After any failure once
+connected, and after a reply that breaks the grammar or a limit (whose
+exception passes through), the connection is poisoned: its socket is closed,
+its unread bytes dropped, and the next exchange opens a new socket. A
+process ID other than the one that opened the socket means `fork()`: the
+socket is dropped without a byte written or read, and a new transport opens
+the next one (ADR-008).
+
+### 6.6 Health
 
 An idle connection (default 30 s since its last reply) is pinged in the same
 round trip as its next command; a failed `PING` replaces the connection
@@ -434,24 +550,84 @@ recovers (ADR-022).
 extract keys (§5.3), apply the prefix (§13.6), pick the node (§7, §8.4), send
 within the deadlines (§6.3), decode, and follow redirects and retries (§8.5).
 
+The typed methods (ADR-026) build their command, run it through
+`execute()`, so deadlines, retries and the key prefix apply alike, and read
+the reply with `Core\Command\ReplyShape` as the one shape they document,
+the same in RESP2 and RESP3 (S32): a double RESP2 sends as a string is a
+float, a yes-or-no integer a bool, a missing value null. A reply of another
+shape is RD_4652, `Executed`. Their arguments are checked before sending
+(RD_4760); options with several forms are value objects of `…\Command`.
+A reply that mixes sentinels into a number becomes a result (ADR-014):
+`TTL` and its kin read as `ValueObject\Expiration`, a missing key, a key
+without an expiry, or the value. A yes-or-no option is a named value
+(`Overwrite::Yes` for `REPLACE`), and a cursor command is a generator over
+every page (`scan()`), its arguments checked at the call. Field names
+stay strings where a reply holds several (`ValueObject\HashFields`,
+`hscan()`'s keys): PHP would hold the field `"7"` as the integer key 7
+(ADR-004). A negative count that allows repeats is `Distinct::No`. A
+reply with one integer code per hash field reads as one result per field
+in the order asked (`ExpiryOutcome`, `PersistOutcome`, `Expiration`); an
+empty reply, which Redis's schema of those commands gives for a missing
+key, reads as missing for each field, and any other count is RD_4652.
+A typed blocking method takes a `Command\Block`: some seconds, which
+`execute()` adds to the call's default deadline as for any blocking
+command, or `Block::forever()`, block time 0, which runs the call with
+`Deadline::none()` (ADR-009). Members with scores read as
+`ValueObject\ScoredMember` from RESP3's pairs of a string and a double and
+from RESP2's flat list of strings alike, and a score as a float.
+
+`execute(Command $command, ?Deadline $deadline = null, Idempotent
+$idempotent = Idempotent::No): mixed` returns the value of the reply
+(ADR-004) and throws the exception of an error reply's code (§9.2), after
+the retries of §8.5 within the call's deadline. The call's deadline is the caller's, or the configured
+operation budget; a blocking command adds its block time, read by
+`Core\Catalog\BlockTime` where the official argument schemas put it, to
+its reply's read budget and to that default deadline, never to a deadline
+the caller passed. A block time of 0 waits without end and is refused unless
+the deadline is `Deadline::none()` (RD_4760). Before sending, `execute()`
+refuses (RD_4762) Pub/Sub, which holds a connection of its own (ADR-018);
+`SELECT`, `AUTH`, `HELLO`, `RESET` and `QUIT`, which change what the client
+keeps for its connection and the handshake restores; `MONITOR`, `SYNC`,
+`PSYNC` and `CLIENT REPLY`, after which the server no longer sends one reply
+per command; and `MULTI`, `EXEC`, `DISCARD`, `WATCH` and `UNWATCH`, which
+`transaction()` sends itself (§8.3).
+
 ### 8.2 Pipelines
 
-`$client->pipeline(Command ...$commands): PipelineResult` or the builder
-form. Commands are grouped by node, every group is written before any reply
-is read, replies are read with `stream_select()` across nodes, and results
-are returned in submission order. A redirect re-sends only the redirected
-command. An error is a `Reply\ErrorReply` at its position. Blocking commands
-are refused inside pipelines unless allowed for the batch (RD_4762).
+`$client->pipeline(Command ...$commands): PipelineResult`. Commands are
+grouped by node, every group is written before any reply is read, replies
+are read with `stream_select()` across nodes, and results are returned in
+submission order. A redirect re-sends only the redirected command. An error
+is a `Reply\ErrorReply` at its position; `PipelineResult::throwFirstError()`
+throws what `execute()` would have thrown for it. Commands `execute()`
+refuses are refused here too, and so are blocking commands (RD_4762), unless
+the batch goes through `blockingPipeline(?Deadline $deadline, Command
+...$commands)`: each blocking command adds its block time to its reply's
+read budget and, with no deadline given, to the batch's default deadline; a
+block time of 0 needs `Deadline::none()`. A batch runs again by the rules of
+§8.5 when the server ran none of it, or when every command only reads. An
+empty batch sends nothing. In M2, one server: the whole batch is one write
+and one read in order.
 
 ### 8.3 Transactions
 
 `$client->transaction(callable $build, list<string> $watch = []):
-TransactionResult`. In a cluster, every key (watched and used) must share a
-slot, checked before sending (RD_4703). The client sends `WATCH` (if any),
-`MULTI`, the commands, `EXEC` in one round trip after the watched reads the
-callable performs. `EXEC` nil is `TransactionResult::aborted()`; `EXECABORT`
-throws RD_4678 with the queued error; an error inside `EXEC` is an
-`ErrorReply` at its position (the other commands ran, as Redis defines).
+TransactionResult`, where `$build` returns the commands to queue. In a
+cluster, every key (watched and used) must share a slot, checked before
+sending (RD_4703). The client sends `WATCH` (if any), runs `$build`, whose
+reads through the client see the watched values, and sends `MULTI`, the
+commands and `EXEC` in one round trip. `EXEC` nil is
+`TransactionResult::aborted()`; `EXECABORT` throws RD_4678 naming the
+queued command the server refused, with its words; an error inside `EXEC`
+is an `ErrorReply` at its position (the other commands ran, as Redis
+defines). A `WATCH` lives on one socket: when that socket closed before
+`EXEC`, the result is aborted with nothing sent, and a transaction with
+`WATCH` never runs again by itself (its new socket would not hold the
+`WATCH`); one without runs again only when it was not sent. When `$build`
+throws, the client sends `UNWATCH` before the exception goes on. The
+queued commands follow the batch rules of §8.2, blocking ones refused, and
+`execute()` refuses `MULTI`, `EXEC`, `DISCARD`, `WATCH` and `UNWATCH`
+(RD_4762): `transaction()` sends them.
 
 ### 8.4 Policies in cluster
 
@@ -475,32 +651,50 @@ throws RD_4678 with the queued error; an error inside `EXEC` is an
 
 | Failure | Execution | Retried |
 | --- | --- | --- |
-| connect refused, unresolved, connect timeout | not sent | yes |
-| write failed before the command's last byte | not sent | yes |
+| connect refused, unresolved, connect timeout, TLS handshake failed | not sent | yes |
+| write failed before the command's last byte; any I/O failure of the handshake | not sent | yes |
 | `MOVED`, `ASK` | rejected | followed, not counted |
 | `TRYAGAIN`, `CLUSTERDOWN`, `LOADING`, `MASTERDOWN` | rejected | yes, with back-off |
-| `READONLY` | rejected | yes, after rediscovery |
-| read timeout, reset or EOF after sending | unknown | only read-only commands, or calls marked `Idempotent::yes()` |
-| `NOAUTH`, `WRONGPASS` | rejected | once, after re-authentication (ADR-016) |
+| `READONLY` | rejected | yes, after rediscovery; a standalone client surfaces it (ADR-010) |
+| read timeout, reset or EOF after sending | unknown | only read-only commands, or calls marked `Idempotent::Yes` |
+| `NOAUTH`, `WRONGPASS` | rejected | once, after re-authentication with fresh credentials from a provider (ADR-016, M7); never with fixed credentials |
 | `BUSY`, `OOM`, `NOPERM`, validation and conflict errors | rejected | no |
 
 Defaults: 3 attempts; full-jitter exponential back-off from 50 ms, capped at
 1 s; never past the operation deadline. The policy is replaceable through
 `KaririCode\Contract\Resilience\RetryPolicy`.
 
+`Core\Execution\DefaultRetryPolicy` is this table. Its `shouldRetry()` reads
+the failure's diagnostics, which every failure of an exchange carries
+(`Exception\ExchangeFailure`): the execution, the attempt, and whether the
+call may run twice (`idempotent`: the catalog flags the command `READONLY`
+with every key specification `RO`, §5.1, or the call passed
+`Idempotent::Yes`). Whatever the configured policy says, the client never
+repeats a call that may have run unless it may run twice, never waits a
+delay that would reach the operation's deadline, and, standalone, surfaces
+`READONLY`. A call runs again on a new connection when the failure
+discarded the old one (§6.1), on the same one after an error reply. The
+exception that ends a call is the last attempt's, its `attempt` counting
+the attempts made.
+
 ### 8.6 Scripts and functions
 
-`Script` (source, SHA1 computed once) runs with `EVALSHA`; on `NOSCRIPT` the
-client sends `EVAL` with the same keys and arguments and continues. Read-only
-scripts use `EVALSHA_RO`/`EVAL_RO` (7.0+) and may go to replicas.
+`Script` (source, SHA1 computed once) runs through `$client->runScript(Script
+$script, list<string> $keys = [], list<string|int|float> $arguments = [])`
+with `EVALSHA`; on `NOSCRIPT` the client sends `EVAL` with the same keys and
+arguments and continues. Read-only scripts (`Script::readsOnly()`) use
+`EVALSHA_RO`/`EVAL_RO` (7.0+), may be retried like any read (§8.5) and may
+go to replicas. The keys take the key prefix (§13.6); what the script
+returns is the server's, prefix included.
 `FCALL`/`FCALL_RO` route by their keys. In a cluster, all keys of a script
 share one slot (RD_4703). `SCRIPT LOAD` fans out to all nodes when asked
 explicitly.
 
 ## 9. Errors
 
-Every message starts with `[RD_<code>]`. Every exception carries
-`Diagnostics` (§9.3). Families from kariricode/exception, chosen by the
+Every message starts with `[RD_<code>]`. The failures of a connection,
+RD_4620 to RD_4629, carry `Diagnostics` (§9.3); those of the protocol carry
+the offset or the limit, and those of the configuration name the option. Families from kariricode/exception, chosen by the
 answer an edge gives (Specification ADR-001): no code is a fault of the
 application's caller. Runtime when a later call may succeed,
 DeadlineExceeded when a time budget ran out, Configuration when only a
@@ -562,7 +756,7 @@ change of configuration or of the calling code fixes it (ADR-027).
 | 4701 | `SlotUnassigned` | Runtime | no node serves the slot after a refresh |
 | 4702 | `TopologyUnavailable` | Runtime | no seed or known node answered |
 | 4703 | `KeysSpanSlots` | Configuration | a transaction, script or single-slot command with keys in several slots, caught before sending |
-| 4704 | `KeysUnknown` | Runtime | a cluster command whose keys cannot be found |
+| 4704 | `KeysUnknown` | Configuration | a command whose keys cannot be found where they are needed: under a key prefix, and in a cluster; marking them with `Key` fixes it |
 | 4705 | `NoReplicaAvailable` | Runtime | read preference `Replica` and none is healthy |
 | 4706 | `ClusterRedirectUnexpected` | Configuration | `MOVED` or `ASK` on a client not configured for cluster |
 | 4730 | `SentinelUnreachable` | Runtime | no Sentinel answered |
@@ -585,10 +779,22 @@ The first word of an error reply selects the code: `WRONGTYPE`, `NOAUTH`,
 `WRONGPASS`, `NOPERM`, `OOM`, `LOADING`, `BUSY`, `READONLY`, `MASTERDOWN`,
 `CLUSTERDOWN`, `TRYAGAIN`, `CROSSSLOT`, `MISCONF`, `NOREPLICAS`, `NOSCRIPT`,
 `EXECABORT`, `BUSYGROUP`, `NOGROUP`, `BUSYKEY`, `NOPROTO`, `DENIED`; `MOVED`
-and `ASK` are handled by routing. For `ERR`, the message selects
-`CommandRejected` (`unknown command`, `wrong number of arguments`, `syntax
-error`, `value is not an integer or out of range`), `MaxClientsReached` or
-`WrongCredentials` (`invalid password`); any other `ERR` is `ServerError`.
+and `ASK` are handled by routing, and on a client not configured for a
+cluster they are RD_4706. For `ERR`, the message selects `CommandRejected`
+(`unknown command`, `unknown subcommand`, `wrong number of arguments`,
+`syntax error`, `value is not an integer or out of range`, and `SELECT`'s
+`DB index is out of range` and `not allowed in cluster mode`),
+`MaxClientsReached`, or `WrongCredentials` (`invalid password`, and `AUTH`
+to a server without a password); any other `ERR`, and any other first word,
+is `ServerError`.
+
+`ErrorReply::code()` is this mapping. `Connection::valueOf()` turns a whole
+reply that is an error into the exception of its code, with the execution
+`Rejected`, and is the one place that does; an error inside an aggregate
+stays an `ErrorReply` at its position. The diagnostics keep the server's
+words cut at their first quotation mark, where the server starts repeating
+the command (`unknown command 'X', with args beginning with: 'Y'`), since an
+argument may be a secret (E-047); a cut ends with an ellipsis.
 
 ### 9.3 Diagnostics
 
@@ -601,7 +807,12 @@ error`, `value is not an integer or out of range`), `MaxClientsReached` or
 | `bytesWritten`, `bytesRead` | for the failed exchange |
 | `attempt`, `redirects` | counts within the operation |
 | `execution` | `NotSent`, `Rejected`, `Unknown`, `Executed` |
+| `idempotent` | whether the call may run twice: its command only reads, or the call passed `Idempotent::Yes` (§8.5) |
 | `serverError` | prefix and message, with any echo of arguments cut |
+| `systemError` | the operating system's or the TLS library's words for a failed connect, write or read |
+
+`ValueObject\Diagnostics` holds them; what was not measured reads as a first
+attempt with nothing sent, no limit and no words.
 
 ## 10. Configuration
 
@@ -643,7 +854,9 @@ db          = 1*DIGIT
 ```
 
 Schemes are lower case. A `userinfo` without `:` is a username (redis.io's
-portable form writes the username before the password).
+portable form writes the username before the password). Until the Sentinel
+and cluster milestones (M3, M4) the parser reads the node and socket forms
+and refuses the other two schemes (RD_4601).
 
 ### 10.3 Query parameters (closed list)
 
@@ -652,7 +865,9 @@ portable form writes the username before the password).
 `zone`, `persistent` (`0`, `1`), `db` (Unix sockets only), `tls_ca_file`,
 `tls_cert_file`, `tls_key_file`, `tls_min_version` (`1.2`, `1.3`),
 `tls_verify` (`full`, `none`), `sentinel_username`, `sentinel_password`,
-`profile`. Any other parameter is RD_4602.
+`profile`. Any other parameter is RD_4602, and so is, until its milestone,
+a parameter whose feature does not exist yet (`read_preference`, `zone`,
+the Sentinel credentials, `profile`).
 
 ### 10.4 Redaction
 
@@ -760,6 +975,21 @@ script `KEYS`; stripped from keys in replies; `SCAN MATCH` escaped; channels
 only when configured; `FLUSHDB`, `FLUSHALL`, `DBSIZE`, `KEYS`, `RANDOMKEY`
 refused under a prefix (RD_4762).
 
+`Core\Execution\KeyPrefix` does it for `execute()`, and so for every typed
+command. Keys come from the key specifications of the server's family, the
+native extractors (§5.3) and the arguments marked with `Key`; the patterns
+of `SORT` (`BY`, `GET`, never `BY nosort` or `GET #`) take the prefix too,
+and slot-only arguments (a sharded channel) do not. A command the catalog
+does not know needs its keys marked (RD_4704) until the run-time completion
+of ADR-006 arrives. `SCAN` gets a `MATCH` pattern that starts with the
+prefix, its glob characters (`*`, `?`, `[`, `]`, `\`) escaped, whether the
+caller gave a pattern or not. Replies lose the prefix where they name keys:
+the key of `BLPOP`, `BRPOP`, `BZPOPMIN`, `BZPOPMAX`, `LMPOP`, `BLMPOP`,
+`ZMPOP` and `BZMPOP`, `SCAN`'s page, and the stream names of `XREAD` and
+`XREADGROUP`, in RESP3's map as in RESP2's list. A key there without the
+prefix is RD_4652, with the execution `Executed`, so the call never runs
+again.
+
 ## 14. Ecosystem interface points
 
 | Component | Seam | Change in that component |
@@ -831,12 +1061,17 @@ servers, **F** failover (a server is killed or reconfigured during the test).
   name it in their docblock (`Scenario S33.`), and the conformance suite
   fails when a delivered scenario has none (M1: S07, S33).
 - The integration suite runs against the servers `REDIS_ENDPOINT` and
-  `VALKEY_ENDPOINT` name; CI builds the pinned tags of Redis and Valkey from
-  source, with the commit checked. Skips are reported by name, and the
+  `VALKEY_ENDPOINT` name, and the TLS port `REDIS_TLS_ENDPOINT` names, whose
+  certificate authority `REDIS_TLS_CA` names (`tools/tls/certificates.sh`);
+  CI builds the pinned tags of Redis, with TLS, and Valkey from source, with
+  the commit checked. Skips are reported by name, and the
   catalog comparison runs only on the exact versions the catalog describes.
 - Mutation score ≥ 80% (Infection), coverage ≥ 90% for `Core`, ≥ 80% overall.
-- Instruction-count gate for parser, encoder, slot calculation and a
-  1,000-command pipeline (Spec §13.4).
+- Instruction lanes `parser`, `encoder`, `hash-slot` and `pipeline` (a
+  pipeline of 1,000 commands), counted by `kcode perf:cachegrind` in the
+  `opcache` and `jit` modes within 1% of `tools/quality/devkit-instructions.json`
+  (Spec §13.4, ADR-028); each checks its own total, which CI checks too,
+  while the counts need the PHP build of the baseline.
 - Before each release: regenerate the catalog from the newest server tags,
   re-verify the profiles of §10.5 against their providers' documentation,
   and record the result in `docs/quality/`.
@@ -853,8 +1088,8 @@ per the header table.
 
 | Milestone | Content | State |
 | --- | --- | --- |
-| M1 | protocol, catalog generator and key extraction, hash slots, error table | in progress |
-| M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | planned |
+| M1 | protocol, catalog generator and key extraction, hash slots, error table | done (#2) |
+| M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | done (#4) |
 | M3 | Sentinel | planned |
 | M4 | cluster: map, redirects, policies, cross-node pipelines | planned |
 | M5 | Subscriber, client-side cache | planned |
@@ -873,4 +1108,26 @@ The README's *Limits* section mirrors this list for each release:
 - smart client handoffs not enabled until their wire format is published;
 - module commands are routed only when `COMMAND INFO` describes them or the
   caller marks the keys;
-- profile values marked "to verify" in §10.5 are defaults, not guarantees.
+- profile values marked "to verify" in §10.5 are defaults, not guarantees;
+- a name lookup runs in the system resolver, whose own timeouts apply: the
+  connect budget counts its time but cannot cut it short;
+- a process created by `fork()` that inherits a TLS connection sends the TLS
+  close alert on the shared socket when PHP frees it, which ends the
+  parent's session: the parent's next exchange fails and is retried by the
+  rules of §8.5, so connect after forking;
+- two clients of the same configuration in one process share its
+  persistent socket, as PHP shares persistent streams by key: `close()` on
+  one closes the other's, whose next call opens a new one, and a `MULTI` or
+  `WATCH` one leaves open is reset when the other opens; give each a client
+  name of its own;
+- a persistent client on a server that cannot `RESET` (before 6.2) closes
+  its socket after each exchange, so a transaction with `WATCH` always
+  reads as aborted there: use a client that is not persistent for it;
+- a script's reply keeps the key prefix on any key it returns: the client
+  cannot tell a key from a value in what a script computes;
+- a persistent client registers a shutdown function, which PHP keeps until
+  the process ends: a worker that builds a persistent client per job keeps
+  one more each time, so keep one client per configuration;
+- under a key prefix, a command the catalog does not know (a module's, or a
+  newer server's) needs its keys marked with `Key` until the run-time
+  completion of ADR-006 (`COMMAND INFO`) arrives.

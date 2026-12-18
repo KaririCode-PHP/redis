@@ -13,6 +13,10 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   line. The conformance suite now refuses a method outside the exception
   classes that returns an exception, and a `throw` of what a method of the
   thrower built.
+- The integration test of the server commands puts `maxmemory-samples`
+  back in a `finally` and compares it with the value it found: a run that
+  failed between the two writes left the server changed, and every later
+  run failed on it.
 - One final class per failure, as kariricode/exception sets (ADR-027,
   which corrects ADR-007): `MalformedFrameException`,
   `ReplyLimitExceededException`, `ArgumentRefusedException`,
@@ -32,6 +36,24 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   which only a change fixes. The conformance suite builds every named
   constructor and refuses one that `Category::of()` reads as a fault of
   the caller.
+
+### Changed
+
+- Specification 4.8.1 and Devkit 1.9.1, from 4.6.2 and 1.8.0: CI installs
+  kcode 1.9.1 checked against its SHA-256, `extra.kariricode.spec` is
+  4.8.1, PHP-CS-Fixer's set is spelled `@PER-CS3x0`, and the conformance
+  suite reads the quality record of the declared version (QD-V480 for
+  4.8.x).
+- The key extractor gathers the positions of each key specification and
+  merges them once after its loop, instead of copying the array on every
+  specification (`KC-PERF-007`, which Devkit 1.9.0 added).
+- The private helper that writes the words of `SET` is `wordsOfSet()`: as
+  `setOptions()` it read as a setter that returns a value (Spec §18,
+  E-089). The conformance suite now checks the promise of every name: a
+  question returns a bool, a setter nothing or itself, a getter or a
+  conversion something, and a property named as a boolean holds one;
+  `setRange()` keeps the name Redis's `SETRANGE` imposes, with that reason
+  recorded in the test.
 
 ### Added
 
@@ -63,3 +85,222 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The quality record of M1, `docs/quality/QD-V462-COMPLIANCE.md`: every
   automated gate, MSI 97.9 % with the equivalent mutants named, and the
   defects the comparison with the official sources revealed.
+- Milestone M2:
+  - `Configuration\ClientConfig`, `Dsn`, `Timeouts` and `TlsOptions`, and
+    `ValueObject\Endpoint` and `Credentials`: the node and socket DSN forms
+    read strictly (RD_4600 to RD_4606), the time budgets of ADR-009, TLS
+    verified by default, secrets printed as `***` (ADR-016).
+  - Their failures, one final class per failure in the Configuration family
+    (ADR-027): `MalformedDsnException`, `UnsupportedSchemeException`,
+    `UnknownParameterException`, `ConflictingOptionsException`,
+    `TlsUnavailableException` and `InvalidPrefixException`, and the new rules
+    of `InvalidOptionException`. No message repeats the DSN, a scheme or a
+    parameter read from it, or a prefix.
+  - `Core\Connection\Lifecycle`, the state machine of SPEC-001 §6.1 as a
+    pure function over the state and the replies due: each command written
+    and each reply read is one event, so a reply cannot be read for the
+    wrong command, and a transition the table does not list is
+    `IllegalConnectionStateException` (RD_4628, Configuration).
+  - `ValueObject\Deadline`, an absolute instant on `hrtime()` for the
+    connect, read and operation budgets of ADR-009, with `Deadline::none()`
+    for a block time of 0; `ValueObject\Diagnostics`, the record of
+    SPEC-001 §9.3, with the system's words for an I/O failure; and the enums
+    `ConnectionState`, `ConnectionEvent`, `Phase` and `Execution`.
+  - `Contract\Transport`, the only port that moves bytes, which reports a
+    failure as a `ValueObject\IoFailure` instead of throwing.
+    `Core\Connection\StreamTransport` implements it over PHP streams: TCP
+    with `TCP_NODELAY`, Unix sockets, and TLS negotiated within what is left
+    of the connect budget; every write and read waits only until its
+    deadline, and PHP's warnings become the failure's words instead of
+    reaching the application's handler. `Core\Connection\RecordedTransport`
+    replays scripted traffic for tests (ADR-003).
+  - `Core\Connection\Connection`: a batch of commands written whole and
+    answered in order, every wait bounded by its own budget and the
+    operation's deadline, pushes handed to a listener. Its failures are
+    `ConnectionRefusedException`, `HostUnresolvedException`,
+    `ConnectTimedOutException`, `TlsHandshakeFailedException`,
+    `WriteTimedOutException`, `ReadTimedOutException`,
+    `ClosedByPeerException`, `ConnectionResetException` and
+    `OperationDeadlineExceededException` (RD_4620 to RD_4629), each with
+    the diagnostics of SPEC-001 §9.3. On any doubt the connection is
+    poisoned and the next exchange opens a new socket; after `fork()` the
+    inherited socket is left to the parent. Scenarios S01, S02, S03 and
+    S08 are delivered.
+  - The mapping of SPEC-001 §9.2: `ErrorReply::code()` reads the code of an
+    error reply, and `Connection::valueOf()` throws the exception of that
+    code for a whole reply that is an error, one final class per code from
+    RD_4660 to RD_4682, with RD_4630 for `DENIED` and RD_4706 for a cluster
+    redirect, each with the server's words cut where they start repeating
+    the command.
+  - The handshake of SPEC-001 §4.5: `HELLO 3` with the credentials and the
+    client name, `CLIENT SETINFO` with the library's name and version, and
+    `SELECT`, in one round trip; RESP2 in a second one for a server that
+    cannot switch, RD_4653 when RESP3 is required, and RESP2 alone when it
+    is pinned. Wrong credentials are RD_4664 and never fall back. The
+    `HELLO` reply is kept as `ValueObject\ServerInfo`. Scenarios S04 and S05
+    are delivered.
+  - `Client`, over one connection opened by the first call:
+    `execute(Command, ?Deadline)` returns the reply's value, a missing key
+    as `null`, and throws the exception of an error reply's code.
+    `Core\Catalog\BlockTime` reads the block time of the fourteen blocking
+    commands where the official schemas put it; it extends the reply's read
+    budget and the default deadline, and a block time of 0 needs
+    `Deadline::none()` (RD_4760). Pub/Sub, the commands that change the
+    connection's state and those that change the reply count are refused
+    before sending (`CommandNotAllowedException`, RD_4762). Scenarios S31
+    and S35 are delivered.
+  - The retries of SPEC-001 §8.5 (ADR-012): `Core\Execution\DefaultRetryPolicy`
+    implements kariricode/contract's `RetryPolicy`. A call runs again when
+    the server did not run it (a failed connect or TLS handshake, a write
+    cut short, any I/O failure of the handshake, `LOADING`, `TRYAGAIN`,
+    `CLUSTERDOWN`, `MASTERDOWN`), or when it may run twice: its command only
+    reads, by the catalog's flags, or the call passes `Idempotent::Yes`
+    (`Enum\Idempotent`). Three attempts by default, with full-jitter
+    back-off from 50 ms capped at 1 s, set through `ClientConfig::$retry`
+    and never past the operation's deadline. Whatever the policy, the client
+    never repeats a call that may have run and may not run twice, and a
+    standalone client surfaces `READONLY` (ADR-010). Every failure that
+    carries diagnostics implements `Exception\ExchangeFailure`, and the
+    diagnostics record the attempt and whether the call may run twice; the
+    exception that ends a call is the last attempt's. Scenario S17 is
+    delivered, and S02 and S03 now cover the retries too.
+  - Persistent sockets (SPEC-001 §6.2, ADR-008): with `persistent`, the
+    client takes back the process's socket of `ClientConfig::reuseKey()`
+    (a SHA-256 of the node, the TLS settings, the user name, the database,
+    the protocol and the client name, never the secret) and the owner's
+    process ID. `Contract\Transport::open()` takes the key, and
+    `StreamTransport` hands it to PHP for TCP, TLS, whose handshake a
+    secured socket skips, and Unix sockets. Every handshake on such a
+    socket starts with `RESET`; any other reply to it, and a reply to
+    `HELLO 3` that is neither its map nor an error, discard the socket
+    unread (`UnexpectedReplyException`, RD_4652), and the command runs on a
+    new one. A server that lacks `RESET` gets its socket closed after each
+    exchange. A socket left in the middle of an exchange is closed by a
+    shutdown function, after a fatal error too (`Core\Connection\ShutdownGuard`
+    holds the connection during each exchange), or by the next exchange;
+    a command now counts as sent from its first byte. Scenarios S06 and
+    S09 are delivered.
+  - The key prefix of SPEC-001 §13.6 (ADR-015), `Core\Execution\KeyPrefix`:
+    on every key a command names, found by the key specifications of the
+    server's family, the native extractors and `Key` marks, script `KEYS`
+    and `SORT` patterns included; off every key a reply names (the pops,
+    `SCAN`'s page, `XREAD`'s streams in RESP2 and RESP3); `SCAN` kept inside
+    it with the glob characters of the prefix escaped. Refused under a
+    prefix, before sending: `FLUSHDB`, `FLUSHALL`, `DBSIZE`, `KEYS` and
+    `RANDOMKEY` (RD_4762), and a command the catalog does not know without
+    marked keys (`KeysUnknownException`, RD_4704, now Configuration: only
+    marking the keys fixes it). A key outside the prefix in a reply is
+    RD_4652, `Executed`.
+  - Typed commands (ADR-026), starting with the string family:
+    `Contract\StringCommands`, which `Client` implements through
+    `Core\Command\StringMethods`: `get`, `set` (with `Command\Expiry` and
+    `Command\SetCondition`), `swap` (`SET ... GET`), `getDel`, `getEx`,
+    `getRange`, `setRange`, `append`, `strlen`, `incr`, `incrBy`, `decr`,
+    `decrBy`, `incrByFloat`, `mget`, `mset` and `msetNx`. Arguments the
+    server would refuse are refused before sending (RD_4760), and
+    `Core\Command\ReplyShape` reads each reply as one shape, the same in
+    RESP2 and RESP3; another shape is RD_4652. Scenario S32 is delivered.
+  - The generic key family: `Contract\KeyCommands` through
+    `Core\Command\KeyMethods`: `del`, `unlink`, `exists`, `expire`,
+    `pexpire`, `expireAt`, `pexpireAt` (with `Command\ExpireCondition`),
+    `ttl`, `pttl`, `expireTime` and `pexpireTime` (as
+    `ValueObject\Expiration`, without the -2 and -1 sentinels, ADR-014),
+    `persist`, `type` (null for a missing key), `rename`, `renameNx`, `copy`
+    (`Enum\Overwrite` for `REPLACE`), `touch`, `scan` (a generator over every
+    page, its arguments checked at the call), `keys` and `randomKey`.
+  - The hash family: `Contract\HashCommands` through
+    `Core\Command\HashMethods`: `hget`, `hset`, `hsetNx`, `hmget`,
+    `hgetAll` (as `ValueObject\HashFields`, whose field names stay the
+    strings the server sent, `"7"` included), `hdel`, `hexists`, `hlen`,
+    `hkeys`, `hvals`, `hincrBy`, `hincrByFloat`, `hstrlen`, `hscan` (a
+    generator of field and value, names as strings), `hrandField` and
+    `hrandFields` (`Enum\Distinct` in place of a negative count).
+  - Each hash field's own expiry, in the same family: `hexpire`,
+    `hpexpire`, `hexpireAt` and `hpexpireAt` (with `ExpireCondition`, one
+    `Enum\ExpiryOutcome` per field), `httl`, `hpttl`, `hexpireTime` and
+    `hpexpireTime` (one `Expiration` per field), `hpersist` (one
+    `Enum\PersistOutcome` per field), `hgetDel`, `hgetEx` (with `Expiry`)
+    and `hsetEx` (with `Expiry` and `Command\FieldCondition` for `FNX` and
+    `FXX`), on Redis 7.4 and 8.0 and Valkey 9.0 and 9.1 as each states.
+    Every per-field reply gives one result per field in the order asked;
+    an empty one, which Redis's schema documents for a missing key, reads
+    as missing for each field.
+  - `Expiration::$keyExists` is now `$exists`: it also describes a hash
+    field.
+  - The list family: `Contract\ListCommands` through
+    `Core\Command\ListMethods`: `lpush`, `rpush`, `lpushX`, `rpushX`,
+    `lpop`, `rpop`, `lpopCount`, `rpopCount`, `llen`, `lrange`, `lindex`,
+    `lset`, `linsert` (`Enum\Placement`; null when the pivot is missing),
+    `lrem` (`Enum\ListEnd` in place of a negative count), `ltrim`, `lpos`,
+    `lposAll`, `lmove` and `blmove` (`Command\ListMove`), `lmpop`,
+    `blmpop`, `blpop` and `brpop` (as `ValueObject\ListPop`).
+    `Command\Block` says how long a blocking method waits: some seconds,
+    added to the call's default deadline, or `Block::forever()`, which runs
+    the call with `Deadline::none()`.
+  - The set family: `Contract\SetCommands` through
+    `Core\Command\SetMethods`: `sadd`, `srem`, `smembers`, `sismember`,
+    `smismember` (one bool per member), `scard`, `spop`, `spopCount`,
+    `srandMember`, `srandMembers` (`Distinct`), `smove`, `sdiff`,
+    `sdiffStore`, `sinter`, `sinterCard`, `sinterStore`, `sunion`,
+    `sunionStore` and `sscan`; a RESP3 set reads as the list RESP2 sends.
+  - The sorted-set family: `Contract\SortedSetCommands` through
+    `Core\Command\SortedSetMethods`: `zadd` (with `Command\ScoreCondition`:
+    `NX`, `XX`, `GT`, `LT`, `XX GT`, `XX LT`), `zrem`, `zscore`,
+    `zmscore`, `zincrBy`, `zcard`, `zcount`, `zrank`, `zrevRank`, `zrange`
+    and `zrangeWithScores` by rank, `zrangeByScore` and
+    `zrangeByScoreWithScores` (`Command\ScoreRange`, `Command\Limit`,
+    `Enum\Order`), `zremRangeByRank`, `zremRangeByScore`, `zpopMin`,
+    `zpopMax` and their counts, `bzpopMin`, `bzpopMax`, `zmpop`, `bzmpop`
+    (`Enum\ScoreEnd`, as `ValueObject\SortedSetPop`), `zrandMember`,
+    `zrandMembers` and `zscan` (member and score, the member a string).
+    Members with scores read as `ValueObject\ScoredMember`, RESP3's pairs
+    of doubles and RESP2's flat strings alike. The set operations and the
+    lexical ranges go through `execute()` for now.
+  - The server basics: `Contract\ServerCommands` through
+    `Core\Command\ServerMethods`: `ping`, `echo`, `time` and `lastSave`
+    (as `DateTimeImmutable` in UTC), `dbSize`, `info` (the report by
+    section and field), `flushDb` and `flushAll` (`Enum\Flush`, or the
+    server's default), `clientId`, `clientGetName`, `configGet`,
+    `configSet`, `memoryUsage` and `objectEncoding`. `DBSIZE` and the
+    flushes stay refused under a key prefix.
+  - Pipelines (SPEC-001 §8.2): `Client::pipeline()` sends a batch in one
+    round trip and returns a `ValueObject\PipelineResult`, a refused
+    command as a `Reply\ErrorReply` at its position and
+    `throwFirstError()` for callers that want the exception. Blocking
+    commands are refused there (RD_4762) and taken by
+    `blockingPipeline()`, which gives each its block time.
+  - Transactions (§8.3): `Client::transaction()` sends `WATCH` when asked,
+    runs the callable that returns the commands, and sends `MULTI`, the
+    commands and `EXEC` in one round trip; a `ValueObject\TransactionResult`
+    says committed or aborted, and `EXECABORT` throws RD_4678 naming the
+    refused command. A transaction whose socket closed after `WATCH` reads
+    as aborted with nothing sent, and a watched one never runs again by
+    itself. `execute()` now refuses `MULTI`, `EXEC`, `DISCARD`, `WATCH` and
+    `UNWATCH` (RD_4762).
+  - Scripts (§8.6): `Core\Execution\Script` keeps a source and its SHA1;
+    `Client::runScript()` sends `EVALSHA`, and `EVAL` when the server
+    answers `NOSCRIPT`; `Script::readsOnly()` uses `EVALSHA_RO` and
+    `EVAL_RO`.
+  - Every typed method that returns a value, and `execute()` and the
+    batches, are marked `@phpstan-impure`: PHPStan no longer takes two
+    reads of the same key for the same value.
+  - `Command::word()` is public: the word an argument is sent as. A whole
+    float below 10^15 is now written in plain digits (`100`, not
+    `1.0e+2`); both read as the same double on the server.
+  - Instruction lanes for the request path (ADR-028): `parser`, `encoder`,
+    `hash-slot` and `pipeline` (1,000 commands through the client and a
+    recorded transport) in `tools/quality/`, declared in `devkit.php` and
+    counted by `composer perf-cachegrind` in the `opcache` and `jit` modes
+    within 1% of `tools/quality/devkit-instructions.json`, measured on PHP
+    8.4.28. Each lane checks its own total, which CI checks by running each
+    once, and PHPStan analyses them. The runs need OPcache loaded and
+    `opcache.file_update_protection=0`: Devkit writes its probe just before
+    the first lane, and OPcache keeps a file younger than 2 seconds out of
+    its cache, which moved the first lane by 1.9% between two runs.
+  - The quality record of M2, `docs/quality/QD-V480-COMPLIANCE.md` (Spec
+    §29.4): every automated gate, the lanes, the equivalent mutants and the
+    findings against the official sources.
+- The integration suite also runs against a TLS port: CI builds Redis with
+  TLS and `tools/tls/certificates.sh` writes a throwaway certificate
+  authority for it. Each test server keeps its data in a folder of its own, since a
+  `DEBUG RELOAD` writes the dataset there.

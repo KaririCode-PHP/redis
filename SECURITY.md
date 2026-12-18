@@ -2,7 +2,7 @@
 
 Part of the KaririCode Framework. Security baseline: OWASP ASVS 5.0, target
 level 2 (`extra.kariricode.asvs` in `composer.json`), KaririCode
-Specification 4.6.2 §12, §20–§24 and §32.
+Specification 4.8.1 §12, §20–§24 and §32.
 
 ## Reporting a vulnerability
 
@@ -91,10 +91,11 @@ Level 2 is the target. The controls of M1 map to these tests:
 - `composer sbom` writes a CycloneDX 1.5 document (`kcode sbom`); CI keeps
   it as a build artifact.
 - The toolchain is pinned in `devkit.php` and `devkit.lock`; CI installs
-  kcode 1.8.0 with a verified SHA-256, pins every action by its full commit
+  kcode 1.9.1 with a verified SHA-256, pins every action by its full commit
   SHA, builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
   checked, and runs the dependency review on pull requests.
-- Release tags are created by the maintainer (Specification 4.6.2 §32).
+- Release tags are created and signed by the maintainer (Specification 4.8.1
+  §32.2).
 
 ## Hardening checklist for applications
 

@@ -10,8 +10,9 @@ use KaririCode\Redis\Exception\InvalidCommandNameException;
 /**
  * One command as it will be sent: its name and its arguments in protocol
  * order. Integers are written in decimal and floats in the shortest decimal
- * that reads back as the same float (`0.1`, `1.0e+100`), `inf` and `-inf`
- * for infinities, whatever the `precision` and locale settings; keys can be
+ * that reads back as the same float (`0.1`, `1.0e+100`), whole numbers below
+ * 10^15 in plain digits (`100`), `inf` and `-inf` for infinities, whatever
+ * the `precision` and locale settings; keys can be
  * marked with `Key` for commands the catalog does not know (ADR-005,
  * ADR-006).
  *
@@ -42,6 +43,9 @@ final readonly class Command
 {
     /** Significant digits that always read back as the same IEEE 754 double. */
     private const int FLOAT_DIGITS = 17;
+
+    /** The whole numbers below this are written in plain digits. */
+    private const float PLAIN_BELOW = 1e15;
 
     /** @param list<string|int|float|Key> $arguments */
     private function __construct(
@@ -97,7 +101,12 @@ final readonly class Command
         return $positions;
     }
 
-    private static function word(string|int|float|Key $argument): string
+    /**
+     * The word an argument is sent as: a string as it is, an integer in
+     * decimal, a float as the shortest decimal that reads back as it
+     * (`inf` and `-inf` for the infinities), a key as its name.
+     */
+    public static function word(string|int|float|Key $argument): string
     {
         return match (true) {
             $argument instanceof Key => $argument->name,
@@ -110,11 +119,17 @@ final readonly class Command
     }
 
     /**
-     * The shortest decimal that reads back as the float. `%h` ignores the
-     * locale, so a comma never replaces the point.
+     * The shortest decimal that reads back as the float; a whole number
+     * below 10^15, which a double holds exactly, in plain digits (`100`,
+     * never `1.0e+2`), zero aside so that `-0` keeps its sign. `%F` and `%h`
+     * ignore the locale, so a comma never replaces the point.
      */
     private static function decimal(float $value): string
     {
+        if ($value !== 0.0 && abs($value) < self::PLAIN_BELOW && fmod($value, 1.0) === 0.0) {
+            return sprintf('%.0F', $value);
+        }
+
         for ($digits = 1; ; ++$digits) {
             $text = sprintf('%.' . $digits . 'h', $value);
             if ($digits === self::FLOAT_DIGITS || (float) $text === $value) {

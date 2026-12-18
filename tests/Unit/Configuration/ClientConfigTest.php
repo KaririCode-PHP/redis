@@ -1,0 +1,254 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Redis\Tests\Unit\Configuration;
+
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ParserLimits;
+use KaririCode\Redis\Configuration\Timeouts;
+use KaririCode\Redis\Configuration\TlsOptions;
+use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
+use KaririCode\Redis\Enum\Protocol;
+use KaririCode\Redis\Exception\InvalidOptionException;
+use KaririCode\Redis\Exception\RedisCode;
+use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\ValueObject\Credentials;
+use KaririCode\Redis\ValueObject\Endpoint;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
+use PHPUnit\Framework\TestCase;
+
+/**
+ * The options of SPEC-001 §10.1 built in code: their defaults, the range of
+ * each, the combinations refused (RD_4604) and the prefix rule (RD_4606).
+ */
+#[CoversClass(ClientConfig::class)]
+#[CoversClass(Timeouts::class)]
+#[CoversClass(TlsOptions::class)]
+final class ClientConfigTest extends TestCase
+{
+    #[Test]
+    public function startsFromTheDefaultsOfTheSpecification(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('localhost'));
+
+        self::assertSame(0, $config->database);
+        self::assertNull($config->credentials);
+        self::assertSame(Protocol::Auto, $config->protocol);
+        self::assertSame('', $config->clientName);
+        self::assertSame([1_000, 2_000, 5_000], [$config->timeouts->connectMs, $config->timeouts->readMs, $config->timeouts->operationMs]);
+        self::assertInstanceOf(DefaultRetryPolicy::class, $config->retry);
+        self::assertSame([3, 50, 1_000], [$config->retry->attempts, $config->retry->firstDelayMs, $config->retry->longestDelayMs]);
+        self::assertFalse($config->tls->enabled);
+        self::assertFalse($config->persistent);
+        self::assertSame('', $config->prefix);
+        self::assertEquals(new ParserLimits(), $config->limits);
+    }
+
+    #[Test]
+    public function acceptsTheBoundsOfEachOption(): void
+    {
+        $config = new ClientConfig(
+            endpoint: Endpoint::tcp('localhost'),
+            database: 0,
+            clientName: str_repeat('a', 128),
+            prefix: str_repeat('p', 256),
+        );
+
+        self::assertSame(128, strlen($config->clientName));
+        self::assertSame(256, strlen($config->prefix));
+        self::assertSame('app:{tenant}:', (new ClientConfig(endpoint: Endpoint::tcp('h'), prefix: 'app:{tenant}:'))->prefix);
+        self::assertSame(1, (new Timeouts(connectMs: 1, readMs: 1, operationMs: 1))->readMs);
+        self::assertSame(86_400_000, (new Timeouts(connectMs: 86_400_000, readMs: 86_400_000, operationMs: 86_400_000))->operationMs);
+    }
+
+    /** @return iterable<string, array{\Closure(): mixed, RedisCode}> */
+    public static function refusedOptions(): iterable
+    {
+        $endpoint = Endpoint::tcp('localhost');
+
+        yield 'a negative database' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, database: -1), RedisCode::OptionInvalid];
+        yield 'a client name with a space' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, clientName: 'my app'), RedisCode::OptionInvalid];
+        yield 'a client name too long' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, clientName: str_repeat('a', 129)), RedisCode::OptionInvalid];
+        yield 'a prefix too long' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, prefix: str_repeat('p', 257)), RedisCode::PrefixInvalid];
+        yield 'a prefix with a space' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, prefix: 'a b'), RedisCode::PrefixInvalid];
+        yield 'a prefix with a line feed' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, prefix: "a\n"), RedisCode::PrefixInvalid];
+        yield 'TLS on a socket' => [static fn(): ClientConfig => new ClientConfig(endpoint: Endpoint::unix('/run/redis.sock'), tls: new TlsOptions(enabled: true)), RedisCode::OptionsConflict];
+        yield 'a zero connect budget' => [static fn(): Timeouts => new Timeouts(connectMs: 0), RedisCode::OptionInvalid];
+        yield 'a read budget beyond a day' => [static fn(): Timeouts => new Timeouts(readMs: 86_400_001), RedisCode::OptionInvalid];
+        yield 'a zero operation budget' => [static fn(): Timeouts => new Timeouts(operationMs: 0), RedisCode::OptionInvalid];
+        yield 'TLS 1.1' => [static fn(): TlsOptions => new TlsOptions(enabled: true, minimumVersion: '1.1'), RedisCode::OptionInvalid];
+        yield 'a key without its certificate' => [static fn(): TlsOptions => new TlsOptions(enabled: true, keyFile: '/k.pem'), RedisCode::OptionsConflict];
+        yield 'files while TLS is off' => [static fn(): TlsOptions => new TlsOptions(caFile: '/ca.pem'), RedisCode::OptionsConflict];
+        yield 'a server name while TLS is off' => [static fn(): TlsOptions => new TlsOptions(serverName: 'cache'), RedisCode::OptionsConflict];
+        yield 'a certificate while TLS is off' => [static fn(): TlsOptions => new TlsOptions(certFile: '/c.pem'), RedisCode::OptionsConflict];
+        yield 'a key and its certificate while TLS is off' => [static fn(): TlsOptions => new TlsOptions(certFile: '/c.pem', keyFile: '/k.pem'), RedisCode::OptionsConflict];
+    }
+
+    /** @param \Closure(): mixed $build */
+    #[Test]
+    #[DataProvider('refusedOptions')]
+    public function refusesAnOptionOutOfRange(\Closure $build, RedisCode $code): void
+    {
+        try {
+            $build();
+            self::fail('accepted');
+        } catch (RedisException $error) {
+            self::assertSame($code, $error->errorCode);
+        }
+    }
+
+    /** Each budget is checked at its own line, and the message names the one that failed. */
+    #[Test]
+    #[TestWith(['connectMs', 0])]
+    #[TestWith(['connectMs', 86_400_001])]
+    #[TestWith(['readMs', 0])]
+    #[TestWith(['readMs', 86_400_001])]
+    #[TestWith(['operationMs', 0])]
+    #[TestWith(['operationMs', 86_400_001])]
+    public function namesTheBudgetOutsideItsRange(string $budget, int $milliseconds): void
+    {
+        $this->expectException(InvalidOptionException::class);
+        $this->expectExceptionMessage('[RD_4603] The time budget "' . $budget . '" is a whole number of milliseconds from 1 to 86400000.');
+
+        new Timeouts(...[$budget => $milliseconds]);
+    }
+
+    #[Test]
+    public function saysWhyAPrefixIsRefusedWithoutPrintingIt(): void
+    {
+        self::assertSame('[RD_4606] A key prefix has at most 256 bytes.', self::refusal(str_repeat('p', 257)));
+        self::assertSame('[RD_4606] A key prefix holds no whitespace and no control character.', self::refusal("tenant\x01"));
+        self::assertSame('[RD_4606] A key prefix holds no whitespace and no control character.', self::refusal('ten ant'));
+        self::assertStringNotContainsString('tenant', self::refusal("tenant\x01"));
+    }
+
+    private static function refusal(string $prefix): string
+    {
+        try {
+            new ClientConfig(endpoint: Endpoint::tcp('h'), prefix: $prefix);
+        } catch (RedisException $error) {
+            return $error->getMessage();
+        }
+
+        self::fail('accepted');
+    }
+
+    #[Test]
+    public function buildsTheTlsContextOfAConnection(): void
+    {
+        $verified = (new TlsOptions(enabled: true, caFile: '/ca.pem'))->contextOptions('cache.internal');
+        $relaxed = (new TlsOptions(enabled: true, verify: false, certFile: '/c.pem', keyFile: '/k.pem', minimumVersion: '1.3', serverName: 'sni.internal'))
+            ->contextOptions('10.0.0.5');
+
+        self::assertTrue($verified['verify_peer']);
+        self::assertTrue($verified['verify_peer_name']);
+        self::assertFalse($verified['allow_self_signed']);
+        self::assertTrue($verified['SNI_enabled']);
+        self::assertSame('cache.internal', $verified['peer_name']);
+        self::assertSame(STREAM_CRYPTO_METHOD_TLSv1_2_CLIENT | STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT, $verified['crypto_method']);
+        self::assertSame('/ca.pem', $verified['cafile']);
+        self::assertArrayNotHasKey('local_cert', $verified);
+
+        self::assertFalse($relaxed['verify_peer']);
+        self::assertFalse($relaxed['verify_peer_name']);
+        self::assertSame('sni.internal', $relaxed['peer_name']);
+        self::assertSame(STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT, $relaxed['crypto_method']);
+        self::assertSame(['/c.pem', '/k.pem'], [$relaxed['local_cert'], $relaxed['local_pk']]);
+        self::assertArrayNotHasKey('cafile', $relaxed);
+    }
+
+    #[Test]
+    public function printsTheConfigurationWithoutTheSecret(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('h', 6380), credentials: new Credentials(username: 'app', secret: 'hunter2'));
+        $printed = print_r($config, true);
+
+        self::assertStringContainsString('h:6380', $printed);
+        self::assertStringContainsString('app', $printed);
+        self::assertStringContainsString('Auto', $printed);
+        self::assertStringNotContainsString('hunter2', $printed);
+    }
+
+    /**
+     * Scenario S09: configurations for other users, databases or names never
+     * share a persistent socket; the secret is never part of the key.
+     */
+    #[Test]
+    public function keysAPersistentSocketByWhatDecidesItsStateNeverByTheSecret(): void
+    {
+        $node = Endpoint::tcp('h', 6380);
+        $user = new Credentials('app', 'one');
+        $key = new ClientConfig(endpoint: $node, credentials: $user)->reuseKey();
+
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $key);
+        self::assertSame($key, new ClientConfig(endpoint: $node, credentials: new Credentials('app', 'two'))->reuseKey(), 'not the secret');
+        self::assertSame($key, new ClientConfig(endpoint: $node, credentials: $user, timeouts: new Timeouts(readMs: 9), prefix: 'p:')->reuseKey(), 'not what the client keeps to itself');
+
+        $others = [
+            'node' => new ClientConfig(endpoint: Endpoint::tcp('h', 6381), credentials: $user),
+            'user' => new ClientConfig(endpoint: $node, credentials: new Credentials('ops', 'one')),
+            'no user' => new ClientConfig(endpoint: $node),
+            'database' => new ClientConfig(endpoint: $node, database: 1, credentials: $user),
+            'protocol' => new ClientConfig(endpoint: $node, credentials: $user, protocol: Protocol::Resp2),
+            'client name' => new ClientConfig(endpoint: $node, credentials: $user, clientName: 'worker'),
+            'TLS' => new ClientConfig(endpoint: $node, credentials: $user, tls: new TlsOptions(enabled: true)),
+        ];
+        foreach ($others as $name => $config) {
+            self::assertNotSame($key, $config->reuseKey(), $name);
+        }
+
+        $tls = new ClientConfig(endpoint: $node, tls: new TlsOptions(enabled: true))->reuseKey();
+        $settings = [
+            'verification' => new TlsOptions(enabled: true, verify: false),
+            'authority' => new TlsOptions(enabled: true, caFile: '/ca.pem'),
+            'certificate' => new TlsOptions(enabled: true, certFile: '/client.pem'),
+            'key' => new TlsOptions(enabled: true, certFile: '/client.pem', keyFile: '/client.key'),
+            'version' => new TlsOptions(enabled: true, minimumVersion: '1.3'),
+            'server name' => new TlsOptions(enabled: true, serverName: 'cache.internal'),
+        ];
+        foreach ($settings as $name => $options) {
+            self::assertNotSame($tls, new ClientConfig(endpoint: $node, tls: $options)->reuseKey(), $name);
+        }
+
+        self::assertNotSame(
+            new ClientConfig(endpoint: $node, tls: new TlsOptions(enabled: true, caFile: '/a/b'))->reuseKey(),
+            new ClientConfig(endpoint: $node, tls: new TlsOptions(enabled: true, caFile: '/a', certFile: '/b'))->reuseKey(),
+            'fields never run into each other',
+        );
+    }
+
+    #[Test]
+    public function dumpsEveryOptionByName(): void
+    {
+        $timeouts = new Timeouts();
+        $tls = new TlsOptions();
+        $limits = new ParserLimits();
+        $retry = new DefaultRetryPolicy(attempts: 5);
+        $credentials = new Credentials(username: 'app', secret: 'hunter2');
+        $config = new ClientConfig(
+            endpoint: Endpoint::tcp('h', 6380),
+            database: 3,
+            credentials: $credentials,
+            protocol: Protocol::Resp3,
+            clientName: 'billing',
+            timeouts: $timeouts,
+            retry: $retry,
+            tls: $tls,
+            persistent: true,
+            prefix: 'app:',
+            limits: $limits,
+        );
+
+        self::assertSame(
+            [
+                'endpoint' => 'h:6380', 'database' => 3, 'credentials' => $credentials, 'protocol' => 'Resp3', 'clientName' => 'billing',
+                'timeouts' => $timeouts, 'retry' => $retry, 'tls' => $tls, 'persistent' => true, 'prefix' => 'app:', 'limits' => $limits,
+            ],
+            $config->__debugInfo(),
+        );
+    }
+}

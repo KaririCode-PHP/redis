@@ -1,0 +1,102 @@
+# ADR-028: Instruction Lanes for the Request Path
+
+## Status
+
+Accepted (milestone M2)
+
+## Date
+
+2026-12-18
+
+## Context
+
+An application calls the client while it serves a request: a cached page, a
+session, a rate counter. A cost the client adds is paid by every such
+request. The study found it happening: an upgrade of Predis added 80 to 100 ms
+per request (#1618, ADR-025).
+
+Specification 4.8.1 §13.4 (E-078) asks a component on the request path to
+keep its speed with instruction lanes: a script whose instructions Devkit
+counts under Valgrind's Cachegrind, in the `opcache` and `jit` modes, against
+a committed baseline, with a tolerance of 1%. Instructions, unlike time, do
+not move with the load of the machine; §13.4 records two runs of one lane
+that differed by at most 21 instructions in 250 to 305 million. SPEC-001 §16
+named the operations: the parser, the encoder, the slot calculation and a
+pipeline of 1,000 commands.
+
+## Decision
+
+- **Four lanes** in `tools/quality/`, declared in `devkit.php` under
+  `performance.benchmarks` and measured by `kcode perf:cachegrind`. A pass of
+  each does the following:
+
+  | Lane | One pass |
+  | --- | --- |
+  | `parser` | a new parser reads, in reads of 8 KiB, a list of 1,000 strings, a map of 100 fields, 100 doubles, 100 integers and a list of 100 pairs |
+  | `encoder` | 1,000 commands are built, a third each of `SET` with an expiry, `HSET` with integers and `ZADD` with a float score, and encoded as one write |
+  | `hash-slot` | the slot of 10,000 keys, half of them with a hash tag |
+  | `pipeline` | `Client::pipeline()` sends 1,000 commands, `GET` and `INCR`, to a recorded transport: admission, the catalog's blocking and read-only lookups, encoding, parsing and the results; the handshake falls in the warm-up pass |
+
+- **Each lane checks its own total** and exits 1 when it is off, so code that
+  stops doing its work fails the lane instead of getting cheaper, as
+  kariricode/data-structure's lane does (its ADR-002).
+- **The baseline** is `tools/quality/devkit-instructions.json`, measured on
+  PHP 8.4.28, in instructions per pass:
+
+  | Lane | `opcache` | `jit` |
+  | --- | ---: | ---: |
+  | `parser` | 14,496,769 | 11,527,006 |
+  | `encoder` | 20,209,710 | 16,252,254 |
+  | `hash-slot` | 55,882,946 | 21,343,964 |
+  | `pipeline` | 42,035,565 | 35,194,201 |
+
+- **The runs load OPcache and set `opcache.file_update_protection=0`**, for
+  instance through an ini file in `PHP_INI_SCAN_DIR`. OPcache leaves out of
+  its cache a file younger than that setting, 2 seconds by default (PHP
+  manual, OPcache runtime configuration). Devkit 1.9.1 writes its runtime
+  probe just before the first run, so the two runs of the first lane could
+  fall on either side of that age: the steady pass of `parser` in the
+  `opcache` mode moved by 277,407 instructions, 1.9% of the lane, from one
+  invocation to the next, and failed the gate. With the setting, every
+  invocation since has given each lane within 1 instruction of its
+  baseline. `composer perf-cachegrind` runs the gate.
+
+## Consequences
+
+- A change that adds work to one of these paths fails its lane until the
+  baseline is updated, in the same pull request and by a reviewed commit
+  (§13.4).
+- CI does not count the lanes. Counting needs Valgrind and the PHP build of
+  the baseline: CI installs PHP 8.4.29 today, and Devkit cannot decide an
+  absolute count measured on another PHP version than the baseline's (exit
+  2). CI runs each lane once, so a change that breaks one or its total
+  fails there, and PHPStan analyses `tools/quality`. `composer
+  perf-cachegrind` counts them locally, and the quality record of each
+  milestone records the run. M8, which delivers the performance gate,
+  decides whether CI counts them on a pinned PHP build.
+- No method trades a budget of §13 for speed: the complexity baseline stays
+  empty, so there is no `hot-path:<lane>` entry (§13.5).
+- The probe's age is a defect of Devkit 1.9.1, whose counter could pass the
+  setting itself in the `opcache` and `jit` modes. Until it does, the setting
+  stays in the environment of the run.
+
+## Alternatives Considered
+
+- **Times in CI.** Rejected: shared runners make time noisy, and §13.4 lets
+  no gate hold a time against a committed number.
+- **Lanes compared by ratio to a reference lane.** Rejected: a ratio survives
+  a new PHP build, but the reference lane itself is an absolute count, which
+  Devkit leaves undecided on another PHP version, so CI still could not run
+  the gate.
+- **One lane for every operation**, as kariricode/data-structure has.
+  Rejected: SPEC-001 §16 names four operations, and a lane per operation
+  shows which one got slower.
+
+## References
+
+- KaririCode Specification 4.8.1 §13.4 (E-078) and §13.5 (E-079).
+- SPEC-001 §16; ADR-025 (the study's complaints).
+- KaririCode Devkit 1.9.1, `kcode perf:cachegrind` (its SPEC-015 and ADR-027).
+- kariricode/data-structure ADR-002, the structures lane.
+- PHP manual, OPcache runtime configuration, `opcache.file_update_protection`:
+  https://www.php.net/manual/en/opcache.configuration.php

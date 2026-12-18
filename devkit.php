@@ -18,4 +18,19 @@ return [
         'infection/infection' => '0.35.10',
         'tomasvotruba/cognitive-complexity' => '1.2.0',
     ],
+
+    // Spec 4.8.1 §13.4 (E-078): the client is on the request path, so its
+    // hot operations keep instruction lanes, in both modes, within 1% of
+    // tools/quality/devkit-instructions.json (SPEC-001 §16, ADR-028).
+    'performance' => [
+        'benchmarks' => [
+            'parser' => ['script' => 'tools/quality/lane-parser.php'],
+            'encoder' => ['script' => 'tools/quality/lane-encoder.php'],
+            'hash-slot' => ['script' => 'tools/quality/lane-hash-slot.php'],
+            'pipeline' => ['script' => 'tools/quality/lane-pipeline.php'],
+        ],
+        'modes' => ['opcache', 'jit'],
+        'tolerance' => 0.01,
+        'instruction_baseline' => 'tools/quality/devkit-instructions.json',
+    ],
 ];

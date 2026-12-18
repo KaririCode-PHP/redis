@@ -10,8 +10,9 @@ use IteratorAggregate;
 
 /**
  * A RESP3 map, kept as ordered pairs so that keys keep their protocol type:
- * the hash field `"007"` stays a string and differs from `"7"`, which a PHP
- * array key could not guarantee (ADR-004).
+ * the hash field `"7"` stays a string, apart from a key the server sent as
+ * the integer 7, where a PHP array would hold both as the integer 7
+ * (ADR-004).
  *
  * Preconditions: built by the parser from an even number of elements, key
  * then value. Lookups compare keys by identity (`===`) in the server's

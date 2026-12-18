@@ -1,4 +1,4 @@
-# Quality gates of the KaririCode Specification 4.6 (§13.3, §29.1) and the
+# Quality gates of the KaririCode Specification 4.8 (§13.3, §29.1) and the
 # supply chain of §32, through KaririCode Devkit with the root configs
 # (ADR-025). Actions are pinned by commit SHA, with the release each pin
 # resolves to in a comment; kcode is pinned by version and SHA-256, and
@@ -7,6 +7,8 @@
 # generated from, built from their official tags with the commit checked,
 # one server each on 127.0.0.1 with the debug command on for local
 # connections, which DEBUG PROTOCOL needs on these throwaway servers only.
+# Redis is built with TLS and also listens on a TLS port, with a throwaway
+# certificate authority from tools/tls/certificates.sh.
 name: CI
 
 on:
@@ -23,13 +25,14 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  KCODE_VERSION: 1.8.0
-  KCODE_SHA256: ceb1ad0875cf3ddeea85d073d5339d8b768903a0b3b40a8b9b3ce059338d025d
+  KCODE_VERSION: 1.9.1
+  KCODE_SHA256: af1dbe384f48608f66f9ab1ede4daa97fa38d9ee409a622127ed3253d8e72e5e
   REDIS_TAG: 8.12.2
   REDIS_COMMIT: 048c952b2e2625af56ed152431a18556804a322d
   VALKEY_TAG: 9.2.2
   VALKEY_COMMIT: c949477343c6fcdd984530d905f8b73f35951da8
   REDIS_ENDPOINT: tcp://127.0.0.1:6379
+  REDIS_TLS_ENDPOINT: tcp://127.0.0.1:6390
   VALKEY_ENDPOINT: tcp://127.0.0.1:6380
 
 jobs:
@@ -53,16 +56,21 @@ jobs:
       - name: Redis ${{ env.REDIS_TAG }} and Valkey ${{ env.VALKEY_TAG }} from their tags, commits checked
         run: |
           build() {
-            local url="$1" tag="$2" commit="$3" dir="$4"
+            local url="$1" tag="$2" commit="$3" dir="$4" tls="$5"
             git clone --quiet --depth 1 --branch "$tag" "$url" "$dir"
             test "$(git -C "$dir" rev-parse HEAD)" = "$commit"
-            make -C "$dir" -j"$(nproc)" BUILD_TLS=no > "$dir.build.log" 2>&1 || { tail -n 40 "$dir.build.log"; exit 1; }
+            make -C "$dir" -j"$(nproc)" BUILD_TLS="$tls" > "$dir.build.log" 2>&1 || { tail -n 40 "$dir.build.log"; exit 1; }
           }
-          build https://github.com/redis/redis.git "$REDIS_TAG" "$REDIS_COMMIT" "$RUNNER_TEMP/redis"
-          build https://github.com/valkey-io/valkey.git "$VALKEY_TAG" "$VALKEY_COMMIT" "$RUNNER_TEMP/valkey"
-          "$RUNNER_TEMP/redis/src/redis-server" --bind 127.0.0.1 --port 6379 --save '' --appendonly no \
+          build https://github.com/redis/redis.git "$REDIS_TAG" "$REDIS_COMMIT" "$RUNNER_TEMP/redis" yes
+          build https://github.com/valkey-io/valkey.git "$VALKEY_TAG" "$VALKEY_COMMIT" "$RUNNER_TEMP/valkey" no
+          tools/tls/certificates.sh "$RUNNER_TEMP/tls"
+          echo "REDIS_TLS_CA=$RUNNER_TEMP/tls/ca.crt" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/redis-data" "$RUNNER_TEMP/valkey-data"
+          "$RUNNER_TEMP/redis/src/redis-server" --bind 127.0.0.1 --port 6379 --save '' --appendonly no --dir "$RUNNER_TEMP/redis-data" \
+            --tls-port 6390 --tls-cert-file "$RUNNER_TEMP/tls/server.crt" --tls-key-file "$RUNNER_TEMP/tls/server.key" \
+            --tls-ca-cert-file "$RUNNER_TEMP/tls/ca.crt" --tls-auth-clients no \
             --enable-debug-command local --daemonize yes --logfile "$RUNNER_TEMP/redis.log"
-          "$RUNNER_TEMP/valkey/src/valkey-server" --bind 127.0.0.1 --port 6380 --save '' --appendonly no \
+          "$RUNNER_TEMP/valkey/src/valkey-server" --bind 127.0.0.1 --port 6380 --save '' --appendonly no --dir "$RUNNER_TEMP/valkey-data" \
             --enable-debug-command local --daemonize yes --logfile "$RUNNER_TEMP/valkey.log"
 
       - name: A locale with a decimal comma, for the float formatting test
@@ -88,6 +96,12 @@ jobs:
 
       - name: Algorithmic cost, the KC-PERF rules (Spec §13.3)
         run: kcode --no-docker perf:audit
+
+      # The lanes' instructions are counted on the baseline's PHP build with
+      # composer perf-cachegrind (ADR-028); here each lane runs once and
+      # checks its own total, so a change that breaks one fails CI.
+      - name: The instruction lanes check their totals (Spec §13.4)
+        run: for lane in tools/quality/lane-*.php; do php "$lane" 2; done
 
       - name: The PHP examples of the README and docs/ (§17.3)
         run: kcode --no-docker docs:examples:run

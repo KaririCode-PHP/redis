@@ -1,0 +1,38 @@
+{
+    "schema_version": "1.0",
+    "php_version": "8.4.28",
+    "lanes": {
+        "encoder/jit": {
+            "instructions": 16252254,
+            "ratio": null
+        },
+        "encoder/opcache": {
+            "instructions": 20209710,
+            "ratio": null
+        },
+        "hash-slot/jit": {
+            "instructions": 21343964,
+            "ratio": null
+        },
+        "hash-slot/opcache": {
+            "instructions": 55882946,
+            "ratio": null
+        },
+        "parser/jit": {
+            "instructions": 11527006,
+            "ratio": null
+        },
+        "parser/opcache": {
+            "instructions": 14496769,
+            "ratio": null
+        },
+        "pipeline/jit": {
+            "instructions": 35194201,
+            "ratio": null
+        },
+        "pipeline/opcache": {
+            "instructions": 42035565,
+            "ratio": null
+        }
+    }
+}

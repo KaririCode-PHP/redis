@@ -86,8 +86,10 @@ push shifts later replies, predis #1791), absent in clue/reactphp-redis
 
 - **RESP2 only (phpredis's default):** no pushes, so no single-connection
   client-side caching and no maintenance notifications.
-- **Maps as PHP arrays:** PHP turns numeric-string keys into integers, so the
-  hash field `"007"` and `"7"` could not be told apart.
+- **Maps as PHP arrays:** PHP turns a key such as `"7"` into the integer 7,
+  so the hash field `"7"` could not be told from a map key the server sent
+  as the integer 7, and `array_merge()` would renumber it. (`"007"` stays a
+  string: PHP converts only canonical decimal integers.)
 
 ## References
 

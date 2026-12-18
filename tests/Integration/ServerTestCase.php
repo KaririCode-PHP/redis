@@ -6,6 +6,7 @@ namespace KaririCode\Redis\Tests\Integration;
 
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Tests\Support\ServerConnection;
+use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use PHPUnit\Framework\TestCase;
@@ -60,6 +61,47 @@ abstract class ServerTestCase extends TestCase
         }
 
         return $connection;
+    }
+
+    /** The endpoint of a family's server, or a skipped test when the family has none. */
+    final protected static function endpoint(ServerFamily $family): Endpoint
+    {
+        return self::endpointNamed(self::endpointVariable($family));
+    }
+
+    /**
+     * The TLS port REDIS_TLS_ENDPOINT names and the certificate authority
+     * REDIS_TLS_CA names (tools/tls/certificates.sh), or a skipped test.
+     *
+     * @return array{Endpoint, string}
+     */
+    final protected static function tlsEndpoint(): array
+    {
+        $authority = getenv('REDIS_TLS_CA');
+        if (!is_string($authority) || !is_file($authority)) {
+            self::markTestSkipped('REDIS_TLS_CA names no certificate authority file.');
+        }
+
+        return [self::endpointNamed('REDIS_TLS_ENDPOINT'), $authority];
+    }
+
+    /** `tcp://host:port`, `host:port` or `unix:///path`, read from an environment variable. */
+    private static function endpointNamed(string $variable): Endpoint
+    {
+        $value = getenv($variable);
+        if (!is_string($value) || $value === '') {
+            self::markTestSkipped($variable . ' names no server.');
+        }
+
+        if (str_starts_with($value, 'unix://')) {
+            return Endpoint::unix(substr($value, strlen('unix://')));
+        }
+
+        if (preg_match('/\A(?:tcp:\/\/)?(\[[^\]]+\]|[^:]+):(\d+)\z/', $value, $parts) !== 1) {
+            self::fail($variable . ' is not tcp://host:port or unix:///path.');
+        }
+
+        return Endpoint::tcp(trim($parts[1], '[]'), (int) $parts[2]);
     }
 
     /** The server version, from the `HELLO` reply. */

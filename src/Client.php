@@ -1,0 +1,597 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Redis;
+
+use Closure;
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Contract\HashCommands;
+use KaririCode\Redis\Contract\KeyCommands;
+use KaririCode\Redis\Contract\ListCommands;
+use KaririCode\Redis\Contract\ServerCommands;
+use KaririCode\Redis\Contract\SetCommands;
+use KaririCode\Redis\Contract\SortedSetCommands;
+use KaririCode\Redis\Contract\StringCommands;
+use KaririCode\Redis\Contract\Transport;
+use KaririCode\Redis\Core\Catalog\BlockTime;
+use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Command\HashMethods;
+use KaririCode\Redis\Core\Command\KeyMethods;
+use KaririCode\Redis\Core\Command\ListMethods;
+use KaririCode\Redis\Core\Command\ReplyShape;
+use KaririCode\Redis\Core\Command\ServerMethods;
+use KaririCode\Redis\Core\Command\SetMethods;
+use KaririCode\Redis\Core\Command\SortedSetMethods;
+use KaririCode\Redis\Core\Command\StringMethods;
+use KaririCode\Redis\Core\Connection\Attempt;
+use KaririCode\Redis\Core\Connection\Connection;
+use KaririCode\Redis\Core\Connection\StreamTransport;
+use KaririCode\Redis\Core\Execution\KeyPrefix;
+use KaririCode\Redis\Core\Execution\Script;
+use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\FrameKind;
+use KaririCode\Redis\Enum\Idempotent;
+use KaririCode\Redis\Enum\ServerFamily;
+use KaririCode\Redis\Exception\ArgumentRefusedException;
+use KaririCode\Redis\Exception\CommandNotAllowedException;
+use KaririCode\Redis\Exception\ExchangeFailure;
+use KaririCode\Redis\Exception\KeysUnknownException;
+use KaririCode\Redis\Exception\ReadOnlyReplicaException;
+use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\Exception\ScriptNotFoundException;
+use KaririCode\Redis\Exception\TransactionDiscardedException;
+use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Deadline;
+use KaririCode\Redis\ValueObject\Frame;
+use KaririCode\Redis\ValueObject\PipelineResult;
+use KaririCode\Redis\ValueObject\Reply\ErrorReply;
+use KaririCode\Redis\ValueObject\ServerInfo;
+use KaririCode\Redis\ValueObject\TransactionResult;
+
+/**
+ * The client of one Redis or Valkey server (SPEC-001 §7.1, §8.1). It runs
+ * any command with `execute()` over one connection, opened by the first
+ * call, and returns the reply in the model of ADR-004, a missing value as
+ * null and an error as the exception of its code. The typed commands of
+ * ADR-026 (`StringCommands`, `KeyCommands`, `HashCommands`,
+ * `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`)
+ * check their arguments before sending and read one documented shape, the
+ * same in RESP2 and RESP3.
+ *
+ * Every call has one deadline (ADR-009), the configured operation budget or
+ * the one the caller passes, and it bounds the connect, the handshake and
+ * the reply together. A blocking command adds its block time to its reply's
+ * read budget and to the default deadline, so `BLPOP jobs 30` waits thirty
+ * seconds while a dead node still fails any other command within the read
+ * budget; a block time of 0 waits without end and needs `Deadline::none()`.
+ *
+ * A failed call runs again as the configured `RetryPolicy` decides
+ * (ADR-012), after the delay it asks for and only within the deadline. The
+ * client itself never repeats a call whose command may have run (the reply
+ * was lost) unless the command only reads or the call is marked
+ * `Idempotent::Yes`, and, with no topology to rediscover, it surfaces
+ * `READONLY` (ADR-010). The failure that ends a call is the last one, its
+ * diagnostics counting the attempts.
+ *
+ * With a key prefix (ADR-015), every key a command names takes it and
+ * every key a reply names loses it; `SCAN` lists only the prefix's keys,
+ * and a command the catalog does not know needs its keys marked with `Key`.
+ *
+ * `pipeline()` sends a batch in one round trip and returns a
+ * `PipelineResult`, a refused command as an error at its position;
+ * `transaction()` wraps the commands its callable returns in `MULTI` and
+ * `EXEC`, after `WATCH` when asked, and returns a `TransactionResult`;
+ * `runScript()` runs a `Script` by its digest and sends its source when the
+ * server lacks it (SPEC-001 §8.2, §8.3, §8.6).
+ *
+ * Preconditions: `execute()` and the batches refuse, before sending them,
+ * Pub/Sub (it holds a connection of its own, ADR-018), the commands that
+ * change what the client keeps for its connection (`SELECT`, `AUTH`,
+ * `HELLO`, `RESET`, `QUIT`: set them in `ClientConfig`), those that change
+ * how many replies the server sends (`MONITOR`, `SYNC`, `PSYNC`, `CLIENT
+ * REPLY`), and those `transaction()` sends itself (`MULTI`, `EXEC`,
+ * `DISCARD`, `WATCH`, `UNWATCH`); under a prefix, those that reach beyond
+ * it (`FLUSHDB`, `FLUSHALL`, `DBSIZE`, `KEYS`, `RANDOMKEY`). A batch also
+ * refuses a blocking command, which `blockingPipeline()` takes.
+ *
+ * Thread-safety: one per process and caller; after `fork()` the child's
+ * first call opens a connection of its own (ADR-008).
+ *
+ * Side effects: network I/O.
+ *
+ * Example:
+ *     $client = Client::fromDsn('redis://cache.internal:6379/0');
+ *     $client->execute(Command::of('SET', 'greeting', 'hello'));      // 'OK'
+ *     $client->execute(Command::of('GET', 'greeting'));               // 'hello'
+ *     $client->execute(Command::of('GET', 'missing'));                // null
+ *     $client->execute(Command::of('BLPOP', 'jobs', 0), Deadline::none()); // waits for a job
+ *
+ * References: ADR-004; ADR-007; ADR-008; ADR-009; ADR-010; ADR-012;
+ * ADR-014; ADR-015; ADR-018; ADR-026; SPEC-001 §6.3, §7.1, §8.1, §8.2,
+ * §8.3, §8.5, §8.6, §13.6.
+ *
+ * @api
+ */
+final readonly class Client implements StringCommands, KeyCommands, HashCommands, ListCommands, SetCommands, SortedSetCommands, ServerCommands
+{
+    use StringMethods;
+    use KeyMethods;
+    use HashMethods;
+    use ListMethods;
+    use SetMethods;
+    use SortedSetMethods;
+    use ServerMethods;
+
+    /** Pub/Sub, which the subscriber of ADR-018 runs on a connection of its own. */
+    private const array PUB_SUB = ['SUBSCRIBE', 'PSUBSCRIBE', 'SSUBSCRIBE', 'UNSUBSCRIBE', 'PUNSUBSCRIBE', 'SUNSUBSCRIBE'];
+
+    /** Commands that change what the client keeps for its connection, which the handshake sets. */
+    private const array CONNECTION_STATE = ['SELECT', 'AUTH', 'HELLO', 'RESET', 'QUIT'];
+
+    /** Commands after which the server no longer sends one reply per command. */
+    private const array REPLY_COUNT = ['MONITOR', 'SYNC', 'PSYNC'];
+
+    /** Commands that transaction() sends itself, around the commands it queues. */
+    private const array TRANSACTION = ['MULTI', 'EXEC', 'DISCARD', 'WATCH', 'UNWATCH'];
+
+    private Connection $connection;
+
+    private BlockTime $blockTimes;
+
+    private CommandCatalog $catalog;
+
+    private ?KeyPrefix $prefix;
+
+    private ReplyShape $shape;
+
+    /**
+     * @param (Closure(): Transport)|null $transports makes the transport of each connection; a StreamTransport by default
+     */
+    public function __construct(
+        private ClientConfig $config,
+        ?Closure $transports = null,
+    ) {
+        $this->connection = new Connection($config, $transports ?? static fn(): Transport => new StreamTransport());
+        $this->blockTimes = new BlockTime();
+        $this->catalog = new CommandCatalog();
+        $this->prefix = $config->prefix === '' ? null : new KeyPrefix($config->prefix);
+        $this->shape = new ReplyShape($config->endpoint->label());
+    }
+
+    /**
+     * A client for a DSN of SPEC-001 §10.2.
+     *
+     * @throws RedisException a configuration failure (RD_4600 to RD_4606) when the DSN is refused
+     */
+    public static function fromDsn(#[\SensitiveParameter] string $dsn): self
+    {
+        return new self(ClientConfig::fromDsn($dsn));
+    }
+
+    /**
+     * Runs one command and returns the value of its reply (ADR-004), again
+     * after a failure the retry policy allows (ADR-012).
+     *
+     * @param Deadline|null $deadline the deadline of the whole call, retries included; the configured operation
+     *                                budget, plus a block time, by default
+     * @param Idempotent $idempotent Yes when the call may run twice although its command writes, so a lost reply
+     *                               does not end it
+     *
+     * @throws CommandNotAllowedException when execute() does not run the command, or the key prefix forbids it
+     * @throws KeysUnknownException when a key prefix is set and the command's keys cannot be found
+     * @throws ArgumentRefusedException when a block time of 0 comes without Deadline::none()
+     * @throws RedisException a failure of the connection, or the exception of the server's error reply: the last
+     *                        attempt's
+     *
+     * @phpstan-impure
+     */
+    public function execute(Command $command, ?Deadline $deadline = null, Idempotent $idempotent = Idempotent::No): mixed
+    {
+        $this->admit($command);
+        $block = $this->blockTimes->of($command);
+        if ($block === 0 && $deadline?->isNone() !== true) {
+            throw ArgumentRefusedException::blocksWithoutDeadline($command->name);
+        }
+
+        $sent = $this->prefix?->apply(command: $command, family: $this->family()) ?? $command;
+        $operation = $deadline ?? Deadline::in(min($this->config->timeouts->operationMs + ($block ?? 0), Deadline::LONGEST_MS));
+        $readBudgets = $this->readBudgets($block);
+        $attempt = new Attempt(idempotent: $idempotent === Idempotent::Yes || $this->readsOnly($sent));
+
+        return $this->retrying(
+            exchange: fn(Attempt $attempt): mixed => $this->valueOf(command: $sent, reply: $this->connection->exchange(commands: [$sent], operation: $operation, readBudgets: $readBudgets, attempt: $attempt)[0]),
+            operation: $operation,
+            attempt: $attempt,
+        );
+    }
+
+    /**
+     * Sends the commands in one round trip and returns their replies in
+     * the order sent (SPEC-001 §8.2): every command is written before any
+     * reply is read, and a refused command is a `Reply\ErrorReply` at its
+     * position while the others run (ADR-007). The batch has one deadline,
+     * the operation budget, and runs again as `execute()` would, when the
+     * server ran none of it or every command only reads (§8.5).
+     *
+     * @throws CommandNotAllowedException for a command execute() refuses, one of transaction()'s, or a blocking one
+     * @throws KeysUnknownException when a key prefix is set and the keys of a command cannot be found
+     * @throws RedisException a failure of the connection
+     *
+     * @phpstan-impure
+     */
+    public function pipeline(Command ...$commands): PipelineResult
+    {
+        return $this->batch(commands: array_values($commands), deadline: null, blocking: false);
+    }
+
+    /**
+     * As `pipeline()`, with blocking commands allowed for this batch
+     * (ADR-009): each adds its block time to its reply's read budget and,
+     * when $deadline is null, to the batch's default deadline; a block time
+     * of 0 needs `Deadline::none()`. Every reply after a blocking command
+     * waits for it.
+     *
+     * @throws ArgumentRefusedException when a block time of 0 comes without Deadline::none()
+     * @throws CommandNotAllowedException for a command execute() refuses, or one of transaction()'s
+     * @throws KeysUnknownException when a key prefix is set and the keys of a command cannot be found
+     * @throws RedisException a failure of the connection
+     *
+     * @phpstan-impure
+     */
+    public function blockingPipeline(?Deadline $deadline, Command ...$commands): PipelineResult
+    {
+        return $this->batch(commands: array_values($commands), deadline: $deadline, blocking: true);
+    }
+
+    /**
+     * Runs the commands $build returns as one transaction (SPEC-001 §8.3):
+     * `WATCH` on the $watch keys first, when there are any; then $build,
+     * whose reads through this client see the watched values; then `MULTI`,
+     * the commands and `EXEC` in one round trip. A watched key that changed,
+     * or a connection that closed in between and took the `WATCH` with it,
+     * makes the result aborted, with nothing run: build it again. When
+     * $build throws, the keys are unwatched before its exception goes on.
+     * Without `WATCH`, the round trip runs again only when it was not sent;
+     * with it, never, since a new connection would not hold the `WATCH`.
+     *
+     * @param callable(): iterable<Command> $build the commands to queue, in order
+     * @param list<string> $watch the keys whose change aborts the transaction
+     *
+     * @throws TransactionDiscardedException when the server refused a queued command (EXECABORT), naming it
+     * @throws CommandNotAllowedException for a command execute() refuses, one of transaction()'s, or a blocking one
+     * @throws KeysUnknownException when a key prefix is set and the keys of a command cannot be found
+     * @throws RedisException a failure of the connection
+     *
+     * @phpstan-impure
+     */
+    public function transaction(callable $build, array $watch = []): TransactionResult
+    {
+        $session = $watch === [] ? null : $this->watched($watch);
+        $built = false;
+        try {
+            $queued = $this->queued($build());
+            $built = true;
+        } finally {
+            if (!$built && $session !== null) {
+                $this->unwatched($session);
+            }
+        }
+
+        if ($watch !== [] && ($session === null || $this->connection->session() !== $session)) {
+            return TransactionResult::aborted();
+        }
+
+        return $this->committed(queued: $queued, watching: $watch !== []);
+    }
+
+    /**
+     * Runs the script with `EVALSHA` (`EVALSHA_RO` when it only reads) and,
+     * when the server does not have it (`NOSCRIPT`), with `EVAL` (`EVAL_RO`)
+     * and its source, the same keys and arguments (SPEC-001 §8.6). The keys
+     * take the key prefix (ADR-015).
+     *
+     * @param list<string> $keys
+     * @param list<string|int|float> $arguments
+     *
+     * @throws RedisException a failure of the connection, or the exception of the script's error
+     *
+     * @phpstan-impure
+     */
+    public function runScript(Script $script, array $keys = [], array $arguments = []): mixed
+    {
+        $words = [count($keys), ...$keys, ...$arguments];
+        try {
+            return $this->execute(Command::of($script->readsOnly ? 'EVALSHA_RO' : 'EVALSHA', $script->sha1, ...$words));
+        } catch (ScriptNotFoundException) {
+            return $this->execute(Command::of($script->readsOnly ? 'EVAL_RO' : 'EVAL', $script->source, ...$words));
+        }
+    }
+
+    /**
+     * What the server said about itself in the handshake; null before the
+     * first call.
+     *
+     * @phpstan-impure
+     */
+    public function server(): ?ServerInfo
+    {
+        return $this->connection->server();
+    }
+
+    /** Closes the connection; the next call opens a new one. */
+    public function close(): void
+    {
+        $this->connection->close();
+    }
+
+    /**
+     * The read budget of the reply: the configured one plus the block time
+     * of a blocking command, or none for a block time of 0 (ADR-009).
+     *
+     * @return array<int, int|null> as Connection::exchange() takes them
+     */
+    private function readBudgets(?int $block): array
+    {
+        return [0 => $block === 0 ? null : min($this->config->timeouts->readMs + ($block ?? 0), Deadline::LONGEST_MS)];
+    }
+
+    /**
+     * Milliseconds to wait before the call runs again, or null when it ends
+     * with $failure: its command may have run and the call may not run
+     * twice, the node answered `READONLY` and a standalone client has no
+     * primary to find (ADR-010), the policy says no, or the delay would
+     * reach the deadline.
+     */
+    private function delayBeforeRetry(ExchangeFailure $failure, Deadline $operation): ?int
+    {
+        $diagnostics = $failure->diagnostics;
+        $unknown = $diagnostics->execution !== Execution::NotSent && $diagnostics->execution !== Execution::Rejected;
+        $policy = $this->config->retry;
+        if ($unknown && !$diagnostics->idempotent || $failure instanceof ReadOnlyReplicaException || !$policy->shouldRetry($failure, $diagnostics->attempt)) {
+            return null;
+        }
+
+        $delay = $policy->delayMilliseconds($failure, $diagnostics->attempt);
+        $remaining = $operation->remainingMilliseconds(hrtime(true));
+
+        return $remaining === null || $delay < $remaining ? $delay : null;
+    }
+
+    /**
+     * Runs $exchange until it succeeds, or until the failure is one not to
+     * repeat, as the retry policy and the client's own rules decide
+     * (§8.5); the failure that ends it is the last attempt's.
+     *
+     * @template T
+     *
+     * @param Closure(Attempt): T $exchange
+     *
+     * @return T
+     *
+     * @throws RedisException the last attempt's failure
+     */
+    private function retrying(Closure $exchange, Deadline $operation, Attempt $attempt): mixed
+    {
+        while (true) {
+            try {
+                return $exchange($attempt);
+            } catch (ExchangeFailure $failure) {
+                $delay = $this->delayBeforeRetry(failure: $failure, operation: $operation) ?? throw $failure;
+                usleep($delay * 1_000);
+                $attempt = $attempt->next();
+            }
+        }
+    }
+
+    /**
+     * Sends a pipeline: the commands checked, given the key prefix, and
+     * written together, with a read budget of its own for each blocking
+     * one.
+     *
+     * @param list<Command> $commands
+     */
+    private function batch(array $commands, ?Deadline $deadline, bool $blocking): PipelineResult
+    {
+        if ($commands === []) {
+            return PipelineResult::empty();
+        }
+
+        $blocks = $this->blocksOf(commands: $commands, deadline: $deadline, blocking: $blocking);
+        $sent = array_map(fn(Command $command): Command => $this->prefix?->apply(command: $command, family: $this->family()) ?? $command, $commands);
+        $operation = $deadline ?? Deadline::in(min($this->config->timeouts->operationMs + array_sum($blocks), Deadline::LONGEST_MS));
+        $readBudgets = array_map(fn(int $block): ?int => $this->readBudgets($block)[0], $blocks);
+        $attempt = new Attempt(idempotent: array_all($sent, fn(Command $command): bool => $this->readsOnly($command)));
+        $frames = $this->retrying(
+            exchange: fn(Attempt $attempt): array => $this->connection->exchange(commands: $sent, operation: $operation, readBudgets: $readBudgets, attempt: $attempt),
+            operation: $operation,
+            attempt: $attempt,
+        );
+
+        return $this->results(commands: $sent, frames: $frames);
+    }
+
+    /**
+     * The block time of each blocking command of a batch, by position,
+     * after refusing the commands the batch does not take.
+     *
+     * @param list<Command> $commands
+     *
+     * @return array<int, int>
+     *
+     * @throws CommandNotAllowedException|ArgumentRefusedException
+     */
+    private function blocksOf(array $commands, ?Deadline $deadline, bool $blocking): array
+    {
+        $blocks = [];
+        foreach ($commands as $index => $command) {
+            $this->admit($command);
+            $block = $this->blockTimes->of($command);
+            if ($block !== null) {
+                $blocks[$index] = $blocking ? $block : throw CommandNotAllowedException::blocksInABatch($command->name);
+            }
+        }
+
+        $forever = array_search(needle: 0, haystack: $blocks, strict: true);
+        if ($forever !== false && $deadline?->isNone() !== true) {
+            throw ArgumentRefusedException::blocksWithoutDeadline($commands[$forever]->name);
+        }
+
+        return $blocks;
+    }
+
+    /**
+     * The replies of a batch as values, a refusal as an error at its
+     * position, with what throws the exception of each refusal.
+     *
+     * @param list<Command> $commands as sent
+     * @param list<Frame> $frames
+     */
+    private function results(array $commands, array $frames): PipelineResult
+    {
+        $values = array_map(
+            fn(Command $command, Frame $frame): mixed => $frame->value instanceof ErrorReply ? $frame->value : $this->valueOf(command: $command, reply: $frame),
+            $commands,
+            $frames,
+        );
+
+        return new PipelineResult($values, fn(int $position): mixed => $this->connection->valueOf($commands[$position], $frames[$position]));
+    }
+
+    /**
+     * Sends `WATCH` for the keys and returns the socket that holds it.
+     *
+     * @param list<string> $keys
+     *
+     * @throws RedisException a failure of the connection
+     */
+    private function watched(array $keys): ?int
+    {
+        $watch = $this->prefix?->apply(command: Command::of('WATCH', ...$keys), family: $this->family()) ?? Command::of('WATCH', ...$keys);
+        $operation = Deadline::in($this->config->timeouts->operationMs);
+        $this->shape->ok($watch, $this->retrying(
+            exchange: fn(Attempt $attempt): mixed => $this->valueOf(command: $watch, reply: $this->connection->exchange(commands: [$watch], operation: $operation, attempt: $attempt)[0]),
+            operation: $operation,
+            attempt: new Attempt(idempotent: true),
+        ));
+
+        return $this->connection->session();
+    }
+
+    /**
+     * Sends `UNWATCH` on the socket that holds the `WATCH`, when it still
+     * does; a closed one took the `WATCH` with it.
+     *
+     * @throws RedisException a failure of the connection
+     */
+    private function unwatched(int $session): void
+    {
+        if ($this->connection->session() === $session) {
+            $unwatch = Command::of('UNWATCH');
+            $this->shape->ok($unwatch, $this->valueOf(command: $unwatch, reply: $this->connection->exchange(commands: [$unwatch], operation: Deadline::in($this->config->timeouts->operationMs))[0]));
+        }
+    }
+
+    /**
+     * The commands to queue, checked as a batch checks them and given the
+     * key prefix.
+     *
+     * @param iterable<Command> $commands
+     *
+     * @return list<Command>
+     *
+     * @throws CommandNotAllowedException|KeysUnknownException
+     */
+    private function queued(iterable $commands): array
+    {
+        $queued = [];
+        foreach ($commands as $command) {
+            $queued[] = $command;
+        }
+
+        $this->blocksOf(commands: $queued, deadline: null, blocking: false);
+
+        return array_map(fn(Command $command): Command => $this->prefix?->apply(command: $command, family: $this->family()) ?? $command, $queued);
+    }
+
+    /**
+     * Sends `MULTI`, the queued commands and `EXEC` in one round trip and
+     * reads what `EXEC` says.
+     *
+     * @param list<Command> $queued as sent
+     *
+     * @throws TransactionDiscardedException when the server refused a queued command
+     * @throws RedisException a failure of the connection
+     */
+    private function committed(array $queued, bool $watching): TransactionResult
+    {
+        $exec = Command::of('EXEC');
+        $batch = [Command::of('MULTI'), ...$queued, $exec];
+        $operation = Deadline::in($this->config->timeouts->operationMs);
+        $frames = $watching
+            ? $this->connection->exchange(commands: $batch, operation: $operation)
+            : $this->retrying(
+                exchange: fn(Attempt $attempt): array => $this->connection->exchange(commands: $batch, operation: $operation, attempt: $attempt),
+                operation: $operation,
+                attempt: new Attempt(),
+            );
+        foreach (array_slice(array: $frames, offset: 1, length: count($queued)) as $index => $frame) {
+            if ($frame->value instanceof ErrorReply) {
+                $this->connection->discarded(refused: $queued[$index], error: $frame->value);
+            }
+        }
+
+        $replies = $this->shape->execReplies(exec: $exec, value: $this->connection->valueOf($exec, $frames[count($queued) + 1] ?? new Frame(null, FrameKind::Reply)), queued: count($queued));
+
+        return $replies === null
+            ? TransactionResult::aborted()
+            : TransactionResult::committed($this->results(commands: $queued, frames: array_map(static fn(mixed $reply): Frame => new Frame($reply, FrameKind::Reply), $replies)));
+    }
+
+    /**
+     * The value of the reply to $command (ADR-004), without the key prefix
+     * on the keys it names.
+     *
+     * @throws RedisException the exception of an error reply, or a key outside the prefix
+     */
+    private function valueOf(Command $command, Frame $reply): mixed
+    {
+        if ($this->prefix === null) {
+            return $this->connection->valueOf($command, $reply);
+        }
+
+        return $this->prefix->strip(command: $command, reply: $this->connection->valueOf($command, $reply), node: $this->config->endpoint->label());
+    }
+
+    /** Whether the catalog says the command only reads: flagged READONLY, every key read-only (ADR-006). */
+    private function readsOnly(Command $command): bool
+    {
+        return $this->catalog->resolve(argv: $command->words(), family: $this->family())?->isReadOnly() === true;
+    }
+
+    /** The family the server named in the handshake, whose catalog names its commands; Redis before the first. */
+    private function family(): ServerFamily
+    {
+        return $this->connection->server()?->family() ?? ServerFamily::Redis;
+    }
+
+    /** Refuses, before sending it, a command `execute()` does not run. */
+    private function admit(Command $command): void
+    {
+        if (in_array(needle: $command->name, haystack: self::PUB_SUB, strict: true)) {
+            throw CommandNotAllowedException::subscribesOutsideTheSubscriber($command->name);
+        }
+
+        if (in_array(needle: $command->name, haystack: self::CONNECTION_STATE, strict: true)) {
+            throw CommandNotAllowedException::changesTheConnection($command->name);
+        }
+
+        if (in_array(needle: $command->name, haystack: self::REPLY_COUNT, strict: true) || $command->name === 'CLIENT' && strtoupper($command->words()[1] ?? '') === 'REPLY') {
+            throw CommandNotAllowedException::changesTheReplies($command->name);
+        }
+
+        if (in_array(needle: $command->name, haystack: self::TRANSACTION, strict: true)) {
+            throw CommandNotAllowedException::belongsToTheTransaction($command->name);
+        }
+    }
+}
