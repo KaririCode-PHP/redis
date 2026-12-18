@@ -6,9 +6,11 @@ namespace KaririCode\Redis\Tests\Unit\Configuration;
 
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Configuration\Dsn;
+use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\ValueObject\Endpoint;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -44,7 +46,7 @@ final class DsnTest extends TestCase
     {
         $dsn = Dsn::parse('redis://localhost');
 
-        self::assertSame('tcp://localhost:6379', $dsn->endpoint->address());
+        self::assertSame('tcp://localhost:6379', self::nodeOf($dsn)->address());
         self::assertNull($dsn->credentials);
         self::assertSame(0, $dsn->database);
         self::assertSame([], $dsn->parameters);
@@ -64,8 +66,8 @@ final class DsnTest extends TestCase
     {
         $dsn = Dsn::parse('rediss://[::1]:6390');
 
-        self::assertSame('::1', $dsn->endpoint->host);
-        self::assertSame('tcp://[::1]:6390', $dsn->endpoint->address());
+        self::assertSame('::1', self::nodeOf($dsn)->host);
+        self::assertSame('tcp://[::1]:6390', self::nodeOf($dsn)->address());
         self::assertTrue($dsn->tls);
     }
 
@@ -75,13 +77,48 @@ final class DsnTest extends TestCase
         $plain = Dsn::parse('unix:///run/redis.sock?db=3');
         $withUser = Dsn::parse('unix://u:p@/run/redis%20cache.sock');
 
-        self::assertSame('unix:///run/redis.sock', $plain->endpoint->address());
+        self::assertSame('unix:///run/redis.sock', self::nodeOf($plain)->address());
         self::assertSame(3, $plain->database);
         self::assertSame([], $plain->parameters);
-        self::assertSame('/run/redis cache.sock', $withUser->endpoint->path);
+        self::assertSame('/run/redis cache.sock', self::nodeOf($withUser)->path);
         self::assertSame(['u', 'p'], [$withUser->credentials?->username, $withUser->credentials?->secret]);
         self::assertFalse($withUser->tls);
         self::assertSame(0, $withUser->database);
+    }
+
+    #[Test]
+    public function readsTheSentinelsAndTheServiceOfASentinelDsn(): void
+    {
+        $dsn = Dsn::parse('rediss+sentinel://app:' . rawurlencode(self::SECRET) . '@10.0.0.1,s2.internal:26380,[::1]/cache%20main/3?read_timeout=500');
+        $service = self::serviceOf($dsn);
+
+        self::assertSame('cache main', $service->name);
+        self::assertSame(['10.0.0.1:26379', 's2.internal:26380', '[::1]:26379'], array_map(static fn(Endpoint $sentinel): string => $sentinel->label(), $service->sentinels));
+        self::assertNull($service->credentials);
+        self::assertSame(['app', self::SECRET], [$dsn->credentials?->username, $dsn->credentials?->secret], 'the userinfo is the primary\'s');
+        self::assertSame(3, $dsn->database);
+        self::assertTrue($dsn->tls);
+        self::assertSame(['read_timeout' => '500'], $dsn->parameters);
+
+        $plain = Dsn::parse('redis+sentinel://s1/cache');
+        self::assertSame([0, false, null], [$plain->database, $plain->tls, $plain->credentials]);
+        self::assertSame('s1:26379/cache', self::serviceOf($plain)->label());
+    }
+
+    /** The Sentinels' credentials come from their own parameters, which the parameters then leave out. */
+    #[Test]
+    public function takesTheSentinelsCredentialsFromTheirParameters(): void
+    {
+        $both = Dsn::parse('redis+sentinel://s1/cache?sentinel_username=watcher&sentinel_password=' . rawurlencode(self::SECRET) . '&client_name=billing');
+        $passwordOnly = Dsn::parse('redis+sentinel://s1/cache?sentinel_password=one');
+        $userOnly = Dsn::parse('redis+sentinel://s1/cache?sentinel_username=watcher');
+
+        self::assertSame(['watcher', self::SECRET], [self::serviceOf($both)->credentials?->username, self::serviceOf($both)->credentials?->secret]);
+        self::assertSame(['client_name' => 'billing'], $both->parameters);
+        self::assertSame(['default', 'one'], [self::serviceOf($passwordOnly)->credentials?->username, self::serviceOf($passwordOnly)->credentials?->secret]);
+        self::assertSame(['watcher', ''], [self::serviceOf($userOnly)->credentials?->username, self::serviceOf($userOnly)->credentials?->secret]);
+        self::assertStringNotContainsString(self::SECRET, print_r($both, true));
+        self::assertStringNotContainsString(self::SECRET, print_r(ClientConfig::fromDsn('redis+sentinel://s1/cache?sentinel_password=' . rawurlencode(self::SECRET)), true));
     }
 
     #[Test]
@@ -97,7 +134,17 @@ final class DsnTest extends TestCase
         yield 'a fragment' => ['redis://h#x', RedisCode::DsnMalformed];
         yield 'upper-case scheme' => ['REDIS://h', RedisCode::DsnSchemeUnsupported];
         yield 'another scheme' => ['http://h', RedisCode::DsnSchemeUnsupported];
-        yield 'sentinel, later' => ['redis+sentinel://a,b/mymaster', RedisCode::DsnSchemeUnsupported];
+        yield 'cluster, later' => ['redis+cluster://a,b', RedisCode::DsnSchemeUnsupported];
+        yield 'a Sentinel DSN without a service' => ['redis+sentinel://s1,s2', RedisCode::DsnMalformed];
+        yield 'a Sentinel DSN with an empty service' => ['redis+sentinel://s1//1', RedisCode::DsnMalformed];
+        yield 'a Sentinel DSN with an empty Sentinel' => ['redis+sentinel://s1,,s2/cache', RedisCode::DsnMalformed];
+        yield 'a Sentinel DSN with a path that is not a number' => ['redis+sentinel://s1/cache/x', RedisCode::DsnMalformed];
+        yield 'a Sentinel DSN with a trailing slash' => ['redis+sentinel://s1/cache/', RedisCode::DsnMalformed];
+        yield 'a Sentinel port out of range' => ['redis+sentinel://s1:70000/cache', RedisCode::OptionInvalid];
+        yield 'a service name with a line feed' => ['redis+sentinel://s1/cache%0A', RedisCode::OptionInvalid];
+        yield 'db on a Sentinel DSN' => ['redis+sentinel://s1/cache?db=1', RedisCode::DsnMalformed];
+        yield 'Sentinel credentials on a node' => ['redis://h?sentinel_username=watcher', RedisCode::DsnMalformed];
+        yield 'a Sentinel password on a socket' => ['unix:///run/redis.sock?sentinel_password=x', RedisCode::DsnMalformed];
         yield 'two hosts' => ['redis://a,b', RedisCode::DsnMalformed];
         yield 'a path that is not a number' => ['redis://h/abc', RedisCode::DsnMalformed];
         yield 'a port that is not a number' => ['redis://h:port', RedisCode::DsnMalformed];
@@ -134,7 +181,7 @@ final class DsnTest extends TestCase
             self::refusal('redis://h?zone=1'),
         );
         self::assertSame(
-            '[RD_4601] A DSN scheme is "redis", "rediss" or "unix"; the Sentinel and cluster forms arrive with their milestones (SPEC-001 §18).',
+            '[RD_4601] A DSN scheme is "redis", "rediss", "redis+sentinel", "rediss+sentinel" or "unix"; the cluster forms arrive with their milestone (SPEC-001 §18).',
             self::refusal('mongodb://h'),
         );
 
@@ -239,5 +286,23 @@ final class DsnTest extends TestCase
         } catch (RedisException $error) {
             self::assertSame(RedisCode::OptionInvalid, $error->errorCode);
         }
+    }
+
+    /** The service a Sentinel DSN names. */
+    private static function serviceOf(Dsn $dsn): SentinelService
+    {
+        $endpoint = $dsn->endpoint;
+        self::assertInstanceOf(SentinelService::class, $endpoint);
+
+        return $endpoint;
+    }
+
+    /** The node a DSN names, which a node or socket DSN always does. */
+    private static function nodeOf(Dsn $dsn): Endpoint
+    {
+        $endpoint = $dsn->endpoint;
+        self::assertInstanceOf(Endpoint::class, $endpoint);
+
+        return $endpoint;
     }
 }

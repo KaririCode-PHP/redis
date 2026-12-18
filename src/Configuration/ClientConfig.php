@@ -17,16 +17,22 @@ use KaririCode\Redis\ValueObject\Credentials;
 use KaririCode\Redis\ValueObject\Endpoint;
 
 /**
- * Everything a client needs to reach one server and talk to it: the
+ * Everything a client needs to reach a server and talk to it: the
  * endpoint, the database, the credentials, the protocol, the client name,
  * the time budgets, the retry policy, TLS, whether sockets persist across
  * requests, the key prefix and the parser limits. Built in code or from a
  * DSN; a DSN takes the default retry policy (ADR-012).
  *
+ * The endpoint is one node, or a `SentinelService`: the Sentinels a client
+ * asks for the primary of a service before it connects (SPEC-001 §7.2).
+ * Every other option applies to the primary; the Sentinels take their own
+ * credentials, from the service.
+ *
  * Preconditions: the database is at least 0; a client name is 1 to 128
  * printable ASCII characters without spaces (what `CLIENT SETNAME`
  * accepts); a prefix is 1 to 256 bytes without whitespace or control
- * characters (RD_4606); a Unix socket does not take TLS (RD_4604).
+ * characters (RD_4606); a Unix socket, a node's or a Sentinel's, does not
+ * take TLS (RD_4604).
  *
  * Thread-safety: immutable.
  *
@@ -35,8 +41,10 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * Example:
  *     $config = ClientConfig::fromDsn('redis://localhost:6379/1?client_name=billing');
  *     $config = new ClientConfig(endpoint: Endpoint::tcp('localhost'), timeouts: new Timeouts(readMs: 500));
+ *     $config = ClientConfig::fromDsn('redis+sentinel://10.0.0.1,10.0.0.2,10.0.0.3/cache/1');
  *
- * References: ADR-008; ADR-009; ADR-012; ADR-016; SPEC-001 §10.
+ * References: ADR-008; ADR-009; ADR-010; ADR-012; ADR-016; SPEC-001 §7.2,
+ * §10.
  *
  * @api
  */
@@ -50,13 +58,18 @@ final readonly class ClientConfig
 
     private const int MAXIMUM_PREFIX_BYTES = 256;
 
+    /** The connect budget for a Sentinel: one that does not answer fast is skipped (SPEC-001 §7.2). */
+    private const int SENTINEL_CONNECT_MS = 250;
+
     /**
+     * @param Endpoint|SentinelService $endpoint the node, or the service whose primary the Sentinels name
+     *
      * @throws InvalidOptionException when an option is out of range
      * @throws InvalidPrefixException when the key prefix is refused
      * @throws ConflictingOptionsException when two options conflict
      */
     public function __construct(
-        public Endpoint $endpoint,
+        public Endpoint|SentinelService $endpoint,
         public int $database = 0,
         public ?Credentials $credentials = null,
         public Protocol $protocol = Protocol::Auto,
@@ -84,14 +97,14 @@ final readonly class ClientConfig
             throw InvalidPrefixException::notPrintable();
         }
 
-        if ($endpoint->isUnix() && $tls->enabled) {
+        if ($tls->enabled && self::hasSocket($endpoint)) {
             throw ConflictingOptionsException::tlsOverUnixSocket();
         }
     }
 
     /**
      * @throws MalformedDsnException when the DSN does not follow the grammar
-     * @throws UnsupportedSchemeException when the scheme is not redis, rediss or unix
+     * @throws UnsupportedSchemeException when the scheme is not one of SPEC-001 §10.2
      * @throws UnknownParameterException when a parameter is outside SPEC-001 §10.3
      * @throws InvalidOptionException when a parameter or an option is out of range
      * @throws InvalidPrefixException|ConflictingOptionsException as the constructor
@@ -132,6 +145,56 @@ final readonly class ClientConfig
     }
 
     /**
+     * This configuration with $node as its endpoint: the connection to the
+     * primary a Sentinel named (SPEC-001 §7.2).
+     *
+     * @internal
+     */
+    public function atNode(Endpoint $node): self
+    {
+        return new self(
+            endpoint: $node,
+            database: $this->database,
+            credentials: $this->credentials,
+            protocol: $this->protocol,
+            clientName: $this->clientName,
+            timeouts: $this->timeouts,
+            retry: $this->retry,
+            tls: $this->tls,
+            persistent: $this->persistent,
+            prefix: $this->prefix,
+            limits: $this->limits,
+        );
+    }
+
+    /**
+     * The configuration of a connection that asks $sentinel for the primary
+     * (SPEC-001 §7.2): the Sentinel's credentials, database 0, a connect
+     * budget of at most 250 ms, no persistent socket and no key prefix; the
+     * protocol, the client name, the read and operation budgets, the retry
+     * policy, TLS and the parser limits of this one.
+     *
+     * @internal
+     */
+    public function atSentinel(Endpoint $sentinel, ?Credentials $credentials): self
+    {
+        return new self(
+            endpoint: $sentinel,
+            credentials: $credentials,
+            protocol: $this->protocol,
+            clientName: $this->clientName,
+            timeouts: new Timeouts(
+                connectMs: min(self::SENTINEL_CONNECT_MS, $this->timeouts->connectMs),
+                readMs: $this->timeouts->readMs,
+                operationMs: $this->timeouts->operationMs,
+            ),
+            retry: $this->retry,
+            tls: $this->tls,
+            limits: $this->limits,
+        );
+    }
+
+    /**
      * The key of this configuration's persistent socket (ADR-008, SPEC-001
      * §6.2): a SHA-256, in hex, of what decides the state a socket holds:
      * the node, the TLS settings, the user name, the database, the
@@ -164,7 +227,7 @@ final readonly class ClientConfig
     public function __debugInfo(): array
     {
         return [
-            'endpoint' => $this->endpoint->label(),
+            'endpoint' => $this->endpoint instanceof Endpoint ? $this->endpoint->label() : $this->endpoint,
             'database' => $this->database,
             'credentials' => $this->credentials,
             'protocol' => $this->protocol->name,
@@ -176,6 +239,14 @@ final readonly class ClientConfig
             'prefix' => $this->prefix,
             'limits' => $this->limits,
         ];
+    }
+
+    /** Whether the node, or one of the service's Sentinels, is a Unix socket. */
+    private static function hasSocket(Endpoint|SentinelService $endpoint): bool
+    {
+        return $endpoint instanceof Endpoint
+            ? $endpoint->isUnix()
+            : array_any($endpoint->sentinels, static fn(Endpoint $sentinel): bool => $sentinel->isUnix());
     }
 
     /**

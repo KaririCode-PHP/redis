@@ -29,6 +29,7 @@ use KaririCode\Redis\Exception\GroupExistsException;
 use KaririCode\Redis\Exception\GroupNotFoundException;
 use KaririCode\Redis\Exception\HostUnresolvedException;
 use KaririCode\Redis\Exception\IllegalConnectionStateException;
+use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\KeyExistsException;
 use KaririCode\Redis\Exception\MalformedFrameException;
 use KaririCode\Redis\Exception\MasterDownException;
@@ -62,6 +63,7 @@ use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Diagnostics;
+use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\Frame;
 use KaririCode\Redis\ValueObject\IoFailure;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
@@ -127,6 +129,9 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  */
 final class Connection
 {
+    /** The node the connection talks to: the configuration's endpoint. */
+    private readonly Endpoint $endpoint;
+
     private readonly Encoder $encoder;
 
     private readonly CommandCatalog $catalog;
@@ -174,6 +179,8 @@ final class Connection
      * @param Closure(): Transport $transports makes the transport of each socket the connection opens
      * @param (Closure(): (int|false))|null $processId reads the current process ID; getmypid() by default
      * @param (Closure(Frame): void)|null $pushes takes each RESP3 push that arrives between replies
+     *
+     * @throws InvalidOptionException when the configuration's endpoint is a Sentinel service, not a node
      */
     public function __construct(
         private readonly ClientConfig $config,
@@ -181,6 +188,7 @@ final class Connection
         ?Closure $processId = null,
         ?Closure $pushes = null,
     ) {
+        $this->endpoint = $config->endpoint instanceof Endpoint ? $config->endpoint : throw InvalidOptionException::endpointNotANode();
         $this->encoder = new Encoder();
         $this->catalog = new CommandCatalog();
         $this->processId = $processId ?? static fn(): int|false => getmypid();
@@ -202,6 +210,8 @@ final class Connection
      * command reaches a node of another role (SPEC-001 §7.2).
      *
      * @param Closure(): Transport $transports makes the transport of each socket the connection opens
+     *
+     * @throws InvalidOptionException when the configuration's endpoint is a Sentinel service, not a node
      */
     public static function checkingRole(ClientConfig $config, Closure $transports, string $role): self
     {
@@ -226,18 +236,22 @@ final class Connection
      *
      * @throws ConnectionRefusedException|HostUnresolvedException|ConnectTimedOutException|TlsHandshakeFailedException|OperationDeadlineExceededException
      * @throws RedisException the exception of an error reply to the handshake, such as WrongCredentialsException
+     * @param Attempt $attempt the attempt this opening serves, which the diagnostics of a failure record
+     *
      * @throws Resp3UnavailableException when RESP3 is required and the server cannot switch
+     * @throws RoleMismatchException when the node answers ROLE with another role than the one checked
      * @throws IllegalConnectionStateException when the connection is not closed
      */
-    public function open(Deadline $operation): void
+    public function open(Deadline $operation, Attempt $attempt = new Attempt()): void
     {
+        $this->attempt = $attempt;
         $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Open);
         ++$this->opens;
         $this->owner = ($this->processId)();
         $this->parser = new Parser($this->config->limits);
         $connect = Deadline::in($this->config->timeouts->connectMs)->earliest($operation);
 
-        $failure = $this->transport->open(endpoint: $this->config->endpoint, tls: $this->config->tls, deadline: $connect, reuseKey: $this->reuseKey());
+        $failure = $this->transport->open(endpoint: $this->endpoint, tls: $this->config->tls, deadline: $connect, reuseKey: $this->reuseKey());
         if ($failure !== null) {
             $this->lifecycle = $this->lifecycle->after(ConnectionEvent::ConnectFailed);
             $diagnostics = new Diagnostics(
@@ -287,7 +301,7 @@ final class Connection
         $this->tidy();
         $this->guard?->watch($this);
         if ($this->lifecycle->state === ConnectionState::Closed) {
-            $this->open($operation);
+            $this->open($operation, $attempt);
         }
 
         $replies = $this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets);
@@ -323,7 +337,7 @@ final class Connection
     /** The node the connection talks to, as diagnostics name it. */
     public function node(): string
     {
-        return $this->config->endpoint->label();
+        return $this->endpoint->label();
     }
 
     /**

@@ -7,6 +7,7 @@ namespace KaririCode\Redis\Tests\Unit\Core\Connection;
 use Closure;
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Configuration\ParserLimits;
+use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Connection\Attempt;
@@ -31,6 +32,7 @@ use KaririCode\Redis\Exception\GroupExistsException;
 use KaririCode\Redis\Exception\GroupNotFoundException;
 use KaririCode\Redis\Exception\HostUnresolvedException;
 use KaririCode\Redis\Exception\IllegalConnectionStateException;
+use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\KeyExistsException;
 use KaririCode\Redis\Exception\MalformedFrameException;
 use KaririCode\Redis\Exception\MasterDownException;
@@ -169,6 +171,40 @@ final class ConnectionTest extends TestCase
         $unread = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $odd, 'master');
         $failure = self::failure(static fn(): array => $unread->exchange([Command::of('PING')], Deadline::in(5_000)), RoleMismatchException::class);
         self::assertSame('', $failure->diagnostics->serverError, 'a reply that is not ROLE\'s array names no role');
+    }
+
+    /** A connection reaches one node; a Sentinel service is resolved by the client's router first (SPEC-001 §7.2). */
+    #[Test]
+    public function refusesAConfigurationThatNamesASentinelService(): void
+    {
+        $config = new ClientConfig(new SentinelService('cache', [Endpoint::tcp('10.0.0.1', 26379)]));
+
+        foreach ([
+            static fn(): Connection => new Connection($config, static fn(): RecordedTransport => new RecordedTransport()),
+            static fn(): Connection => Connection::checkingRole($config, static fn(): RecordedTransport => new RecordedTransport(), 'master'),
+        ] as $build) {
+            try {
+                $build();
+                self::fail('a service is not a node');
+            } catch (InvalidOptionException $refused) {
+                self::assertSame('[RD_4603] A connection reaches one node: the client asks the Sentinels for the node of a Sentinel service before it connects.', $refused->getMessage());
+            }
+        }
+    }
+
+    /** A router opens a node itself, before any exchange: the diagnostics count the attempt it serves. */
+    #[Test]
+    public function recordsTheAttemptAnOpeningServes(): void
+    {
+        $refused = new RecordedTransport(opens: [new IoFailure(fault: IoFault::Refused)]);
+        $connection = new Connection(new ClientConfig(Endpoint::tcp('10.0.0.5')), static fn(): RecordedTransport => $refused);
+
+        try {
+            $connection->open(Deadline::in(1_000), new Attempt(number: 3, idempotent: true));
+            self::fail('the node refused');
+        } catch (ConnectionRefusedException $failure) {
+            self::assertSame([3, true], [$failure->diagnostics->attempt, $failure->diagnostics->idempotent]);
+        }
     }
 
     #[Test]

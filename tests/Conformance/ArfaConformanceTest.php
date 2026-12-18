@@ -112,6 +112,9 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Protocol\Parser::$lineEnd',
         'KaririCode\Redis\Core\Protocol\Parser::$offset',
         'KaririCode\Redis\Core\Protocol\Parser::$stack',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$address',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$sentinels',
     ];
 
     /** ARFA 1.3 E-003: each backed enum reads values from an external contract. */
@@ -223,7 +226,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(36, $values);
+        self::assertSame(37, $values);
     }
 
     /**

@@ -260,7 +260,7 @@ final class ClientTest extends ServerTestCase
     {
         $config = new ClientConfig(endpoint: self::endpoint(ServerFamily::Redis), clientName: 'kariricode-s06-' . bin2hex(random_bytes(4)), persistent: true);
         $stale = new StreamTransport();
-        self::assertNull($stale->open($config->endpoint, $config->tls, Deadline::in(1_000), 'kariricode-redis-' . $config->reuseKey() . '-' . getmypid()));
+        self::assertNull($stale->open(self::endpoint(ServerFamily::Redis), $config->tls, Deadline::in(1_000), 'kariricode-redis-' . $config->reuseKey() . '-' . getmypid()));
         self::assertSame(14, $stale->send("*1\r\n$4\r\nPING\r\n", Deadline::in(1_000)));
         usleep(50_000);
         unset($stale);

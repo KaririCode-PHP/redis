@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Configuration;
 
+use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\MalformedDsnException;
 use KaririCode\Redis\Exception\UnknownParameterException;
 use KaririCode\Redis\Exception\UnsupportedSchemeException;
@@ -12,17 +13,20 @@ use KaririCode\Redis\ValueObject\Endpoint;
 
 /**
  * A connection string read strictly (ADR-016): `redis://` and `rediss://`
- * for a node, `unix://` for a socket, with percent-encoded credentials, the
- * database in the path (or the `db` parameter of a socket) and a closed list
- * of query parameters. Anything outside the grammar is an error, never a
- * silent default: a misspelled `read_timeout` must not leave 2 seconds in
- * place unnoticed.
+ * for a node, `redis+sentinel://` and `rediss+sentinel://` for a service
+ * Redis Sentinel monitors, `unix://` for a socket, with percent-encoded
+ * credentials, the database in the path (or the `db` parameter of a
+ * socket) and a closed list of query parameters. Anything outside the
+ * grammar is an error, never a silent default: a misspelled `read_timeout`
+ * must not leave 2 seconds in place unnoticed.
  *
- * Preconditions: the scheme is lower case; userinfo and parameter values
- * are percent-encoded; a node DSN names one host (IPv6 in brackets, port
- * 6379 by default). This version reads the node and socket forms; the
- * Sentinel and cluster forms of SPEC-001 §10.2, and the parameters of their
- * milestones, are refused until those topologies exist.
+ * Preconditions: the scheme is lower case; userinfo, the service name and
+ * parameter values are percent-encoded; a node DSN names one host (IPv6 in
+ * brackets, port 6379 by default); a Sentinel DSN names its Sentinels,
+ * separated by commas (port 26379 by default), then the service. The
+ * userinfo is the primary's; `sentinel_username` and `sentinel_password`
+ * are the Sentinels'. The cluster form of SPEC-001 §10.2, and the
+ * parameters of later milestones, are refused until those features exist.
  *
  * Thread-safety: immutable.
  *
@@ -35,6 +39,7 @@ use KaririCode\Redis\ValueObject\Endpoint;
  *     $dsn->endpoint->label();           // 'cache.internal:6380'
  *     $dsn->credentials?->secret;        // $secret, decoded
  *     $dsn->parameters['read_timeout'];  // '500'
+ *     Dsn::parse('redis+sentinel://10.0.0.1,10.0.0.2:26380/cache/2')->endpoint->label(); // '10.0.0.1:26379,10.0.0.2:26380/cache'
  *
  * References: ADR-016; SPEC-001 §10.2, §10.3, §10.4; RFC 3986.
  *
@@ -42,20 +47,31 @@ use KaririCode\Redis\ValueObject\Endpoint;
  */
 final readonly class Dsn
 {
-    private const array SCHEMES = ['redis', 'rediss', 'unix'];
+    private const array SCHEMES = ['redis', 'rediss', 'redis+sentinel', 'rediss+sentinel', 'unix'];
 
     /** The parameters of SPEC-001 §10.3 this version reads. */
     private const array PARAMETERS = [
         'protocol', 'client_name', 'connect_timeout', 'read_timeout', 'operation_deadline', 'persistent', 'db',
         'tls_ca_file', 'tls_cert_file', 'tls_key_file', 'tls_min_version', 'tls_verify',
+        'sentinel_username', 'sentinel_password',
     ];
 
     /** The parameters of SPEC-001 §10.3 whose features arrive in later milestones. */
-    private const array LATER = ['read_preference', 'zone', 'sentinel_username', 'sentinel_password', 'profile'];
+    private const array LATER = ['read_preference', 'zone', 'profile'];
+
+    /** The parameters that only a Sentinel DSN takes, which become the service's credentials. */
+    private const array SENTINEL_PARAMETERS = ['sentinel_username', 'sentinel_password'];
+
+    /** A host, IPv6 in brackets, and an optional port. */
+    private const string HOST_AND_PORT = '(\[[0-9A-Fa-f:.]+\]|[^\/:\[\]@,]+)(?::([0-9]{1,5}))?';
+
+    private const int NODE_PORT = 6379;
+
+    private const int SENTINEL_PORT = 26379;
 
     /** @param array<string, string> $parameters */
     private function __construct(
-        public Endpoint $endpoint,
+        public Endpoint|SentinelService $endpoint,
         public ?Credentials $credentials,
         public int $database,
         public bool $tls,
@@ -64,7 +80,7 @@ final readonly class Dsn
 
     /**
      * @throws MalformedDsnException when the DSN does not follow the grammar
-     * @throws UnsupportedSchemeException when the scheme is not redis, rediss or unix
+     * @throws UnsupportedSchemeException when the scheme is not one of SPEC-001 §10.2
      * @throws UnknownParameterException when a parameter is outside SPEC-001 §10.3
      */
     public static function parse(#[\SensitiveParameter] string $dsn): self
@@ -80,17 +96,23 @@ final readonly class Dsn
 
         [$location, $query] = self::split(text: $rest, separator: '?');
         $parameters = self::parameters($query);
+        $sentinel = str_ends_with($scheme, '+sentinel');
+        if (!$sentinel && array_intersect_key($parameters, array_flip(self::SENTINEL_PARAMETERS)) !== []) {
+            throw MalformedDsnException::sentinelCredentialsOutsideSentinel();
+        }
 
-        return $scheme === 'unix'
-            ? self::socket($location, $parameters)
-            : self::node(location: $location, parameters: $parameters, tls: $scheme === 'rediss');
+        return match (true) {
+            $scheme === 'unix' => self::socket($location, $parameters),
+            $sentinel => self::service(location: $location, parameters: $parameters, tls: $scheme === 'rediss+sentinel'),
+            default => self::node(location: $location, parameters: $parameters, tls: $scheme === 'rediss'),
+        };
     }
 
     /** @return array<string, mixed> */
     public function __debugInfo(): array
     {
         return [
-            'endpoint' => $this->endpoint->label(),
+            'endpoint' => $this->endpoint instanceof Endpoint ? $this->endpoint->label() : $this->endpoint,
             'credentials' => $this->credentials,
             'database' => $this->database,
             'tls' => $this->tls,
@@ -106,22 +128,90 @@ final readonly class Dsn
         }
 
         [$userinfo, $address] = self::userinfo($location);
-        $pattern = '/\A(\[[0-9A-Fa-f:.]+\]|[^\/:\[\]@,]+)(?::([0-9]{1,5}))?(?:\/([0-9]{0,9}))?\z/';
-        if (preg_match(pattern: $pattern, subject: $address, matches: $match) !== 1) {
+        if (preg_match(pattern: '/\A' . self::HOST_AND_PORT . '(?:\/([0-9]{0,9}))?\z/', subject: $address, matches: $match) !== 1) {
             throw MalformedDsnException::nodeAddress();
         }
 
-        $host = trim($match[1], '[]');
-        $port = ($match[2] ?? '') === '' ? 6379 : (int) $match[2];
-        $database = ($match[3] ?? '') === '' ? 0 : (int) $match[3];
-
         return new self(
-            endpoint: Endpoint::tcp(host: $host, port: $port),
+            endpoint: self::endpoint(host: $match[1], port: $match[2] ?? '', defaultPort: self::NODE_PORT),
             credentials: self::credentials($userinfo),
-            database: $database,
+            database: ($match[3] ?? '') === '' ? 0 : (int) $match[3],
             tls: $tls,
             parameters: $parameters,
         );
+    }
+
+    /**
+     * A Sentinel DSN: `[userinfo@]sentinel[,sentinel...]/service[/db]`,
+     * whose parameters `sentinel_username` and `sentinel_password` become
+     * the service's credentials.
+     *
+     * @param array<string, string> $parameters
+     */
+    private static function service(string $location, array $parameters, bool $tls): self
+    {
+        if (array_key_exists('db', $parameters)) {
+            throw MalformedDsnException::databaseParameterOnNode();
+        }
+
+        [$userinfo, $address] = self::userinfo($location);
+        $list = self::HOST_AND_PORT . '(?:,' . self::HOST_AND_PORT . ')*';
+        if (preg_match(pattern: '/\A(?<sentinels>' . $list . ')\/(?<service>[^\/]+)(?:\/(?<database>[0-9]{1,9}))?\z/', subject: $address, matches: $match) !== 1) {
+            throw MalformedDsnException::sentinelAddress();
+        }
+
+        return new self(
+            endpoint: new SentinelService(
+                name: rawurldecode($match['service']),
+                sentinels: array_map(self::sentinel(...), explode(',', $match['sentinels'])),
+                credentials: self::sentinelCredentials($parameters),
+            ),
+            credentials: self::credentials($userinfo),
+            database: (int) ($match['database'] ?? 0),
+            tls: $tls,
+            parameters: array_diff_key($parameters, array_flip(self::SENTINEL_PARAMETERS)),
+        );
+    }
+
+    /**
+     * One Sentinel of a Sentinel DSN's list, which matched HOST_AND_PORT.
+     *
+     * @throws InvalidOptionException when the host or the port is not valid
+     */
+    private static function sentinel(string $text): Endpoint
+    {
+        preg_match(pattern: '/\A' . self::HOST_AND_PORT . '\z/', subject: $text, matches: $part);
+
+        return self::endpoint(host: $part[1] ?? '', port: $part[2] ?? '', defaultPort: self::SENTINEL_PORT);
+    }
+
+    /**
+     * The Sentinels' credentials from `sentinel_username` and
+     * `sentinel_password`: none without either, the user `default` without
+     * a name, and an empty secret without a password.
+     *
+     * @param array<string, string> $parameters
+     */
+    private static function sentinelCredentials(#[\SensitiveParameter] array $parameters): ?Credentials
+    {
+        $username = $parameters['sentinel_username'] ?? null;
+        $secret = $parameters['sentinel_password'] ?? null;
+        if ($username === null && $secret === null) {
+            return null;
+        }
+
+        return new Credentials(username: $username ?? 'default', secret: $secret ?? '');
+    }
+
+    /**
+     * The endpoint of a host and a port as a DSN writes them: brackets
+     * around an IPv6 address, and no port for the default one.
+     *
+     * @throws InvalidOptionException when the host or the port is not valid
+     */
+    private static function endpoint(string $host, string $port, int $defaultPort): Endpoint
+    {
+        return Endpoint::tcp(host: trim($host, '[]'), port: $port === '' ? $defaultPort : (int) $port);
     }
 
     /** @param array<string, string> $parameters */

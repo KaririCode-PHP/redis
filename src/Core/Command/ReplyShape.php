@@ -12,6 +12,7 @@ use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Diagnostics;
+use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\Expiration;
 use KaririCode\Redis\ValueObject\HashFields;
 use KaririCode\Redis\ValueObject\ListPop;
@@ -102,6 +103,27 @@ final readonly class ReplyShape
         }
 
         return array_values(array_map(fn(mixed $element): ?string => $this->nullableText($command, $element), $value));
+    }
+
+    /**
+     * The address a Sentinel names for a service (`SENTINEL
+     * get-master-addr-by-name`): the host and the port of its primary, or
+     * null when the Sentinel knows no primary by that name (SPEC-001 §7.2).
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function primaryAddress(Command $command, mixed $value): ?Endpoint
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        $parts = $this->texts($command, $value);
+        if (count($parts) !== 2 || preg_match('/\A[1-9][0-9]{0,4}\z/', $parts[1]) !== 1 || !Endpoint::isTcpAddress($parts[0], (int) $parts[1])) {
+            $this->unreadable($command);
+        }
+
+        return Endpoint::tcp($parts[0], (int) $parts[1]);
     }
 
     /**

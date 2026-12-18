@@ -6,6 +6,7 @@ namespace KaririCode\Redis;
 
 use Closure;
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Contract\HashCommands;
 use KaririCode\Redis\Contract\KeyCommands;
 use KaririCode\Redis\Contract\ListCommands;
@@ -29,6 +30,7 @@ use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Core\Execution\KeyPrefix;
 use KaririCode\Redis\Core\Routing\Router;
+use KaririCode\Redis\Core\Routing\SentinelRouter;
 use KaririCode\Redis\Core\Routing\StandaloneRouter;
 use KaririCode\Redis\Core\Execution\Script;
 use KaririCode\Redis\Enum\Execution;
@@ -52,10 +54,13 @@ use KaririCode\Redis\ValueObject\ServerInfo;
 use KaririCode\Redis\ValueObject\TransactionResult;
 
 /**
- * The client of one Redis or Valkey server (SPEC-001 §7.1, §8.1). It runs
- * any command with `execute()` over one connection, opened by the first
- * call, and returns the reply in the model of ADR-004, a missing value as
- * null and an error as the exception of its code. The typed commands of
+ * The client of one Redis or Valkey server, or of the primary of a service
+ * Redis Sentinel monitors (SPEC-001 §7.1, §7.2, §8.1). It runs any command
+ * with `execute()` over one connection, opened by the first call, and
+ * returns the reply in the model of ADR-004, a missing value as null and an
+ * error as the exception of its code. Under Sentinel, the first call asks
+ * the Sentinels for the primary, and a call after a failover finds the new
+ * one. The typed commands of
  * ADR-026 (`StringCommands`, `KeyCommands`, `HashCommands`,
  * `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`)
  * check their arguments before sending and read one documented shape, the
@@ -72,8 +77,9 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  * (ADR-012), after the delay it asks for and only within the deadline. The
  * client itself never repeats a call whose command may have run (the reply
  * was lost) unless the command only reads or the call is marked
- * `Idempotent::Yes`, and, with no topology to rediscover, it surfaces
- * `READONLY` (ADR-010). The failure that ends a call is the last one, its
+ * `Idempotent::Yes`. A client of one node surfaces `READONLY`, having no
+ * other primary to find; a client of a Sentinel service asks the Sentinels
+ * again (ADR-010). The failure that ends a call is the last one, its
  * diagnostics counting the attempts.
  *
  * With a key prefix (ADR-015), every key a command names takes it and
@@ -110,8 +116,8 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  *     $client->execute(Command::of('BLPOP', 'jobs', 0), Deadline::none()); // waits for a job
  *
  * References: ADR-004; ADR-007; ADR-008; ADR-009; ADR-010; ADR-012;
- * ADR-014; ADR-015; ADR-018; ADR-026; SPEC-001 §6.3, §7.1, §8.1, §8.2,
- * §8.3, §8.5, §8.6, §13.6.
+ * ADR-014; ADR-015; ADR-018; ADR-026; SPEC-001 §6.3, §7.1, §7.2, §8.1,
+ * §8.2, §8.3, §8.5, §8.6, §13.6.
  *
  * @api
  */
@@ -154,7 +160,11 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         private ClientConfig $config,
         ?Closure $transports = null,
     ) {
-        $this->router = new StandaloneRouter($config, $transports ?? static fn(): Transport => new StreamTransport());
+        $transports ??= static fn(): Transport => new StreamTransport();
+        $endpoint = $config->endpoint;
+        $this->router = $endpoint instanceof SentinelService
+            ? new SentinelRouter(config: $config, service: $endpoint, transports: $transports)
+            : new StandaloneRouter($config, $transports);
         $this->blockTimes = new BlockTime();
         $this->catalog = new CommandCatalog();
         $this->prefix = $config->prefix === '' ? null : new KeyPrefix($config->prefix);

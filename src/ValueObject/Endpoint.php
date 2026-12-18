@@ -42,16 +42,24 @@ final readonly class Endpoint
     /** @throws InvalidOptionException when the host or the port is not valid */
     public static function tcp(string $host, int $port = self::DEFAULT_PORT): self
     {
-        $isAddress = filter_var($host, FILTER_VALIDATE_IP) !== false;
-        if (!$isAddress && preg_match('/\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?\z/', $host) !== 1) {
+        if (!self::isHost($host)) {
             throw InvalidOptionException::hostInvalid();
         }
 
-        if ($port < 1 || $port > self::MAXIMUM_PORT) {
+        if (!self::isPort($port)) {
             throw InvalidOptionException::portOutOfRange();
         }
 
         return new self(host: $host, port: $port, path: '');
+    }
+
+    /**
+     * Whether `tcp()` takes $host and $port, for an address a server
+     * announced, such as the primary a Sentinel names (SPEC-001 §7.2).
+     */
+    public static function isTcpAddress(string $host, int $port): bool
+    {
+        return self::isHost($host) && self::isPort($port);
     }
 
     /** @throws InvalidOptionException when the path is not absolute or holds control characters */
@@ -83,5 +91,16 @@ final readonly class Endpoint
         }
 
         return (str_contains($this->host, ':') ? "[{$this->host}]" : $this->host) . ':' . $this->port;
+    }
+
+    /** An IP address, or a name of letters, digits, dots, hyphens and underscores of at most 253 bytes. */
+    private static function isHost(string $host): bool
+    {
+        return filter_var($host, FILTER_VALIDATE_IP) !== false || preg_match('/\A[A-Za-z0-9](?:[A-Za-z0-9._-]{0,251}[A-Za-z0-9])?\z/', $host) === 1;
+    }
+
+    private static function isPort(int $port): bool
+    {
+        return $port >= 1 && $port <= self::MAXIMUM_PORT;
     }
 }
