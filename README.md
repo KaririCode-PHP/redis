@@ -135,7 +135,8 @@ composer require kariricode/redis:1.x-dev
 
 The client runs any command against one server and returns the reply in
 PHP values: a missing key is `null`, a server error the exception of its
-code. Each call has one deadline, and a blocking command adds its block
+code. Typed methods cover the string commands so far, each reading one
+shape in RESP2 and RESP3; `execute()` takes any other. Each call has one deadline, and a blocking command adds its block
 time to it (SPEC-001 §6.3, §8.1). A failed call runs again when the server
 did not run it or its command only reads; `Idempotent::Yes` marks a write
 that may run twice (§8.5).
@@ -143,11 +144,18 @@ that may run twice (§8.5).
 ```php
 // illustrative: it needs a server
 use KaririCode\Redis\Client;
+use KaririCode\Redis\Command\Expiry;
+use KaririCode\Redis\Command\SetCondition;
 use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
 
 $client = Client::fromDsn('rediss://cache.internal:6380/0?client_name=checkout');
+
+$client->set('cart:42', 'ana', Expiry::seconds(600));                 // true
+$client->set('lock:7', 'w3', Expiry::seconds(30), SetCondition::ifAbsent()); // false when held
+$client->mget('cart:42', 'cart:43');                                 // ['ana', null]
+$client->incrByFloat('balance:7', 2.5);                              // 2.5
 
 $client->execute(Command::of('SET', 'cart:42', 'ana', 'EX', 600)); // 'OK'
 $client->execute(Command::of('GET', 'cart:42'));                   // 'ana'

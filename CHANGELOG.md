@@ -169,6 +169,15 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     marked keys (`KeysUnknownException`, RD_4704, now Configuration: only
     marking the keys fixes it). A key outside the prefix in a reply is
     RD_4652, `Executed`.
+  - Typed commands (ADR-026), starting with the string family:
+    `Contract\StringCommands`, which `Client` implements through
+    `Core\Command\StringMethods`: `get`, `set` (with `Command\Expiry` and
+    `Command\SetCondition`), `swap` (`SET ... GET`), `getDel`, `getEx`,
+    `getRange`, `setRange`, `append`, `strlen`, `incr`, `incrBy`, `decr`,
+    `decrBy`, `incrByFloat`, `mget`, `mset` and `msetNx`. Arguments the
+    server would refuse are refused before sending (RD_4760), and
+    `Core\Command\ReplyShape` reads each reply as one shape, the same in
+    RESP2 and RESP3; another shape is RD_4652. Scenario S32 is delivered.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

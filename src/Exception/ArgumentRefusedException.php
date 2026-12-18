@@ -26,8 +26,9 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  *
  * Example:
  *     Command::of('INCRBYFLOAT', 'counter', NAN); // throws ArgumentRefusedException
+ *     $client->set('k', 'v', Expiry::persist()); // throws ArgumentRefusedException: PERSIST is GETEX's
  *
- * References: ADR-007; ADR-009; ADR-027; SPEC-001 §4.1, §6.3, §9.1.
+ * References: ADR-007; ADR-009; ADR-026; ADR-027; SPEC-001 §4.1, §6.3, §8.1, §9.1.
  *
  * @api
  */
@@ -46,5 +47,30 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
     public static function blocksWithoutDeadline(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: a block time of 0 waits without end, which needs Deadline::none() as the deadline of the call (ADR-009).');
+    }
+
+    public static function expiryNotPositive(): self
+    {
+        return new self('An expiry is a positive number of seconds or milliseconds, or a Unix time after 1970.');
+    }
+
+    public static function expiryOfAnotherCommand(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: the expiry belongs to another command, KEEPTTL to SET and PERSIST to GETEX.');
+    }
+
+    public static function notFinite(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: a number is infinite, which the server refuses there.');
+    }
+
+    public static function nothingToWrite(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it takes at least one key and value.');
+    }
+
+    public static function negativeOffset(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: an offset into a string is 0 or more.');
     }
 }

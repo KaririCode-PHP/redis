@@ -396,7 +396,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(3, $checked);
+        self::assertGreaterThanOrEqual(4, $checked, 'the key searches, the transport and the typed command families');
     }
 
     #[Test]

@@ -15,7 +15,8 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * exchange, so every reply after would answer another command: the
  * connection is discarded unread, and the caller's command was not sent.
  * Under a key prefix, a key in a reply that lacks the prefix (ADR-015)
- * names a key the client never asked about; the command ran.
+ * names a key the client never asked about; and a typed method reads one
+ * documented shape (ADR-026). In both the command ran.
  *
  * A fault of the dependency or of what the socket carried: the Runtime
  * family (ADR-027); a retry runs on a new socket (ADR-012).
@@ -35,7 +36,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *         $e->diagnostics->command; // 'RESET'
  *     }
  *
- * References: ADR-004; ADR-008; ADR-012; ADR-015; ADR-027; SPEC-001 §4.5, §6.2, §9.1, §9.3, §13.6.
+ * References: ADR-004; ADR-008; ADR-012; ADR-015; ADR-026; ADR-027; SPEC-001 §4.5, §6.2, §8.1, §9.1, §9.3, §13.6.
  *
  * @api
  */
@@ -63,5 +64,10 @@ final class UnexpectedReplyException extends RuntimeFailure implements ExchangeF
     public static function keyOutsideThePrefix(Diagnostics $diagnostics): self
     {
         return new self($diagnostics, 'A key in the reply lacks the key prefix: the reply names a key the client never asked about.');
+    }
+
+    public static function ofAnotherShape(Diagnostics $diagnostics): self
+    {
+        return new self($diagnostics, 'The reply has another shape than the command documents, which the typed method cannot read.');
     }
 }

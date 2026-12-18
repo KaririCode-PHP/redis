@@ -131,7 +131,7 @@ the milestone of §18 that brings each part is in brackets:
 | Namespace | Holds |
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
-| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces [M2–M7] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, ...) [M2–M7] |
 | `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent` [M2]; `ReadPreference` [M3–M4] |
 | `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
@@ -140,7 +140,8 @@ the milestone of §18 that brings each part is in brackets:
 | `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2] |
-| `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
+| `…\Command` | options value objects (`Expiry`, `SetCondition`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
+| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, ...) [M2] |
 | `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
@@ -547,6 +548,14 @@ recovers (ADR-022).
 `Client::execute(Command)` and the typed methods: validate arguments,
 extract keys (§5.3), apply the prefix (§13.6), pick the node (§7, §8.4), send
 within the deadlines (§6.3), decode, and follow redirects and retries (§8.5).
+
+The typed methods (ADR-026) build their command, run it through
+`execute()`, so deadlines, retries and the key prefix apply alike, and read
+the reply with `Core\Command\ReplyShape` as the one shape they document,
+the same in RESP2 and RESP3 (S32): a double RESP2 sends as a string is a
+float, a yes-or-no integer a bool, a missing value null. A reply of another
+shape is RD_4652, `Executed`. Their arguments are checked before sending
+(RD_4760); options with several forms are value objects of `…\Command`.
 
 `execute(Command $command, ?Deadline $deadline = null, Idempotent
 $idempotent = Idempotent::No): mixed` returns the value of the reply

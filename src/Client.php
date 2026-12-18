@@ -6,9 +6,12 @@ namespace KaririCode\Redis;
 
 use Closure;
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Contract\StringCommands;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Catalog\BlockTime;
 use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Command\ReplyShape;
+use KaririCode\Redis\Core\Command\StringMethods;
 use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\StreamTransport;
@@ -31,7 +34,9 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * The client of one Redis or Valkey server (SPEC-001 §7.1, §8.1). It runs
  * any command with `execute()` over one connection, opened by the first
  * call, and returns the reply in the model of ADR-004, a missing value as
- * null and an error as the exception of its code.
+ * null and an error as the exception of its code. The typed commands of
+ * ADR-026 (`StringCommands`, ...) check their arguments before sending and
+ * read one documented shape, the same in RESP2 and RESP3.
  *
  * Every call has one deadline (ADR-009), the configured operation budget or
  * the one the caller passes, and it bounds the connect, the handshake and
@@ -77,8 +82,10 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  *
  * @api
  */
-final readonly class Client
+final readonly class Client implements StringCommands
 {
+    use StringMethods;
+
     /** Pub/Sub, which the subscriber of ADR-018 runs on a connection of its own. */
     private const array PUB_SUB = ['SUBSCRIBE', 'PSUBSCRIBE', 'SSUBSCRIBE', 'UNSUBSCRIBE', 'PUNSUBSCRIBE', 'SUNSUBSCRIBE'];
 
@@ -96,6 +103,8 @@ final readonly class Client
 
     private ?KeyPrefix $prefix;
 
+    private ReplyShape $shape;
+
     /**
      * @param (Closure(): Transport)|null $transports makes the transport of each connection; a StreamTransport by default
      */
@@ -107,6 +116,7 @@ final readonly class Client
         $this->blockTimes = new BlockTime();
         $this->catalog = new CommandCatalog();
         $this->prefix = $config->prefix === '' ? null : new KeyPrefix($config->prefix);
+        $this->shape = new ReplyShape($config->endpoint->label());
     }
 
     /**

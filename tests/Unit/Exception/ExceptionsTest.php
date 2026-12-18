@@ -202,6 +202,16 @@ final class ExceptionsTest extends TestCase
             ConfigurationFailure::class,
             '[RD_4762] "SUBSCRIBE" was not sent: Pub/Sub holds a connection of its own, the subscriber\'s (ADR-018), and execute() shares one.',
         ];
+        $arguments = [
+            'expiry not positive' => [static fn(): Throwable => ArgumentRefusedException::expiryNotPositive(), 'An expiry is a positive number of seconds or milliseconds, or a Unix time after 1970.'],
+            'expiry of another command' => [static fn(): Throwable => ArgumentRefusedException::expiryOfAnotherCommand('SET'), '"SET" was not sent: the expiry belongs to another command, KEEPTTL to SET and PERSIST to GETEX.'],
+            'not finite' => [static fn(): Throwable => ArgumentRefusedException::notFinite('INCRBYFLOAT'), '"INCRBYFLOAT" was not sent: a number is infinite, which the server refuses there.'],
+            'nothing to write' => [static fn(): Throwable => ArgumentRefusedException::nothingToWrite('MSET'), '"MSET" was not sent: it takes at least one key and value.'],
+            'negative offset' => [static fn(): Throwable => ArgumentRefusedException::negativeOffset('SETRANGE'), '"SETRANGE" was not sent: an offset into a string is 0 or more.'],
+        ];
+        foreach ($arguments as $name => [$build, $text]) {
+            yield 'argument: ' . $name => [$build, RedisCode::ArgumentInvalid, ConfigurationFailure::class, '[RD_4760] ' . $text];
+        }
         yield 'a command that changes the connection' => [
             static fn(): Throwable => CommandNotAllowedException::changesTheConnection('SELECT'),
             RedisCode::CommandNotAllowed,
@@ -284,6 +294,7 @@ final class ExceptionsTest extends TestCase
             'stale reply to RESET' => [static fn(): Throwable => UnexpectedReplyException::toReset($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'A reused connection answered RESET with another reply: it still held bytes of an earlier exchange, so it is discarded unread.'],
             'HELLO out of step' => [static fn(): Throwable => UnexpectedReplyException::toHello($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'The server answered HELLO 3 with neither its map nor an error: the connection is out of step with its replies, so it is discarded unread.'],
             'key outside the prefix' => [static fn(): Throwable => UnexpectedReplyException::keyOutsideThePrefix($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'A key in the reply lacks the key prefix: the reply names a key the client never asked about.'],
+            'another shape' => [static fn(): Throwable => UnexpectedReplyException::ofAnotherShape($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'The reply has another shape than the command documents, which the typed method cannot read.'],
         ];
         foreach ($exchange as $name => [$build, $code, $family, $text]) {
             yield 'exchange: ' . $name => [$build, $code, $family, '[RD_' . $code->value . '] ' . $text];
@@ -339,6 +350,7 @@ final class ExceptionsTest extends TestCase
             UnexpectedReplyException::toReset($diagnostics)->diagnostics,
             UnexpectedReplyException::toHello($diagnostics)->diagnostics,
             UnexpectedReplyException::keyOutsideThePrefix($diagnostics)->diagnostics,
+            UnexpectedReplyException::ofAnotherShape($diagnostics)->diagnostics,
             ServerErrorException::byServer($diagnostics)->diagnostics,
             CommandRejectedException::byServer($diagnostics)->diagnostics,
             WrongTypeException::byServer($diagnostics)->diagnostics,
