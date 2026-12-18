@@ -132,12 +132,12 @@ the milestone of §18 that brings each part is in brackets:
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
 | `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution` [M2]; `ReadPreference` [M3–M4] |
-| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `ServerInfo`, `Diagnostics`, results [M2–M6] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault` [M2]; `ReadPreference` [M3–M4] |
+| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
-| `…\Core\Connection` | `Connection`, `Handshake`, `Deadline`, `Lifecycle`, `StreamTransport`, `RecordedTransport` [M2] |
+| `…\Core\Connection` | `Connection`, `Handshake`, `Lifecycle`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
 | `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
@@ -369,16 +369,40 @@ port, TLS settings, username, database, protocol and client name.
 All are monotonic (`hrtime()`); per-call overrides are allowed. A blocking
 command with block time 0 requires `Deadline::none()` explicitly.
 
-`Core\Connection\Deadline` is an absolute instant: `Deadline::in($ms)` starts
+`ValueObject\Deadline` is an absolute instant: `Deadline::in($ms)` starts
 a budget of 0 to 10^12 ms now (RD_4603 outside that range), and its queries
 take a reading of `hrtime(true)`, so they are pure. What is left is rounded
-up to the microsecond, so only a deadline that has passed has nothing left;
-`earliest()` picks the one that ends first, which is how a read budget is
-capped by the operation's. A failure names the budget that ran out: the
+up to the whole millisecond, the unit PHP waits on a socket in, so a wait
+never ends before its deadline and only a deadline that has passed has
+nothing left; `earliest()` picks the one that ends first, which is how a
+read budget is capped by the operation's. A failure names the budget that ran out: the
 connect or read budget (RD_4622, RD_4624, RD_4625), or the operation's
 (RD_4629) when it was the earlier one.
 
-### 6.4 Health
+### 6.4 Transport
+
+`Contract\Transport` is the only port that moves bytes (ADR-003): `open()`
+within the connect deadline, `send()` and `receive()` within theirs, and
+`close()`. It returns a failure as an `IoFailure`, the `IoFault` with the
+system's words, instead of throwing, so a recorded script states a failure
+as plainly as bytes, and the connection builds the exception with the phase
+and the budget only it knows.
+
+- `StreamTransport` is the blocking implementation: TCP with `TCP_NODELAY`,
+  Unix sockets, and TLS negotiated on the TCP socket, non-blocking under
+  `stream_select()`, so the handshake spends what is left of the connect
+  budget and never a second one. A write and a read set the socket's
+  timeout to what is left first. PHP's warnings are caught while each step
+  runs and become the failure's words; none reaches the application's error
+  handler. A connect that fails once the deadline has passed is `TimedOut`,
+  one PHP cannot resolve is `Unresolved`, any other is `Refused` (a missing
+  socket path included). PHP reports a reset seen while reading as an end
+  of file, so a read reports `Closed` for both; a write reports `Reset`.
+- `RecordedTransport` replays a script: each read returns the next step,
+  bytes or a failure, and an exhausted script times out; opens and a write
+  failure after a number of bytes are scripted too.
+
+### 6.5 Health
 
 An idle connection (default 30 s since its last reply) is pinged in the same
 round trip as its next command; a failed `PING` replaces the connection
@@ -858,8 +882,10 @@ servers, **F** failover (a server is killed or reconfigured during the test).
   name it in their docblock (`Scenario S33.`), and the conformance suite
   fails when a delivered scenario has none (M1: S07, S33).
 - The integration suite runs against the servers `REDIS_ENDPOINT` and
-  `VALKEY_ENDPOINT` name; CI builds the pinned tags of Redis and Valkey from
-  source, with the commit checked. Skips are reported by name, and the
+  `VALKEY_ENDPOINT` name, and the TLS port `REDIS_TLS_ENDPOINT` names, whose
+  certificate authority `REDIS_TLS_CA` names (`tools/tls/certificates.sh`);
+  CI builds the pinned tags of Redis, with TLS, and Valkey from source, with
+  the commit checked. Skips are reported by name, and the
   catalog comparison runs only on the exact versions the catalog describes.
 - Mutation score ≥ 80% (Infection), coverage ≥ 90% for `Core`, ≥ 80% overall.
 - Instruction-count gate for parser, encoder, slot calculation and a
@@ -900,4 +926,10 @@ The README's *Limits* section mirrors this list for each release:
 - smart client handoffs not enabled until their wire format is published;
 - module commands are routed only when `COMMAND INFO` describes them or the
   caller marks the keys;
-- profile values marked "to verify" in §10.5 are defaults, not guarantees.
+- profile values marked "to verify" in §10.5 are defaults, not guarantees;
+- a name lookup runs in the system resolver, whose own timeouts apply: the
+  connect budget counts its time but cannot cut it short;
+- a process created by `fork()` that inherits a TLS connection sends the TLS
+  close alert on the shared socket when PHP frees it, which ends the
+  parent's session: the parent's next exchange fails and is retried by the
+  rules of §8.5, so connect after forking.

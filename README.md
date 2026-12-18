@@ -203,8 +203,15 @@ that part is not empty.
 
 ## Limits
 
-- No connection, transport, router or client yet: those are milestones M2
-  to M7 (SPEC-001 §18). Until M2, the package cannot talk to a server.
+- No client yet: the connection, the router and the typed commands are
+  milestones M2 to M7 (SPEC-001 §18). M2 has delivered the configuration,
+  the state machine, the deadlines and the transport so far, so the package
+  cannot run a command yet.
+- A name lookup runs in the system resolver, whose own timeouts apply: the
+  connect budget counts its time but cannot cut it short.
+- A process created by `fork()` that inherits a TLS connection sends the TLS
+  close alert on the shared socket when PHP frees it, which ends the
+  parent's session: connect after forking (SPEC-001 §19).
 - The catalog describes the pinned versions. A command a newer server adds
   is unknown until the table is regenerated; a module command is unknown
   too, and its keys must be marked with `Key` (ADR-006).

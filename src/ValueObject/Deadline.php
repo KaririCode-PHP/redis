@@ -2,7 +2,7 @@
 
 declare(strict_types=1);
 
-namespace KaririCode\Redis\Core\Connection;
+namespace KaririCode\Redis\ValueObject;
 
 use KaririCode\Redis\Exception\InvalidOptionException;
 
@@ -15,7 +15,10 @@ use KaririCode\Redis\Exception\InvalidOptionException;
  * requires explicitly.
  *
  * The queries take a reading of `hrtime(true)` instead of reading the clock
- * themselves, so they are pure and a test passes the instant it wants.
+ * themselves, so they are pure and a test passes the instant it wants. What
+ * is left comes in whole milliseconds, rounded up: PHP waits on a socket in
+ * milliseconds and drops the rest, so a wait for what is left never ends
+ * before the deadline, and only a deadline that has passed has nothing left.
  *
  * Preconditions: a budget is a whole number of milliseconds from 0 to
  * 10^12, about 31 years, so that the instant fits an integer; `$now` is a
@@ -28,13 +31,14 @@ use KaririCode\Redis\Exception\InvalidOptionException;
  *
  * Example:
  * ```php
- * use KaririCode\Redis\Core\Connection\Deadline;
+ * use KaririCode\Redis\ValueObject\Deadline;
  *
  * $read = Deadline::startingAt(start: 0, milliseconds: 2_000);
- * assert($read->remainingMicroseconds(1_500_000_000) === 500_000);
+ * assert($read->remainingMilliseconds(1_500_000_000) === 500);
+ * assert($read->remainingMilliseconds(1_999_999_999) === 1);
  * assert($read->hasPassed(2_000_000_000));
  * assert($read->elapsedMs(2_000_000_000) === 2_000);
- * assert(Deadline::none()->remainingMicroseconds(hrtime(true)) === null);
+ * assert(Deadline::none()->remainingMilliseconds(hrtime(true)) === null);
  * ```
  *
  * References: ADR-009; SPEC-001 §6.3; KaririCode Spec §4 (durations use
@@ -47,8 +51,6 @@ final readonly class Deadline
     private const int MAXIMUM_MS = 1_000_000_000_000;
 
     private const int NANOSECONDS_PER_MILLISECOND = 1_000_000;
-
-    private const int NANOSECONDS_PER_MICROSECOND = 1_000;
 
     /**
      * @param int $start the reading of hrtime(true), in nanoseconds, when the budget started
@@ -103,10 +105,10 @@ final readonly class Deadline
     }
 
     /**
-     * Microseconds left at $now, rounded up so that only a deadline that has
-     * passed has 0 left; null when there is no deadline.
+     * Whole milliseconds left at $now, rounded up, so that only a deadline
+     * that has passed has 0 left; null when there is no deadline.
      */
-    public function remainingMicroseconds(int $now): ?int
+    public function remainingMilliseconds(int $now): ?int
     {
         if ($this->end === null) {
             return null;
@@ -117,7 +119,7 @@ final readonly class Deadline
             return 0;
         }
 
-        return intdiv($left - 1, self::NANOSECONDS_PER_MICROSECOND) + 1;
+        return intdiv($left - 1, self::NANOSECONDS_PER_MILLISECOND) + 1;
     }
 
     /** Whole milliseconds from the start of the budget to $now; 0 for a reading before it. */

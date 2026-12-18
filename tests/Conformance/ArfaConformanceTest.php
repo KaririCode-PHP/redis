@@ -59,11 +59,18 @@ final class ArfaConformanceTest extends TestCase
     /**
      * Spec 4.6.2 §12: values and services keep no mutable state, except the
      * parser, which holds the unread bytes of the one connection that owns
-     * it, its open aggregates (ADR-005, ADR-008), and the catalog's memo of
-     * specifications, built deterministically from constants (ADR-006).
+     * it, its open aggregates (ADR-005, ADR-008), the catalog's memo of
+     * specifications, built deterministically from constants (ADR-006), and
+     * the transports: the socket a stream transport owns, and the script and
+     * the bytes written of a recorded one (ADR-003).
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$incoming',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$open',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$opens',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$written',
+        'KaririCode\Redis\Core\Connection\StreamTransport::$socket',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$items',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$remaining',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$text',
@@ -83,8 +90,8 @@ final class ArfaConformanceTest extends TestCase
 
     /** The enums no external contract reads. */
     private const array PURE_ENUMS = [
-        'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/FrameKind.php', 'Enum/ParseSignal.php',
-        'Enum/Phase.php', 'Enum/Protocol.php',
+        'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/FrameKind.php', 'Enum/IoFault.php',
+        'Enum/ParseSignal.php', 'Enum/Phase.php', 'Enum/Protocol.php',
     ];
 
     /** Spec 4.6.2 §17: the comment criteria C2 to C5 every type documents. */
@@ -176,7 +183,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(26, $values);
+        self::assertSame(28, $values);
     }
 
     #[Test]
@@ -359,7 +366,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(2, $checked);
+        self::assertSame(3, $checked);
     }
 
     #[Test]

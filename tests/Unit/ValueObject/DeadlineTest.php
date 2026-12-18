@@ -2,9 +2,9 @@
 
 declare(strict_types=1);
 
-namespace KaririCode\Redis\Tests\Unit\Core\Connection;
+namespace KaririCode\Redis\Tests\Unit\ValueObject;
 
-use KaririCode\Redis\Core\Connection\Deadline;
+use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -22,15 +22,15 @@ final class DeadlineTest extends TestCase
 {
     #[Test]
     #[TestWith([0, 2_000])]
-    #[TestWith([1_000_000, 1_000])]
-    #[TestWith([1_998_999, 2], 'a microsecond and one nanosecond left')]
-    #[TestWith([1_999_000, 1], 'exactly a microsecond left')]
-    #[TestWith([1_999_999, 1], 'a nanosecond left')]
-    #[TestWith([2_000_000, 0], 'the instant itself')]
-    #[TestWith([9_000_000, 0], 'long past')]
-    public function leavesTheMicrosecondsUpToTheInstantRoundedUp(int $now, int $left): void
+    #[TestWith([1_000_000_000, 1_000])]
+    #[TestWith([1_998_999_999, 2], 'a millisecond and one nanosecond left')]
+    #[TestWith([1_999_000_000, 1], 'exactly a millisecond left')]
+    #[TestWith([1_999_999_999, 1], 'a nanosecond left')]
+    #[TestWith([2_000_000_000, 0], 'the instant itself')]
+    #[TestWith([9_000_000_000, 0], 'long past')]
+    public function leavesTheMillisecondsUpToTheInstantRoundedUp(int $now, int $left): void
     {
-        self::assertSame($left, Deadline::startingAt(start: 0, milliseconds: 2)->remainingMicroseconds($now));
+        self::assertSame($left, Deadline::startingAt(start: 0, milliseconds: 2_000)->remainingMilliseconds($now));
     }
 
     #[Test]
@@ -88,8 +88,8 @@ final class DeadlineTest extends TestCase
         self::assertSame(5, $deadline->limitMs);
         self::assertFalse($deadline->hasPassed($before + 4_999_999));
         self::assertTrue($deadline->hasPassed($after + 5_000_000));
-        self::assertGreaterThanOrEqual(5_000, $deadline->remainingMicroseconds($before));
-        self::assertLessThanOrEqual(5_000 + intdiv($after - $before, 1_000) + 1, $deadline->remainingMicroseconds($before));
+        self::assertGreaterThanOrEqual(5, $deadline->remainingMilliseconds($before));
+        self::assertLessThanOrEqual(5 + intdiv($after - $before, 1_000_000) + 1, $deadline->remainingMilliseconds($before));
     }
 
     #[Test]
@@ -101,7 +101,7 @@ final class DeadlineTest extends TestCase
 
         self::assertTrue($none->isNone());
         self::assertNull($none->limitMs);
-        self::assertNull($none->remainingMicroseconds($after));
+        self::assertNull($none->remainingMilliseconds($after));
         self::assertFalse($none->hasPassed(PHP_INT_MAX));
         self::assertGreaterThanOrEqual(3, $none->elapsedMs($after + 3_000_000));
         self::assertLessThanOrEqual(3 + intdiv($after - $before, 1_000_000) + 1, $none->elapsedMs($after + 3_000_000));

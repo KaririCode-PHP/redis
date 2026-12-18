@@ -79,8 +79,19 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     and each reply read is one event, so a reply cannot be read for the
     wrong command, and a transition the table does not list is
     `IllegalConnectionStateException` (RD_4628, Configuration).
-  - `Core\Connection\Deadline`, an absolute instant on `hrtime()` for the
+  - `ValueObject\Deadline`, an absolute instant on `hrtime()` for the
     connect, read and operation budgets of ADR-009, with `Deadline::none()`
     for a block time of 0; `ValueObject\Diagnostics`, the record of
     SPEC-001 §9.3, with the system's words for an I/O failure; and the enums
     `ConnectionState`, `ConnectionEvent`, `Phase` and `Execution`.
+  - `Contract\Transport`, the only port that moves bytes, which reports a
+    failure as a `ValueObject\IoFailure` instead of throwing.
+    `Core\Connection\StreamTransport` implements it over PHP streams: TCP
+    with `TCP_NODELAY`, Unix sockets, and TLS negotiated within what is left
+    of the connect budget; every write and read waits only until its
+    deadline, and PHP's warnings become the failure's words instead of
+    reaching the application's handler. `Core\Connection\RecordedTransport`
+    replays scripted traffic for tests (ADR-003).
+- The integration suite also runs against a TLS port: CI builds Redis with
+  TLS and `tools/tls/certificates.sh` writes a throwaway certificate
+  authority for it.
