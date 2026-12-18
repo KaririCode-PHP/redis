@@ -55,6 +55,7 @@ use KaririCode\Redis\Exception\ServerOutOfMemoryException;
 use KaririCode\Redis\Exception\TlsHandshakeFailedException;
 use KaririCode\Redis\Exception\TransactionDiscardedException;
 use KaririCode\Redis\Exception\TryAgainException;
+use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\Exception\WriteTimedOutException;
 use KaririCode\Redis\Exception\WrongCredentialsException;
 use KaririCode\Redis\Exception\WrongTypeException;
@@ -97,6 +98,7 @@ final class ConnectionTest extends TestCase
         self::assertSame(self::handshake() . self::bytes(...$commands), $transport->written);
         self::assertSame(ConnectionState::Ready, $connection->state());
         self::assertTrue($transport->isOpen());
+        self::assertSame([null], $transport->reuseKeys, 'a socket of its own, which no other request reuses');
     }
 
     #[Test]
@@ -256,9 +258,9 @@ final class ConnectionTest extends TestCase
             public function __construct(private readonly RecordedTransport $recorded) {}
 
             #[\Override]
-            public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline): ?IoFailure
+            public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline, ?string $reuseKey = null): ?IoFailure
             {
-                return $this->recorded->open($endpoint, $tls, $deadline);
+                return $this->recorded->open($endpoint, $tls, $deadline, $reuseKey);
             }
 
             /** Takes three bytes at most per write, as a busy socket may. */
@@ -635,6 +637,216 @@ final class ConnectionTest extends TestCase
         }, $class);
 
         self::assertSame([2, true], [self::diagnostics($failure)->attempt, self::diagnostics($failure)->idempotent]);
+    }
+
+    /**
+     * Scenario S06: a persistent socket may be one an earlier request used,
+     * so its handshake starts with RESET, in the same round trip, and asks
+     * the transport for the socket of the configuration's key and process.
+     */
+    #[Test]
+    public function startsAPersistentSocketsHandshakeWithResetUnderItsKey(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $transport = new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE, "+PONG\r\n"]);
+        $connection = new Connection($config, static fn(): RecordedTransport => $transport, static fn(): int => 4_242);
+
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value);
+        self::assertSame(self::bytes(...(new Handshake($config))->commands()) . self::bytes(Command::of('PING')), $transport->written, 'one round trip');
+        self::assertStringStartsWith("*1\r\n$5\r\nRESET\r\n*2\r\n$5\r\nHELLO\r\n$1\r\n3\r\n", $transport->written, 'RESET first, then HELLO');
+        self::assertSame(['kariricode-redis-' . $config->reuseKey() . '-4242'], $transport->reuseKeys);
+        self::assertSame('8.12.2', $connection->server()?->version, 'HELLO is read after RESET');
+        self::assertTrue($transport->isOpen(), 'kept for the next exchange');
+
+        $nameless = new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE]);
+        new Connection($config, static fn(): RecordedTransport => $nameless, static fn(): false => false)->open(Deadline::in(5_000));
+        self::assertSame(['kariricode-redis-' . $config->reuseKey() . '-0'], $nameless->reuseKeys, 'a process ID PHP could not read');
+    }
+
+    /**
+     * After RESET, each reply of the handshake is read for its own command:
+     * the errors an old server gives `CLIENT SETINFO` are still ignored, and
+     * wrong credentials still name `HELLO`.
+     */
+    #[Test]
+    public function readsEachReplyAfterResetForItsOwnCommand(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), credentials: new Credentials('app', 'wrong'), persistent: true);
+        $unknown = "-ERR unknown subcommand 'SETINFO'. Try CLIENT HELP.\r\n";
+        $old = new Connection($config, static fn(): RecordedTransport => new RecordedTransport(incoming: ["+RESET\r\n%1\r\n+proto\r\n:3\r\n" . $unknown . $unknown]));
+
+        $old->open(Deadline::in(5_000));
+        self::assertSame(ConnectionState::Ready, $old->state());
+
+        $refused = new Connection($config, static fn(): RecordedTransport => new RecordedTransport(incoming: ["+RESET\r\n-WRONGPASS invalid username-password pair or user is disabled.\r\n+OK\r\n+OK\r\n"]));
+        $failure = self::failure(static fn() => $refused->open(Deadline::in(5_000)), WrongCredentialsException::class);
+        self::assertDiagnostics($failure, Phase::Handshake, Execution::Rejected, 'HELLO', null);
+    }
+
+    /** Scenario S06: a reused socket that answers RESET with anything else held bytes of an earlier exchange; it is discarded unread. */
+    #[Test]
+    public function discardsAReusedSocketThatAnswersResetWithAnotherReply(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $transport = new RecordedTransport(incoming: ["+OK\r\n+RESET\r\n" . self::HANDSHAKE]);
+        $connection = new Connection($config, static fn(): RecordedTransport => $transport);
+
+        $failure = self::failure(static fn() => $connection->exchange([Command::of('GET', 'k')], Deadline::in(5_000)), UnexpectedReplyException::class);
+
+        self::assertDiagnostics($failure, Phase::Handshake, Execution::NotSent, 'RESET', null);
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        self::assertFalse($transport->isOpen());
+        self::assertStringNotContainsString(self::bytes(Command::of('GET', 'k')), $transport->written, 'the command was never sent');
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function refusalsOfReset(): iterable
+    {
+        yield 'Redis 7.0 and later' => ["-ERR unknown command 'RESET', with args beginning with: \r\n"];
+        yield 'before, in backticks' => ["-ERR unknown command `RESET`, with args beginning with: \r\n"];
+    }
+
+    /** A server before 6.2 does not know RESET: its socket closes after each exchange and is never reused (ADR-008). */
+    #[Test]
+    #[DataProvider('refusalsOfReset')]
+    public function closesTheSocketOfAServerThatCannotResetAfterEachExchange(string $refusal): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $transport = new RecordedTransport(incoming: [$refusal . self::HANDSHAKE, "+PONG\r\n", $refusal . self::HANDSHAKE, "+PONG\r\n"]);
+        $connection = new Connection($config, static fn(): RecordedTransport => $transport);
+
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value);
+        self::assertFalse($transport->isOpen(), 'closed after the exchange');
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value, 'a new socket for the next');
+        self::assertCount(2, $transport->reuseKeys);
+    }
+
+    #[Test]
+    public function refusesAnotherErrorToResetAsBytesOfAnEarlierExchange(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $transport = new RecordedTransport(incoming: ["-ERR unknown command 'FLUSHEVERYTHING', with args beginning with: \r\n+RESET\r\n" . self::HANDSHAKE]);
+        $connection = new Connection($config, static fn(): RecordedTransport => $transport);
+
+        self::failure(static fn() => $connection->exchange([Command::of('PING')], Deadline::in(5_000)), UnexpectedReplyException::class);
+        self::assertFalse($transport->isOpen());
+    }
+
+    #[Test]
+    public function refusesAHelloReplyThatIsNeitherItsMapNorAnError(): void
+    {
+        $transport = new RecordedTransport(incoming: ["+OK\r\n+OK\r\n+OK\r\n"]);
+        $connection = self::connection($transport);
+
+        $failure = self::failure(static fn() => $connection->exchange([Command::of('PING')], Deadline::in(5_000)), UnexpectedReplyException::class);
+
+        self::assertDiagnostics($failure, Phase::Handshake, Execution::NotSent, 'HELLO', null);
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        self::assertFalse($transport->isOpen());
+    }
+
+    /**
+     * An exchange that something outside the connection broke off (here a
+     * listener that throws) leaves a reply due: the next exchange closes the
+     * socket instead of reading it as its own.
+     */
+    #[Test]
+    public function discardsAnExchangeThatSomethingOutsideBrokeOff(): void
+    {
+        $push = ">2\r\n+message\r\n+news\r\n";
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE . $push . "+LATE\r\n", self::HANDSHAKE, "+PONG\r\n"]);
+        $connection = self::connection($transport, static function (Frame $frame): void {
+            throw new \RuntimeException('the listener failed');
+        });
+
+        try {
+            $connection->exchange([Command::of('PING')], Deadline::in(5_000));
+            self::fail('the listener did not throw');
+        } catch (\RuntimeException) {
+            self::assertSame(ConnectionState::Busy, $connection->state(), 'a reply is still due');
+        }
+
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value, 'never the late reply');
+        self::assertSame(2, substr_count($transport->written, 'HELLO'), 'on a new socket');
+    }
+
+    /**
+     * The shutdown function of a persistent connection holds it during an
+     * exchange, so a fatal error cannot free it with a reply due, and lets
+     * it go after, so an idle one is never kept alive (ADR-008).
+     */
+    #[Test]
+    public function holdsAPersistentConnectionForTheShutdownOnlyWhileAnExchangeIsUnderWay(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $idle = new Connection($config, static fn(): RecordedTransport => new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE, "+PONG\r\n"]));
+        $idle->exchange([Command::of('PING')], Deadline::in(5_000));
+        $released = \WeakReference::create($idle);
+        unset($idle);
+        gc_collect_cycles();
+
+        self::assertNull($released->get(), 'an idle connection is not kept alive');
+
+        $listener = static function (Frame $frame): void {
+            throw new \RuntimeException('the listener failed');
+        };
+        $busy = new Connection($config, static fn(): RecordedTransport => new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE . ">2\r\n+message\r\n+news\r\n"]), pushes: $listener);
+        try {
+            $busy->exchange([Command::of('PING')], Deadline::in(5_000));
+        } catch (\RuntimeException) {
+        }
+        $held = \WeakReference::create($busy);
+        unset($busy);
+        gc_collect_cycles();
+
+        self::assertNotNull($held->get(), 'held for the shutdown function, which closes its socket');
+        $held->get()->closeUnlessIdle();
+
+        $own = new Connection(new ClientConfig(Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => new RecordedTransport(incoming: [self::HANDSHAKE . ">2\r\n+message\r\n+news\r\n"]), pushes: $listener);
+        try {
+            $own->exchange([Command::of('PING')], Deadline::in(5_000));
+        } catch (\RuntimeException) {
+        }
+        $freed = \WeakReference::create($own);
+        unset($own);
+        gc_collect_cycles();
+
+        self::assertNull($freed->get(), 'a socket of its own closes with the connection');
+    }
+
+    #[Test]
+    public function closesOnlyASocketThatIsNotIdleAndOnlyInItsOwnProcess(): void
+    {
+        $pid = 7;
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n"]);
+        $connection = new Connection(new ClientConfig(Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport, static function () use (&$pid): int {
+            return $pid;
+        });
+        $connection->exchange([Command::of('PING')], Deadline::in(5_000));
+
+        $connection->closeUnlessIdle();
+        self::assertTrue($transport->isOpen(), 'idle');
+
+        $broken = new RecordedTransport(incoming: [self::HANDSHAKE . ">2\r\n+message\r\n+news\r\n"]);
+        $busy = new Connection(new ClientConfig(Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $broken, static function () use (&$pid): int {
+            return $pid;
+        }, static function (Frame $frame): void {
+            throw new \RuntimeException('the listener failed');
+        });
+        try {
+            $busy->exchange([Command::of('PING')], Deadline::in(5_000));
+        } catch (\RuntimeException) {
+        }
+
+        $pid = 8;
+        $busy->closeUnlessIdle();
+        self::assertTrue($broken->isOpen(), 'a child of fork() lets the parent\'s socket be');
+
+        $pid = 7;
+        $busy->closeUnlessIdle();
+        self::assertFalse($broken->isOpen());
+        self::assertSame(ConnectionState::Closed, $busy->state());
     }
 
     #[Test]

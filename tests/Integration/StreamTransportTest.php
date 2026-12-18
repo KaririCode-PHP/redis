@@ -28,6 +28,8 @@ final class StreamTransportTest extends ServerTestCase
 {
     private const string PING = "*1\r\n$4\r\nPING\r\n";
 
+    private const string CLIENT_ID = "*2\r\n$6\r\nCLIENT\r\n$2\r\nID\r\n";
+
     /** `DEBUG SLEEP 0.1`: the server answers after 100 ms (the test servers allow DEBUG from 127.0.0.1). */
     private const string SLEEP = "*3\r\n$5\r\nDEBUG\r\n$5\r\nSLEEP\r\n$3\r\n0.1\r\n";
 
@@ -333,6 +335,112 @@ final class StreamTransportTest extends ServerTestCase
         $this->transport->close();
         fclose($first);
         $server->close();
+    }
+
+    /**
+     * A reuse key finds the process's persistent socket of that key (SPEC-001
+     * §6.2): the same connection for every transport that asks for it, kept
+     * when a transport goes away, until `close()` ends it.
+     */
+    #[Test]
+    public function keepsAPersistentSocketForItsKeyUntilItIsClosed(): void
+    {
+        $endpoint = self::endpoint(ServerFamily::Redis);
+        // a key that starts with digits, which the path keeps away from the port
+        $key = '1' . bin2hex(random_bytes(6));
+        self::assertNull($this->transport->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key));
+        $id = $this->clientId();
+
+        $this->transport = new StreamTransport();
+        self::assertNull($this->transport->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key));
+        self::assertSame($id, $this->clientId(), 'the transport went away, the socket stayed');
+
+        $other = new StreamTransport();
+        self::assertNull($other->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key . '-other'));
+        self::assertSame(strlen(self::CLIENT_ID), $other->send(self::CLIENT_ID, Deadline::in(1_000)));
+        self::assertNotSame(':' . $id . "\r\n", $other->receive(Deadline::in(1_000)), 'another key, another socket');
+        $other->close();
+
+        $sharing = new StreamTransport();
+        self::assertNull($sharing->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key));
+        $this->transport->close();
+        self::assertEquals(new IoFailure(fault: IoFault::Closed), $sharing->send(self::PING, Deadline::in(100)), 'closed by another holder of the key');
+        self::assertEquals(new IoFailure(fault: IoFault::Closed), $sharing->receive(Deadline::in(100)));
+        $sharing->close();
+
+        self::assertNull($this->transport->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key));
+        self::assertNotSame($id, $this->clientId(), 'close() ended it: a new socket');
+        $this->transport->close();
+    }
+
+    #[Test]
+    public function reusesAPersistentTlsSocketWithoutASecondHandshake(): void
+    {
+        [$endpoint, $authority] = self::tlsEndpoint();
+        $tls = new TlsOptions(enabled: true, caFile: $authority);
+        $key = 'kariricode-redis-test-' . bin2hex(random_bytes(6));
+        self::assertNull($this->transport->open($endpoint, $tls, Deadline::in(2_000), $key));
+        $id = $this->clientId();
+
+        $this->transport = new StreamTransport();
+        self::assertNull($this->transport->open($endpoint, $tls, Deadline::in(2_000), $key));
+
+        self::assertSame($id, $this->clientId(), 'the same TLS session');
+        $this->transport->close();
+    }
+
+    /** PHP keys a persistent Unix socket by its path and a port the path ignores, so each key has its own. */
+    #[Test]
+    public function keepsAPersistentUnixSocketForItsKey(): void
+    {
+        $path = '/tmp/kariricode-redis-' . bin2hex(random_bytes(6)) . '.sock';
+        $server = stream_socket_server('unix://' . $path);
+        self::assertIsResource($server);
+        $endpoint = Endpoint::unix($path);
+        $key = 'kariricode-redis-test-' . bin2hex(random_bytes(6));
+
+        try {
+            self::assertNull($this->transport->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key));
+            $peer = stream_socket_accept($server, 1);
+            self::assertIsResource($peer, 'kept open, or PHP would find the socket dead and open another');
+
+            $this->transport = new StreamTransport();
+            self::assertNull($this->transport->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key));
+            self::assertSame(0, self::pending($server), 'the same socket: no second connection');
+
+            $other = new StreamTransport();
+            self::assertNull($other->open($endpoint, new TlsOptions(), Deadline::in(1_000), $key . '-other'));
+            self::assertSame(1, self::pending($server), 'another key, another socket');
+            $other->close();
+            $this->transport->close();
+            fclose($peer);
+        } finally {
+            fclose($server);
+            unlink($path);
+        }
+    }
+
+    /** The ID the server gave the connection the transport holds. */
+    private function clientId(): int
+    {
+        $reply = $this->exchange(self::CLIENT_ID, Deadline::in(1_000));
+        self::assertMatchesRegularExpression('/\A:\d+\r\n\z/', $reply);
+
+        return (int) substr($reply, 1);
+    }
+
+    /**
+     * The connections waiting on $server within 100 ms.
+     *
+     * @param resource $server
+     */
+    private static function pending(mixed $server): int
+    {
+        $read = [$server];
+        $write = null;
+        $except = null;
+
+        return (int) stream_select($read, $write, $except, 0, 100_000);
     }
 
     /** Sends $bytes and reads until a complete line arrives. */

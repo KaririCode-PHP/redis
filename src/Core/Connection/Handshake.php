@@ -16,7 +16,10 @@ use KaririCode\Redis\ValueObject\Reply\ErrorReply;
  * and version, and `SELECT` when the database is not 0, all in one
  * pipeline; and the RESP2 plan, for a server that cannot switch or a
  * configuration that pins RESP2: `AUTH`, `CLIENT SETNAME`, then the same.
- * It only plans and reads replies; the connection exchanges them.
+ * A persistent socket may be one an earlier request used, so its round trip
+ * starts with `RESET`, which returns the socket to the state of a new one
+ * (SPEC-001 §6.2). It only plans and reads replies; the connection
+ * exchanges them.
  *
  * Preconditions: none; the configuration was checked when it was built.
  *
@@ -35,8 +38,8 @@ use KaririCode\Redis\ValueObject\Reply\ErrorReply;
  * assert($names === ['HELLO 3 SETNAME', 'CLIENT SETINFO LIB-NAME', 'CLIENT SETINFO LIB-VER', 'SELECT 2']);
  * ```
  *
- * References: redis.io "HELLO", "CLIENT SETINFO", "AUTH"; ADR-004; ADR-008;
- * ADR-016; SPEC-001 §4.5.
+ * References: redis.io "HELLO", "CLIENT SETINFO", "AUTH", "RESET"; ADR-004;
+ * ADR-008; ADR-016; SPEC-001 §4.5, §6.2.
  *
  * @internal
  */
@@ -58,6 +61,12 @@ final readonly class Handshake
         return $this->config->protocol !== Protocol::Resp2;
     }
 
+    /** True when the first round trip starts with `RESET`: the socket persists across requests. */
+    public function resets(): bool
+    {
+        return $this->config->persistent;
+    }
+
     /**
      * The commands of the first round trip.
      *
@@ -65,7 +74,21 @@ final readonly class Handshake
      */
     public function commands(): array
     {
-        return $this->asksForResp3() ? [$this->hello(), ...$this->identity()] : $this->resp2();
+        $plan = $this->asksForResp3() ? [$this->hello(), ...$this->identity()] : $this->resp2();
+
+        return $this->resets() ? [Command::of('RESET'), ...$plan] : $plan;
+    }
+
+    /**
+     * True when the reply to `RESET` means the server does not know the
+     * command (before 6.2): an unknown-command error that names `RESET`,
+     * in the quotes of 7.0 and later or the backticks before.
+     */
+    public function cannotReset(Frame $reset): bool
+    {
+        return $reset->value instanceof ErrorReply
+            && $reset->value->is('ERR')
+            && preg_match('/\AERR unknown command [\'`]reset[\'`]/i', $reset->value->message) === 1;
     }
 
     /**

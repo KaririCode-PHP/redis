@@ -15,6 +15,7 @@ use KaririCode\Redis\ValueObject\Frame;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -51,6 +52,39 @@ final class HandshakeTest extends TestCase
             ['CLIENT', 'SETINFO', 'LIB-VER', Handshake::LIBRARY_VERSION],
             ['SELECT', '2'],
         ], self::words($plan->commands()));
+    }
+
+    /** Scenario S06: a persistent socket may be one an earlier request used, so RESET goes first, in the same round trip. */
+    #[Test]
+    public function resetsAPersistentSocketFirstInTheSameRoundTrip(): void
+    {
+        $persistent = new Handshake(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true, protocol: Protocol::Resp2));
+
+        self::assertTrue($persistent->resets());
+        self::assertSame([['RESET'], ['CLIENT', 'SETINFO', 'LIB-NAME', 'kariricode-redis'], ['CLIENT', 'SETINFO', 'LIB-VER', Handshake::LIBRARY_VERSION]], self::words($persistent->commands()));
+        self::assertSame(['RESET', 'HELLO'], array_map(static fn(Command $command): string => $command->name, array_slice((new Handshake(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true)))->commands(), 0, 2)));
+        self::assertFalse((new Handshake(self::config()))->resets());
+    }
+
+    /** @return iterable<string, array{string, bool}> */
+    public static function repliesToReset(): iterable
+    {
+        yield 'Redis 7.0 and later' => ["ERR unknown command 'RESET', with args beginning with: ", true];
+        yield 'before, in backticks' => ['ERR unknown command `RESET`, with args beginning with: ', true];
+        yield 'in lower case' => ["ERR unknown command 'reset', with args beginning with: ", true];
+        yield 'another unknown command' => ["ERR unknown command 'RESETALL', with args beginning with: ", false];
+        yield 'a quoted RESET later in another error' => ["ERR syntax error near unknown command 'RESET'", false];
+        yield 'another prefix' => ["NOPERM unknown command 'RESET'", false];
+    }
+
+    #[Test]
+    #[DataProvider('repliesToReset')]
+    public function readsWhetherTheServerCannotReset(string $error, bool $cannot): void
+    {
+        $plan = new Handshake(self::config());
+
+        self::assertSame($cannot, $plan->cannotReset(new Frame(ErrorReply::parse($error), FrameKind::Reply)));
+        self::assertFalse($plan->cannotReset(new Frame('RESET', FrameKind::Reply)));
     }
 
     #[Test]

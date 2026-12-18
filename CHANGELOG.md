@@ -142,6 +142,22 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     diagnostics record the attempt and whether the call may run twice; the
     exception that ends a call is the last attempt's. Scenario S17 is
     delivered, and S02 and S03 now cover the retries too.
+  - Persistent sockets (SPEC-001 §6.2, ADR-008): with `persistent`, the
+    client takes back the process's socket of `ClientConfig::reuseKey()`
+    (a SHA-256 of the node, the TLS settings, the user name, the database,
+    the protocol and the client name, never the secret) and the owner's
+    process ID. `Contract\Transport::open()` takes the key, and
+    `StreamTransport` hands it to PHP for TCP, TLS, whose handshake a
+    secured socket skips, and Unix sockets. Every handshake on such a
+    socket starts with `RESET`; any other reply to it, and a reply to
+    `HELLO 3` that is neither its map nor an error, discard the socket
+    unread (`UnexpectedReplyException`, RD_4652), and the command runs on a
+    new one. A server that lacks `RESET` gets its socket closed after each
+    exchange. A socket left in the middle of an exchange is closed by a
+    shutdown function, after a fatal error too (`Core\Connection\ShutdownGuard`
+    holds the connection during each exchange), or by the next exchange;
+    a command now counts as sent from its first byte. Scenarios S06 and
+    S09 are delivered.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

@@ -97,6 +97,16 @@ final class RecordedTransportTest extends TestCase
     }
 
     #[Test]
+    public function keepsTheReuseKeyOfEachOpen(): void
+    {
+        $transport = new RecordedTransport();
+        $transport->open(Endpoint::tcp('127.0.0.1'), new TlsOptions(), Deadline::in(1_000));
+        $transport->open(Endpoint::tcp('127.0.0.1'), new TlsOptions(), Deadline::in(1_000), reuseKey: 'kariricode-redis-k-1');
+
+        self::assertSame([null, 'kariricode-redis-k-1'], $transport->reuseKeys);
+    }
+
+    #[Test]
     public function neitherReadsNorWritesOnceClosed(): void
     {
         $transport = new RecordedTransport(incoming: ["+OK\r\n"]);

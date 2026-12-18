@@ -54,6 +54,7 @@ use KaririCode\Redis\Exception\ServerOutOfMemoryException;
 use KaririCode\Redis\Exception\TlsHandshakeFailedException;
 use KaririCode\Redis\Exception\TransactionDiscardedException;
 use KaririCode\Redis\Exception\TryAgainException;
+use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\Exception\WriteTimedOutException;
 use KaririCode\Redis\Exception\WrongCredentialsException;
 use KaririCode\Redis\Exception\WrongTypeException;
@@ -81,6 +82,15 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * the inherited socket belongs to the parent, so the connection lets go of
  * it without a byte written or read and opens its own (ADR-008).
  *
+ * A persistent socket (§6.2) is the process's socket of the configuration's
+ * reuse key and process ID, which an earlier request may have used: its
+ * handshake starts with `RESET`, whose reply must be `RESET`, so bytes an
+ * earlier exchange left are never read as a reply. The socket is kept only
+ * idle: a shutdown function closes it when the process ends in the middle
+ * of an exchange, after a fatal error too (`ShutdownGuard`), and the next
+ * exchange closes it when something outside the connection broke the last
+ * one off.
+ *
  * Preconditions: each exchange has at least one command; pushes go to the
  * listener given, and are dropped without one, until the modules of M5
  * take them (ADR-018).
@@ -88,7 +98,8 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * Thread-safety: one per caller; it holds the socket and the bytes read
  * ahead of the next reply.
  *
- * Side effects: network I/O through the transport.
+ * Side effects: network I/O through the transport; with a persistent
+ * socket, a shutdown function, which PHP keeps until the process ends.
  *
  * Example:
  * ```php
@@ -107,8 +118,9 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * assert($pong->value === 'PONG' && $one->value === 1 && $connection->server()?->protocol === 3);
  * ```
  *
- * References: ADR-003; ADR-005; ADR-008; ADR-009; SPEC-001 §6, §8.5, §9.1,
- * §9.3.
+ * References: ADR-003; ADR-005; ADR-008; ADR-009; SPEC-001 §4.5, §6, §8.5,
+ * §9.1, §9.3; PHP manual, register_shutdown_function() (it runs after a
+ * fatal error, which skips destructors).
  *
  * @internal
  */
@@ -135,6 +147,12 @@ final class Connection
 
     /** What the server said about itself in the handshake. */
     private ?ServerInfo $server = null;
+
+    /** False after a server refused `RESET` (before 6.2): its socket is then closed after each exchange (ADR-008). */
+    private bool $reusable = true;
+
+    /** Holds the connection during each exchange on a persistent socket, for the shutdown function. */
+    private readonly ?ShutdownGuard $guard;
 
     /** Bytes the exchange in progress has written, for its diagnostics. */
     private int $written = 0;
@@ -164,6 +182,11 @@ final class Connection
         $this->attempt = new Attempt();
         $this->transport = ($transports)();
         $this->parser = new Parser($config->limits);
+
+        $this->guard = $config->persistent ? new ShutdownGuard() : null;
+        if ($this->guard !== null) {
+            register_shutdown_function($this->guard->closeAtShutdown(...));
+        }
     }
 
     /** Where the connection stands in the table of SPEC-001 §6.1. */
@@ -191,7 +214,7 @@ final class Connection
         $this->parser = new Parser($this->config->limits);
         $connect = Deadline::in($this->config->timeouts->connectMs)->earliest($operation);
 
-        $failure = $this->transport->open(endpoint: $this->config->endpoint, tls: $this->config->tls, deadline: $connect);
+        $failure = $this->transport->open(endpoint: $this->config->endpoint, tls: $this->config->tls, deadline: $connect, reuseKey: $this->reuseKey());
         if ($failure !== null) {
             $this->lifecycle = $this->lifecycle->after(ConnectionEvent::ConnectFailed);
             $diagnostics = new Diagnostics(
@@ -239,11 +262,20 @@ final class Connection
     {
         $this->attempt = $attempt;
         $this->letGoAfterFork();
+        $this->closeUnlessIdle();
+        $this->guard?->watch($this);
         if ($this->lifecycle->state === ConnectionState::Closed) {
             $this->open($operation);
         }
 
-        return $this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets);
+        $replies = $this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets);
+        if (!$this->reusable) {
+            $this->close();
+        }
+
+        $this->guard?->release();
+
+        return $replies;
     }
 
     /** What the server said about itself in the handshake; null before the first one. */
@@ -308,10 +340,32 @@ final class Connection
         };
     }
 
-    /** Closes the socket; the next exchange opens a new one. */
+    /**
+     * Closes the socket, a persistent one too, which then ends; the next
+     * exchange opens a new one.
+     */
     public function close(): void
     {
         $this->letGoAfterFork();
+        $this->transport->close();
+        $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Close);
+    }
+
+    /**
+     * Closes the socket when the connection is not idle (opening, shaking
+     * hands, or owing replies): an exchange that something outside the
+     * connection broke off, such as a fatal error or an exception from a
+     * listener, leaves bytes that the next exchange, or the next request on
+     * a persistent socket, would read as its own (ADR-008). A process other
+     * than the owner lets the socket be.
+     */
+    public function closeUnlessIdle(): void
+    {
+        $state = $this->lifecycle->state;
+        if ($state === ConnectionState::Ready || $state === ConnectionState::Closed || ($this->processId)() !== $this->owner) {
+            return;
+        }
+
         $this->transport->close();
         $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Close);
     }
@@ -349,35 +403,27 @@ final class Connection
     }
 
     /**
-     * The first round trip (SPEC-001 §4.5): `HELLO 3` or the RESP2 plan; on
-     * a server that cannot switch, the RESP2 plan in a second round trip,
-     * unless RESP3 is required. An error reply to a command other than
-     * `CLIENT SETINFO` fails the handshake and poisons the connection; wrong
-     * credentials never fall back (ADR-004).
+     * The first round trip (SPEC-001 §4.5): `RESET` first on a persistent
+     * socket (§6.2), then `HELLO 3` or the RESP2 plan; on a server that
+     * cannot switch, the RESP2 plan in a second round trip, unless RESP3 is
+     * required. An error reply to a command other than `CLIENT SETINFO`
+     * fails the handshake and poisons the connection; wrong credentials
+     * never fall back (ADR-004).
      */
     private function handshake(Deadline $operation): void
     {
         $plan = new Handshake($this->config);
         $commands = $plan->commands();
         $replies = $this->roundTrip($commands, $operation);
+        if ($plan->resets()) {
+            $this->reusable = $this->resetBy(plan: $plan, reply: $replies[0]);
+            $commands = array_slice(array: $commands, offset: 1);
+            $replies = array_slice(array: $replies, offset: 1);
+        }
 
-        if ($plan->asksForResp3() && $plan->cannotSwitch($replies[0])) {
-            if ($this->config->protocol === Protocol::Resp3) {
-                $hello = $replies[0];
-                $diagnostics = new Diagnostics(
-                    node: $this->config->endpoint->label(),
-                    phase: Phase::Handshake,
-                    execution: Execution::Rejected,
-                    idempotent: $this->attempt->idempotent,
-                    command: 'HELLO',
-                    attempt: $this->attempt->number,
-                    serverError: $hello->value instanceof ErrorReply ? $hello->value->withoutArguments() : '',
-                );
-                $this->poison();
-
-                throw Resp3UnavailableException::byServer($diagnostics);
-            }
-
+        $switched = $plan->asksForResp3() && !$plan->cannotSwitch($replies[0]);
+        if ($plan->asksForResp3() && !$switched) {
+            $this->fallBackFrom($replies[0]);
             $commands = $plan->fallback();
             $replies = $this->roundTrip($commands, $operation);
         }
@@ -394,13 +440,100 @@ final class Connection
             throw $refused;
         }
 
-        $first = $replies[0];
-        $this->server = $first->value instanceof Map ? ServerInfo::fromHello($first->value) : new ServerInfo(protocol: 2);
+        $this->server = $switched ? $this->serverFrom($replies[0]) : new ServerInfo(protocol: 2);
+    }
+
+    /**
+     * Whether the socket may serve another exchange after the reply to
+     * `RESET` (§6.2): yes for `RESET`; no for a server that does not know
+     * the command (before 6.2), whose socket then closes after each
+     * exchange. Any other reply is a byte of an earlier exchange, which
+     * poisons the connection.
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function resetBy(Handshake $plan, Frame $reply): bool
+    {
+        if ($reply->value === 'RESET') {
+            return true;
+        }
+
+        if ($plan->cannotReset($reply)) {
+            return false;
+        }
+
+        $diagnostics = new Diagnostics(
+            node: $this->config->endpoint->label(),
+            phase: Phase::Handshake,
+            execution: Execution::NotSent,
+            idempotent: $this->attempt->idempotent,
+            command: 'RESET',
+            bytesWritten: $this->written,
+            bytesRead: $this->received,
+            attempt: $this->attempt->number,
+        );
+        $this->poison();
+
+        throw UnexpectedReplyException::toReset($diagnostics);
+    }
+
+    /**
+     * The RESP2 plan follows a server that cannot switch, unless RESP3 is
+     * required (RD_4653).
+     *
+     * @throws Resp3UnavailableException
+     */
+    private function fallBackFrom(Frame $hello): void
+    {
+        if ($this->config->protocol !== Protocol::Resp3) {
+            return;
+        }
+
+        $diagnostics = new Diagnostics(
+            node: $this->config->endpoint->label(),
+            phase: Phase::Handshake,
+            execution: Execution::Rejected,
+            idempotent: $this->attempt->idempotent,
+            command: 'HELLO',
+            attempt: $this->attempt->number,
+            serverError: $hello->value instanceof ErrorReply ? $hello->value->withoutArguments() : '',
+        );
+        $this->poison();
+
+        throw Resp3UnavailableException::byServer($diagnostics);
+    }
+
+    /**
+     * What `HELLO 3` said of the server: its map. Anything else means the
+     * replies are out of step with the commands, which poisons the
+     * connection.
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function serverFrom(Frame $hello): ServerInfo
+    {
+        if ($hello->value instanceof Map) {
+            return ServerInfo::fromHello($hello->value);
+        }
+
+        $diagnostics = new Diagnostics(
+            node: $this->config->endpoint->label(),
+            phase: Phase::Handshake,
+            execution: Execution::NotSent,
+            idempotent: $this->attempt->idempotent,
+            command: 'HELLO',
+            bytesWritten: $this->written,
+            bytesRead: $this->received,
+            attempt: $this->attempt->number,
+        );
+        $this->poison();
+
+        throw UnexpectedReplyException::toHello($diagnostics);
     }
 
     /**
      * Writes the commands whole, within the read budget and the operation's
-     * deadline; each command written is one reply due.
+     * deadline; each command is one reply due from its first byte.
      *
      * @param non-empty-list<Command> $commands
      */
@@ -409,6 +542,10 @@ final class Connection
         $frames = array_map($this->encoder->encode(...), $commands);
         $bytes = implode('', $frames);
         $deadline = Deadline::in($this->config->timeouts->readMs)->earliest($operation);
+        // A command counts as sent before its first byte goes out: from then on the socket owes its reply or is broken
+        foreach ($commands as $command) {
+            $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Sent);
+        }
 
         while ($this->written < strlen($bytes)) {
             $sent = $this->transport->send(substr($bytes, $this->written), $deadline);
@@ -436,10 +573,6 @@ final class Connection
             }
 
             $this->written += $sent;
-        }
-
-        foreach ($commands as $command) {
-            $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Sent);
         }
     }
 
@@ -493,6 +626,16 @@ final class Connection
             $deadline === $operation => OperationDeadlineExceededException::beforeItEnded($diagnostics),
             default => ReadTimedOutException::withinBudget($diagnostics),
         };
+    }
+
+    /**
+     * The key of the persistent socket, with the owner's process ID, so a
+     * child of `fork()` never takes the parent's (ADR-008); null when the
+     * configuration keeps no socket across requests.
+     */
+    private function reuseKey(): ?string
+    {
+        return $this->config->persistent ? 'kariricode-redis-' . $this->config->reuseKey() . '-' . (int) $this->owner : null;
     }
 
     /** The phase of a failure: the handshake's while the connection shakes hands, else $step. */

@@ -17,12 +17,19 @@ use KaririCode\Redis\ValueObject\IoFailure;
  * streams; `RecordedTransport` replays a script in tests; a non-blocking
  * one belongs to `kariricode/redis-async` (ADR-018).
  *
+ * A reuse key asks for the process's persistent socket of that key, kept
+ * across requests (ADR-008): the same key finds the same socket, opened
+ * once and left open when the transport goes away, and `close()` ends it.
+ * The connection, not the transport, makes such a socket fit for its new
+ * caller (`RESET` and the handshake, SPEC-001 §6.2).
+ *
  * Preconditions: one connection at a time; `send()` takes at least one
  * byte; `send()` and `receive()` run only after an `open()` that returned
  * null and before `close()`.
  *
  * Thread-safety: an implementation belongs to the one connection that owns
- * it.
+ * it; a persistent socket belongs to the process, which shares it among
+ * the transports that ask for its key.
  *
  * Side effects: network I/O, bounded by each call's deadline.
  *
@@ -31,7 +38,7 @@ use KaririCode\Redis\ValueObject\IoFailure;
  *     $written = $transport->send("*1\r\n$4\r\nPING\r\n", Deadline::in(2_000));
  *     $bytes = $transport->receive(Deadline::in(2_000)); // "+PONG\r\n", or an IoFailure
  *
- * References: ADR-003; ADR-008; ADR-009; SPEC-001 §3.1, §6.
+ * References: ADR-003; ADR-008; ADR-009; SPEC-001 §3.1, §6.2, §6.4.
  *
  * @api
  */
@@ -39,11 +46,15 @@ interface Transport
 {
     /**
      * Opens the connection, with TLS when the options enable it, within the
-     * deadline; any connection still open is closed first.
+     * deadline; any connection still open is closed first. With a reuse
+     * key, the process's persistent socket of that key, if it is still
+     * alive, comes back instead of a new one.
+     *
+     * @param string|null $reuseKey the key of a persistent socket, or null for one of this transport's own
      *
      * @return IoFailure|null null once the connection is open
      */
-    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline): ?IoFailure;
+    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline, ?string $reuseKey = null): ?IoFailure;
 
     /**
      * Writes as much of $bytes as the connection takes before the deadline.

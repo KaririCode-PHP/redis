@@ -15,6 +15,7 @@ use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\HostUnresolvedException;
 use KaririCode\Redis\Exception\ReadTimedOutException;
+use KaririCode\Redis\Tests\Support\AbandonedExchange;
 use KaririCode\Redis\Tests\Support\Fork;
 use KaririCode\Redis\Tests\Support\LocalServer;
 use KaririCode\Redis\ValueObject\Command;
@@ -129,6 +130,41 @@ final class ConnectionTest extends ServerTestCase
         self::assertNotSame((string) $id, $childs, 'the child spoke on a connection of its own');
         self::assertSame($id, self::clientId($connection), 'the parent kept its connection');
         $connection->close();
+    }
+
+    /**
+     * A fatal error skips destructors, so the shutdown function alone closes
+     * a persistent socket left in the middle of an exchange, which the next
+     * request would otherwise take with a reply still due; an idle one is
+     * kept for it (ADR-008).
+     */
+    #[Test]
+    public function closesAtShutdownAPersistentSocketThatAFatalErrorLeftMidExchange(): void
+    {
+        self::assertSame('closed', self::dieOfAFatalError(busy: true));
+        self::assertSame('', self::dieOfAFatalError(busy: false), 'an idle socket is kept');
+    }
+
+    /** Runs AbandonedExchange in a PHP of its own and returns what its transport wrote to the marker. */
+    private static function dieOfAFatalError(bool $busy): string
+    {
+        $marker = tempnam(sys_get_temp_dir(), 'kariricode-redis-');
+        self::assertIsString($marker);
+        $code = sprintf('require %s; %s::run($argv[1], $argv[2] === "1");', var_export(dirname(__DIR__, 2) . '/vendor/autoload.php', true), AbandonedExchange::class);
+        $process = proc_open([PHP_BINARY, '-d', 'memory_limit=64M', '-d', 'display_errors=stderr', '-r', $code, '--', $marker, $busy ? '1' : '0'], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        self::assertIsResource($process);
+        $output = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
+        fclose($pipes[1]);
+        fclose($pipes[2]);
+        proc_close($process);
+
+        try {
+            self::assertStringContainsString('Allowed memory size', $output, 'the process died of a fatal error');
+
+            return (string) file_get_contents($marker);
+        } finally {
+            unlink($marker);
+        }
     }
 
     private static function connection(Endpoint $endpoint, int $readMs = 2_000): Connection

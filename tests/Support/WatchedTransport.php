@@ -25,9 +25,9 @@ final class WatchedTransport implements Transport
     ) {}
 
     #[\Override]
-    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline): ?IoFailure
+    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline, ?string $reuseKey = null): ?IoFailure
     {
-        return $this->recorded->open($endpoint, $tls, $deadline);
+        return $this->recorded->open($endpoint, $tls, $deadline, $reuseKey);
     }
 
     #[\Override]

@@ -59,6 +59,7 @@ use KaririCode\Redis\Exception\TlsHandshakeFailedException;
 use KaririCode\Redis\Exception\TlsUnavailableException;
 use KaririCode\Redis\Exception\TransactionDiscardedException;
 use KaririCode\Redis\Exception\TryAgainException;
+use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\Exception\UnknownParameterException;
 use KaririCode\Redis\Exception\UnsupportedSchemeException;
 use KaririCode\Redis\Exception\WriteTimedOutException;
@@ -93,6 +94,7 @@ use Throwable;
 #[CoversClass(InvalidPrefixException::class)]
 #[CoversClass(IllegalConnectionStateException::class)]
 #[CoversClass(ClosedByPeerException::class)]
+#[CoversClass(UnexpectedReplyException::class)]
 #[CoversClass(ConnectTimedOutException::class)]
 #[CoversClass(ConnectionRefusedException::class)]
 #[CoversClass(ConnectionResetException::class)]
@@ -265,6 +267,8 @@ final class ExceptionsTest extends TestCase
             'closed by peer' => [static fn(): Throwable => ClosedByPeerException::whileReplyDue($diagnostics), RedisCode::ClosedByPeer, RuntimeFailure::class, 'The node closed the connection while a reply was due; the connection is discarded.'],
             'reset' => [static fn(): Throwable => ConnectionResetException::whileExchanging($diagnostics), RedisCode::ConnectionReset, RuntimeFailure::class, 'The connection was reset or broken during the exchange; the connection is discarded.'],
             'operation deadline' => [static fn(): Throwable => OperationDeadlineExceededException::beforeItEnded($diagnostics), RedisCode::OperationDeadlineExceeded, DeadlineFailure::class, 'The operation did not finish within its deadline; the connection is discarded.'],
+            'stale reply to RESET' => [static fn(): Throwable => UnexpectedReplyException::toReset($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'A reused connection answered RESET with another reply: it still held bytes of an earlier exchange, so it is discarded unread.'],
+            'HELLO out of step' => [static fn(): Throwable => UnexpectedReplyException::toHello($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'The server answered HELLO 3 with neither its map nor an error: the connection is out of step with its replies, so it is discarded unread.'],
         ];
         foreach ($exchange as $name => [$build, $code, $family, $text]) {
             yield 'exchange: ' . $name => [$build, $code, $family, '[RD_' . $code->value . '] ' . $text];
@@ -317,6 +321,8 @@ final class ExceptionsTest extends TestCase
             ClosedByPeerException::whileReplyDue($diagnostics)->diagnostics,
             ConnectionResetException::whileExchanging($diagnostics)->diagnostics,
             OperationDeadlineExceededException::beforeItEnded($diagnostics)->diagnostics,
+            UnexpectedReplyException::toReset($diagnostics)->diagnostics,
+            UnexpectedReplyException::toHello($diagnostics)->diagnostics,
             ServerErrorException::byServer($diagnostics)->diagnostics,
             CommandRejectedException::byServer($diagnostics)->diagnostics,
             WrongTypeException::byServer($diagnostics)->diagnostics,

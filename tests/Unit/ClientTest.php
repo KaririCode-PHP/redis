@@ -337,9 +337,9 @@ final class ClientTest extends TestCase
             public function __construct(private readonly RecordedTransport $recorded) {}
 
             #[\Override]
-            public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline): ?IoFailure
+            public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline, ?string $reuseKey = null): ?IoFailure
             {
-                return $this->recorded->open($endpoint, $tls, $deadline);
+                return $this->recorded->open($endpoint, $tls, $deadline, $reuseKey);
             }
 
             #[\Override]
@@ -368,6 +368,23 @@ final class ClientTest extends TestCase
         $this->expectException(ServerLoadingException::class);
 
         $client->execute(Command::of('SET', 'a', 'b'), Deadline::in(50));
+    }
+
+    /**
+     * Scenario S06: a reused persistent socket that answers RESET with a
+     * reply of an earlier request is discarded unread; the command, not
+     * sent yet, runs on a new socket.
+     */
+    #[Test]
+    public function runsTheCallOnANewSocketWhenAReusedOneHeldAnEarlierReply(): void
+    {
+        $transport = new WatchedTransport(new RecordedTransport(incoming: ["+PONG\r\n+RESET\r\n" . self::HANDSHAKE, "+RESET\r\n" . self::HANDSHAKE, ":1\r\n"]));
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), retry: new DefaultRetryPolicy(random: static fn(int $min, int $max): int => $min), persistent: true);
+        $client = new Client($config, static fn(): WatchedTransport => $transport);
+
+        self::assertSame(1, $client->execute(Command::of('INCR', 'hits')), 'never PONG');
+        self::assertSame(1, substr_count($transport->recorded->written, 'INCR'), 'sent once');
+        self::assertCount(2, $transport->recorded->reuseKeys);
     }
 
     #[Test]

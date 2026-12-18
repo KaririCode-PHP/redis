@@ -137,7 +137,7 @@ the milestone of §18 that brings each part is in brackets:
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
-| `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `StreamTransport`, `RecordedTransport` [M2] |
+| `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
 | `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
@@ -218,8 +218,8 @@ aggregates (`*?`, `%?`, `~?` terminated by `.`), and validates:
 A connection's first round trip is one pipeline (ADR-004, ADR-008), planned
 by `Core\Connection\Handshake`:
 
-1. `HELLO 3 [AUTH <user> <secret>] [SETNAME <name>]` (or `RESET` first when
-   reusing a connection);
+1. `HELLO 3 [AUTH <user> <secret>] [SETNAME <name>]`, after `RESET` on a
+   persistent socket (§6.2);
 2. `CLIENT SETINFO LIB-NAME kariricode-redis`, `CLIENT SETINFO LIB-VER
    <version>` (servers from 7.2; errors from older servers are ignored);
 3. `SELECT <db>` when the database is not 0;
@@ -236,7 +236,10 @@ plan and never sends `HELLO`. `AUTH` names the user only when it is not
 step 1 is RD_4664 and never a fallback. Any other error reply, except to
 `CLIENT SETINFO`, fails the handshake with the exception of its code
 (§9.2), phase `Handshake`, and poisons the connection; so does an I/O
-failure, and the caller's command, not sent yet, is `NotSent`.
+failure, and the caller's command, not sent yet, is `NotSent`. `HELLO 3`
+answers its map or an error: any other reply means the replies are out of
+step with the commands, RD_4652, and the connection is poisoned the same
+way.
 
 The `HELLO` reply is kept as `ValueObject\ServerInfo`: the server's name,
 which tells Redis from Valkey and so the catalog that names its commands,
@@ -346,7 +349,7 @@ slot("{user1000}.followers")`; `slot("foo{}{bar}")` hashes the whole key;
 | Connecting | `ConnectFailed`: refused, unresolved, timeout, TLS failure | Closed (exception) |
 | Handshaking | `Sent` and `Replied`: the handshake's commands and replies | Handshaking |
 | Handshaking | `HandshakeDone`: every handshake reply read and accepted | Ready |
-| Ready | `Sent`: a command written | Busy(1) |
+| Ready | `Sent`: a command, from its first byte | Busy(1) |
 | Busy(n) | `Sent` | Busy(n + 1) |
 | Busy(n) | `Replied`: a reply read | Busy(n − 1), or Ready when n is 1 |
 | Ready | `Reuse`: `RESET` and the handshake again (§6.2) | Handshaking |
@@ -356,20 +359,47 @@ slot("{user1000}.followers")`; `slot("foo{}{bar}")` hashes the whole key;
 | Handshaking, Ready, Busy(n), Subscribed | `ProcessChanged`: the process ID changed | Abandoned (dropped without I/O) |
 | any | `Close` | Closed (a poisoned socket is closed and never read again) |
 
-Each command written is one `Sent` and each reply read one `Replied`, so the
-replies due are counted at every step: `Ready` has none, and a reply cannot
-be read for the wrong command (ADR-008). `Ready` takes `Failed` for a write
-that fails before any command counts as sent. A reply that is not due, a
-`HandshakeDone` with replies still due, and every pair the table does not
-list throw RD_4628. `Core\Connection\Lifecycle` holds the state and the
-replies due, and its `after()` is the table as a pure function.
+Each command is one `Sent` from its first byte and each reply read one
+`Replied`, so the replies due are counted at every step: `Ready` has none,
+a reply cannot be read for the wrong command, and a connection that is not
+`Ready` or `Closed` between exchanges was broken off in the middle of one
+(ADR-008). A reply that is not due, a `HandshakeDone` with replies still
+due, and every pair the table does not list throw RD_4628.
+`Core\Connection\Lifecycle` holds the state and the replies due, and its
+`after()` is the table as a pure function.
 
 ### 6.2 Reuse
 
 A persistent or pooled connection is checked out with `RESET` and the
 handshake replayed in the same round trip (§4.5). Connections to servers
-before 6.2 are closed after each operation. The reuse key is a hash of host,
+before 6.2 are closed after each exchange. The reuse key is a hash of host,
 port, TLS settings, username, database, protocol and client name.
+
+A persistent socket (`ClientConfig::$persistent`, `persistent=1` in a DSN)
+outlives its client: PHP keeps it for the process, and the next client of
+the same configuration takes it back. `ClientConfig::reuseKey()` is the
+SHA-256 of those fields (the node as `Endpoint::label()` names it), never of
+the secret; the connection adds the owner's process ID, so a child of
+`fork()` never takes the parent's socket. `StreamTransport` hands the key
+to PHP as a path after a TCP address, which the connect ignores, and as the
+port of a Unix socket's, which a socket path ignores when it is not
+positive (`pfsockopen()`); a socket that comes back secured skips the TLS
+handshake.
+
+Every handshake on a persistent socket starts with `RESET`. Its reply must
+be `RESET`: any other is a reply of an earlier exchange the socket still
+held, so the socket is discarded unread, RD_4652, and the caller's command,
+`NotSent`, runs on a new socket (§8.5). A server that answers that it does
+not know `RESET` has its socket closed after each exchange.
+
+A socket is kept only idle. A shutdown function closes one that the
+process leaves in the middle of an exchange (connecting, shaking hands, or
+owing replies), after a fatal error too: `Core\Connection\ShutdownGuard`
+holds the connection during each exchange, since a fatal error skips
+destructors and frees the objects of the functions it stops before the
+shutdown functions run. The connection's next exchange closes one that
+something outside it broke off, such as an exception from a listener.
+`close()` ends a persistent socket; letting the client go keeps it.
 
 ### 6.3 Deadlines
 
@@ -1015,4 +1045,12 @@ The README's *Limits* section mirrors this list for each release:
 - a process created by `fork()` that inherits a TLS connection sends the TLS
   close alert on the shared socket when PHP frees it, which ends the
   parent's session: the parent's next exchange fails and is retried by the
-  rules of §8.5, so connect after forking.
+  rules of §8.5, so connect after forking;
+- two clients of the same configuration in one process share its
+  persistent socket, as PHP shares persistent streams by key: `close()` on
+  one closes the other's, whose next call opens a new one, and a `MULTI` or
+  `WATCH` one leaves open is reset when the other opens; give each a client
+  name of its own;
+- a persistent client registers a shutdown function, which PHP keeps until
+  the process ends: a worker that builds a persistent client per job keeps
+  one more each time, so keep one client per configuration.

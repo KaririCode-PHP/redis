@@ -131,6 +131,35 @@ final readonly class ClientConfig
         );
     }
 
+    /**
+     * The key of this configuration's persistent socket (ADR-008, SPEC-001
+     * §6.2): a SHA-256, in hex, of what decides the state a socket holds:
+     * the node, the TLS settings, the user name, the database, the
+     * protocol and the client name. The secret is never part of it, so a
+     * key can be logged; sockets for different users or databases never
+     * share one (phpredis #1920).
+     */
+    public function reuseKey(): string
+    {
+        $tls = $this->tls;
+
+        // serialize() writes each value with its type and length, so no two lists of them read the same
+        return hash('sha256', serialize([
+            $this->endpoint->label(),
+            $tls->enabled,
+            $tls->verify,
+            $tls->caFile,
+            $tls->certFile,
+            $tls->keyFile,
+            $tls->minimumVersion,
+            $tls->serverName,
+            $this->credentials->username ?? '',
+            $this->database,
+            $this->protocol->name,
+            $this->clientName,
+        ]));
+    }
+
     /** @return array<string, mixed> */
     public function __debugInfo(): array
     {

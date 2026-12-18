@@ -18,8 +18,9 @@ use KaririCode\Redis\ValueObject\IoFailure;
  * returns the script's next step, bytes or a failure, so "a timeout after
  * eight bytes of a reply" is two steps, and an exhausted script is a silent
  * server, whose next read times out. Each `open()` returns the next
- * scripted outcome, and opens once they run out. `send()` keeps every byte
- * in `$written`; with a send failure set, it takes bytes until
+ * scripted outcome, and opens once they run out, and `$reuseKeys` keeps
+ * the reuse key each one asked for. `send()` keeps every byte in
+ * `$written`; with a send failure set, it takes bytes until
  * `$failAfterBytes` of them are written, then returns that failure. No
  * deadline is waited for: time is part of the script.
  *
@@ -58,6 +59,9 @@ final class RecordedTransport implements Transport
     /** Every byte the client wrote, in order, across its connections. */
     public private(set) string $written = '';
 
+    /** @var list<string|null> the reuse key of each open(), in order; null for a socket of its own */
+    public private(set) array $reuseKeys = [];
+
     private bool $open = false;
 
     /**
@@ -74,8 +78,9 @@ final class RecordedTransport implements Transport
     ) {}
 
     #[\Override]
-    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline): ?IoFailure
+    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline, ?string $reuseKey = null): ?IoFailure
     {
+        $this->reuseKeys[] = $reuseKey;
         $outcome = array_shift($this->opens);
         $this->open = $outcome === null;
 

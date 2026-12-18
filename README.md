@@ -102,6 +102,11 @@ What milestone M2 has added so far:
 - **Retries that never run a write twice**: a call the server did not run,
   or one whose command only reads, runs again after a full-jitter back-off
   inside its deadline; the policy is replaceable.
+- **Persistent sockets taken back safely**: one per node, TLS settings, user,
+  database, protocol, client name and process, so two databases never swap
+  sockets; every checkout starts with `RESET` and the handshake in one round
+  trip, a socket that still holds an earlier reply is discarded unread, and
+  one left in the middle of an exchange is closed, at shutdown too.
 
 ## Requirements
 
@@ -249,12 +254,19 @@ that part is not empty.
 
 ## Limits
 
-- No client yet: the client, the router and the typed commands are
-  milestones M2 to M7 (SPEC-001 §18). M2 has delivered the configuration,
-  the deadlines, the transport, the connection and its handshake so far;
-  the connection is internal, and the public `Client` comes next.
+- The client runs one server for now: Sentinel, cluster and the typed
+  commands are milestones M2 to M7 (SPEC-001 §18), and the client takes any
+  command through `execute()` until the typed ones arrive.
 - A name lookup runs in the system resolver, whose own timeouts apply: the
   connect budget counts its time but cannot cut it short.
+- Two clients of the same configuration in one process share its persistent
+  socket, as PHP shares persistent streams by key: `close()` on one closes
+  the other's, whose next call opens a new one, and a `MULTI` or `WATCH` one
+  leaves open is reset when the other opens. Give each a client name of its
+  own (SPEC-001 §19).
+- A persistent client registers a shutdown function, which PHP keeps until
+  the process ends: in a long-running worker, keep one client per
+  configuration rather than one per job.
 - A process created by `fork()` that inherits a TLS connection sends the TLS
   close alert on the shared socket when PHP frees it, which ends the
   parent's session: connect after forking (SPEC-001 §19).

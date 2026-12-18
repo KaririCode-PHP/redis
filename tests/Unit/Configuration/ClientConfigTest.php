@@ -173,6 +173,54 @@ final class ClientConfigTest extends TestCase
         self::assertStringNotContainsString('hunter2', $printed);
     }
 
+    /**
+     * Scenario S09: configurations for other users, databases or names never
+     * share a persistent socket; the secret is never part of the key.
+     */
+    #[Test]
+    public function keysAPersistentSocketByWhatDecidesItsStateNeverByTheSecret(): void
+    {
+        $node = Endpoint::tcp('h', 6380);
+        $user = new Credentials('app', 'one');
+        $key = new ClientConfig(endpoint: $node, credentials: $user)->reuseKey();
+
+        self::assertMatchesRegularExpression('/\A[0-9a-f]{64}\z/', $key);
+        self::assertSame($key, new ClientConfig(endpoint: $node, credentials: new Credentials('app', 'two'))->reuseKey(), 'not the secret');
+        self::assertSame($key, new ClientConfig(endpoint: $node, credentials: $user, timeouts: new Timeouts(readMs: 9), prefix: 'p:')->reuseKey(), 'not what the client keeps to itself');
+
+        $others = [
+            'node' => new ClientConfig(endpoint: Endpoint::tcp('h', 6381), credentials: $user),
+            'user' => new ClientConfig(endpoint: $node, credentials: new Credentials('ops', 'one')),
+            'no user' => new ClientConfig(endpoint: $node),
+            'database' => new ClientConfig(endpoint: $node, database: 1, credentials: $user),
+            'protocol' => new ClientConfig(endpoint: $node, credentials: $user, protocol: Protocol::Resp2),
+            'client name' => new ClientConfig(endpoint: $node, credentials: $user, clientName: 'worker'),
+            'TLS' => new ClientConfig(endpoint: $node, credentials: $user, tls: new TlsOptions(enabled: true)),
+        ];
+        foreach ($others as $name => $config) {
+            self::assertNotSame($key, $config->reuseKey(), $name);
+        }
+
+        $tls = new ClientConfig(endpoint: $node, tls: new TlsOptions(enabled: true))->reuseKey();
+        $settings = [
+            'verification' => new TlsOptions(enabled: true, verify: false),
+            'authority' => new TlsOptions(enabled: true, caFile: '/ca.pem'),
+            'certificate' => new TlsOptions(enabled: true, certFile: '/client.pem'),
+            'key' => new TlsOptions(enabled: true, certFile: '/client.pem', keyFile: '/client.key'),
+            'version' => new TlsOptions(enabled: true, minimumVersion: '1.3'),
+            'server name' => new TlsOptions(enabled: true, serverName: 'cache.internal'),
+        ];
+        foreach ($settings as $name => $options) {
+            self::assertNotSame($tls, new ClientConfig(endpoint: $node, tls: $options)->reuseKey(), $name);
+        }
+
+        self::assertNotSame(
+            new ClientConfig(endpoint: $node, tls: new TlsOptions(enabled: true, caFile: '/a/b'))->reuseKey(),
+            new ClientConfig(endpoint: $node, tls: new TlsOptions(enabled: true, caFile: '/a', certFile: '/b'))->reuseKey(),
+            'fields never run into each other',
+        );
+    }
+
     #[Test]
     public function dumpsEveryOptionByName(): void
     {

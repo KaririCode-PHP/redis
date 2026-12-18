@@ -7,6 +7,7 @@ namespace KaririCode\Redis\Tests\Integration;
 use KaririCode\Redis\Client;
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Configuration\Timeouts;
+use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\Idempotent;
@@ -212,6 +213,95 @@ final class ClientTest extends ServerTestCase
             $cleanup->call('SELECT', 9);
             $cleanup->call('FLUSHDB');
         }
+    }
+
+    /**
+     * Scenario S06: a persistent socket outlives its client, and the next
+     * client of the same configuration takes it back with RESET and the
+     * handshake, so nothing the earlier one left open (here a MULTI) reaches
+     * it. A call that fails discards the socket, and its late reply is
+     * never read.
+     */
+    #[Test]
+    #[TestWith([ServerFamily::Redis])]
+    #[TestWith([ServerFamily::Valkey])]
+    public function takesAPersistentSocketBackWithResetAndTheHandshake(ServerFamily $family): void
+    {
+        $config = new ClientConfig(endpoint: self::endpoint($family), clientName: 'kariricode-s06-' . bin2hex(random_bytes(4)), persistent: true);
+        $key = self::key();
+        $first = new Client($config);
+        $first->execute(Command::of('SET', $key, 'kept'));
+        $id = self::id($first);
+        self::assertSame('OK', $first->execute(Command::of('MULTI')), 'a transaction left open');
+        unset($first);
+
+        $second = new Client($config);
+        self::assertSame('kept', $second->execute(Command::of('GET', $key)), 'RESET discarded the MULTI');
+        self::assertSame($id, self::id($second), 'the same socket');
+
+        try {
+            $second->execute(Command::of('BLPOP', $key . ':jobs', 1), Deadline::in(100));
+            self::fail('the call outlived its deadline');
+        } catch (OperationDeadlineExceededException) {
+        }
+
+        $third = new Client($config);
+        self::assertSame('PONG', $third->execute(Command::of('PING')), 'never the late reply of BLPOP');
+        self::assertNotSame($id, self::id($third), 'the failed call discarded the socket');
+        $third->execute(Command::of('DEL', $key));
+        $third->close();
+        $second->close();
+    }
+
+    /**
+     * Scenario S06: a persistent socket that still holds a reply (here a
+     * PING whose reply nobody read) answers RESET with it; the client
+     * discards the socket unread and runs the call on a new one.
+     */
+    #[Test]
+    public function neverReadsAReplyAReusedSocketStillHeld(): void
+    {
+        $config = new ClientConfig(endpoint: self::endpoint(ServerFamily::Redis), clientName: 'kariricode-s06-' . bin2hex(random_bytes(4)), persistent: true);
+        $stale = new StreamTransport();
+        self::assertNull($stale->open($config->endpoint, $config->tls, Deadline::in(1_000), 'kariricode-redis-' . $config->reuseKey() . '-' . getmypid()));
+        self::assertSame(14, $stale->send("*1\r\n$4\r\nPING\r\n", Deadline::in(1_000)));
+        usleep(50_000);
+        unset($stale);
+
+        $client = new Client($config);
+
+        self::assertNull($client->execute(Command::of('GET', self::key())), 'not PONG');
+        $client->close();
+    }
+
+    /** Scenario S09: persistent connections to databases 0 and 1 each keep a socket of their own, and never swap them. */
+    #[Test]
+    #[TestWith([ServerFamily::Redis])]
+    #[TestWith([ServerFamily::Valkey])]
+    public function keepsAPersistentSocketPerDatabase(ServerFamily $family): void
+    {
+        $name = 'kariricode-s09-' . bin2hex(random_bytes(4));
+        $zero = new ClientConfig(endpoint: self::endpoint($family), clientName: $name, persistent: true);
+        $one = new ClientConfig(endpoint: self::endpoint($family), database: 1, clientName: $name, persistent: true);
+        $key = self::key();
+        $first = new Client($zero);
+        $second = new Client($one);
+        $first->execute(Command::of('SET', $key, 'zero'));
+        $second->execute(Command::of('SET', $key, 'one'));
+        $ids = [self::id($first), self::id($second)];
+        self::assertNotSame($ids[0], $ids[1], 'a socket per database');
+        unset($first, $second);
+
+        $second = new Client($one);
+        $first = new Client($zero);
+
+        self::assertSame('one', $second->execute(Command::of('GET', $key)));
+        self::assertSame('zero', $first->execute(Command::of('GET', $key)));
+        self::assertSame($ids, [self::id($first), self::id($second)], 'each took its own socket back');
+        $first->execute(Command::of('DEL', $key));
+        $second->execute(Command::of('DEL', $key));
+        $first->close();
+        $second->close();
     }
 
     private static function id(Client $client): int

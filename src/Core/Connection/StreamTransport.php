@@ -28,6 +28,15 @@ use KaririCode\Redis\ValueObject\IoFailure;
  * one PHP could not resolve is `Unresolved`, and any other is `Refused`,
  * with the system's words ("Connection refused", "No route to host").
  *
+ * With a reuse key the socket is PHP's persistent socket of that key (SPEC-001
+ * §6.2). PHP keys one by its address, so the key extends a TCP address as a
+ * path, which the connect ignores, and becomes the port of a Unix socket's,
+ * which a socket path ignores when it is not positive (`pfsockopen()`). A
+ * persistent socket that comes back already secured skips the TLS
+ * handshake; PHP checks that it is alive before giving it back, and it
+ * stays open when the transport goes away, until `close()`. A socket that
+ * another holder of its key closed reads and writes as `Closed`.
+ *
  * Preconditions: as `Transport` states; the openssl extension for TLS,
  * which `TlsOptions` checks.
  *
@@ -42,10 +51,11 @@ use KaririCode\Redis\ValueObject\IoFailure;
  *     $failure = $transport->open(Endpoint::tcp('127.0.0.1'), new TlsOptions(), Deadline::in(1_000));
  *     // null once connected; an IoFailure otherwise
  *
- * References: ADR-003; ADR-008; ADR-009; ADR-016; SPEC-001 §6.3; PHP manual,
- * stream_socket_client(), stream_socket_enable_crypto(), stream_select(),
- * stream_set_timeout() and default_socket_timeout (a negative timeout waits
- * without end).
+ * References: ADR-003; ADR-008; ADR-009; ADR-016; SPEC-001 §6.2, §6.3; PHP
+ * manual, stream_socket_client() (STREAM_CLIENT_PERSISTENT), pfsockopen(),
+ * stream_socket_enable_crypto(), stream_select(), stream_set_timeout() and
+ * default_socket_timeout (a negative timeout waits without end); php-src
+ * main/streams/transports.c and ext/standard/fsock.c (the persistent keys).
  *
  * @api
  */
@@ -67,11 +77,11 @@ final class StreamTransport implements Transport
     /** How PHP's message for a name it could not resolve starts (main/network.c). */
     private const string LOOKUP_FAILED = 'php_network_getaddresses';
 
-    /** @var resource|null */
+    /** @var resource|closed-resource|null */
     private mixed $socket = null;
 
     #[\Override]
-    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline): ?IoFailure
+    public function open(Endpoint $endpoint, TlsOptions $tls, Deadline $deadline, ?string $reuseKey = null): ?IoFailure
     {
         $this->close();
         $left = $deadline->remainingMilliseconds(hrtime(true));
@@ -79,16 +89,8 @@ final class StreamTransport implements Transport
             return new IoFailure(fault: IoFault::TimedOut);
         }
 
-        $context = stream_context_create(options: [
-            'socket' => ['tcp_nodelay' => true],
-            'ssl' => $tls->enabled ? $tls->contextOptions($endpoint->host) : [],
-        ]);
-        [$socket, $warnings] = self::quietly(static fn(): mixed => stream_socket_client(
-            address: $endpoint->address(),
-            timeout: $left === null ? self::CONNECT_WITHOUT_END : $left / self::MILLISECONDS_PER_SECOND,
-            flags: STREAM_CLIENT_CONNECT,
-            context: $context,
-        ));
+        $timeout = $left === null ? self::CONNECT_WITHOUT_END : $left / self::MILLISECONDS_PER_SECOND;
+        [$socket, $warnings] = self::quietly(static fn(): mixed => self::connect(endpoint: $endpoint, tls: $tls, timeout: $timeout, reuseKey: $reuseKey));
 
         if (!is_resource($socket)) {
             $detail = self::words($warnings);
@@ -100,7 +102,7 @@ final class StreamTransport implements Transport
             }, detail: $detail);
         }
 
-        $failure = $tls->enabled ? self::negotiate($socket, $deadline) : null;
+        $failure = $tls->enabled && !isset(stream_get_meta_data($socket)['crypto']) ? self::negotiate($socket, $deadline) : null;
         if ($failure !== null) {
             self::quietly(static fn(): bool => fclose($socket));
 
@@ -116,7 +118,7 @@ final class StreamTransport implements Transport
     public function send(string $bytes, Deadline $deadline): int|IoFailure
     {
         $socket = $this->socket;
-        if ($socket === null) {
+        if (!is_resource($socket)) {
             return new IoFailure(fault: IoFault::Closed);
         }
 
@@ -139,7 +141,7 @@ final class StreamTransport implements Transport
     public function receive(Deadline $deadline): string|IoFailure
     {
         $socket = $this->socket;
-        if ($socket === null) {
+        if (!is_resource($socket)) {
             return new IoFailure(fault: IoFault::Closed);
         }
 
@@ -162,9 +164,35 @@ final class StreamTransport implements Transport
     {
         $socket = $this->socket;
         $this->socket = null;
-        if ($socket !== null) {
+        if (is_resource($socket)) {
             self::quietly(static fn(): bool => fclose($socket));
         }
+    }
+
+    /**
+     * The connected socket, a persistent one of the key when one is given,
+     * or false.
+     *
+     * @return resource|false
+     */
+    private static function connect(Endpoint $endpoint, TlsOptions $tls, float $timeout, ?string $reuseKey): mixed
+    {
+        if ($reuseKey !== null && $endpoint->isUnix()) {
+            // The complement of a checksum is a negative port: part of PHP's key, never of the path
+            return pfsockopen(hostname: $endpoint->address(), port: ~crc32($reuseKey), timeout: $timeout);
+        }
+
+        $context = stream_context_create(options: [
+            'socket' => ['tcp_nodelay' => true],
+            'ssl' => $tls->enabled ? $tls->contextOptions($endpoint->host) : [],
+        ]);
+
+        return stream_socket_client(
+            address: $reuseKey === null ? $endpoint->address() : $endpoint->address() . '/' . $reuseKey,
+            timeout: $timeout,
+            flags: $reuseKey === null ? STREAM_CLIENT_CONNECT : STREAM_CLIENT_CONNECT | STREAM_CLIENT_PERSISTENT,
+            context: $context,
+        );
     }
 
     /**
