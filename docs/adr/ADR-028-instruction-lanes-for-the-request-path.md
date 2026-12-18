@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (milestone M2)
+Accepted (milestone M2); amended 2026-12-18: Devkit 1.9.2 sets the OPcache
+option the lanes need
 
 ## Date
 
@@ -50,16 +51,17 @@ pipeline of 1,000 commands.
   | `hash-slot` | 55,882,946 | 21,343,964 |
   | `pipeline` | 42,035,565 | 35,194,201 |
 
-- **The runs load OPcache and set `opcache.file_update_protection=0`**, for
-  instance through an ini file in `PHP_INI_SCAN_DIR`. OPcache leaves out of
-  its cache a file younger than that setting, 2 seconds by default (PHP
-  manual, OPcache runtime configuration). Devkit 1.9.1 writes its runtime
-  probe just before the first run, so the two runs of the first lane could
-  fall on either side of that age: the steady pass of `parser` in the
-  `opcache` mode moved by 277,407 instructions, 1.9% of the lane, from one
-  invocation to the next, and failed the gate. With the setting, every
-  invocation since has given each lane within 1 instruction of its
-  baseline. `composer perf-cachegrind` runs the gate.
+- **The runs load OPcache and use Devkit 1.9.2 or later.** OPcache leaves
+  out of its cache a file younger than `opcache.file_update_protection`, 2
+  seconds by default (PHP manual, OPcache runtime configuration). Devkit
+  1.9.1 wrote its runtime probe just before the first run, so the two runs
+  of the first lane could fall on either side of that age: the steady pass
+  of `parser` in the `opcache` mode moved by 277,407 instructions, 1.9% of
+  the lane, from one invocation to the next, and failed the gate. The
+  baseline was recorded with the option at 0 in the environment of the run.
+  Devkit 1.9.2 sets it itself in the `opcache` and `jit` modes (its #77 and
+  #78); three runs of 1.9.2 with the default of 2 gave every lane within 16
+  instructions of the baseline. `composer perf-cachegrind` runs the gate.
 
 ## Consequences
 
@@ -76,9 +78,8 @@ pipeline of 1,000 commands.
   decides whether CI counts them on a pinned PHP build.
 - No method trades a budget of §13 for speed: the complexity baseline stays
   empty, so there is no `hot-path:<lane>` entry (§13.5).
-- The probe's age is a defect of Devkit 1.9.1, whose counter could pass the
-  setting itself in the `opcache` and `jit` modes. Until it does, the setting
-  stays in the environment of the run.
+- The probe's age was a defect of Devkit 1.9.1, which 1.9.2 fixed: the
+  environment of a run needs only OPcache loaded.
 
 ## Alternatives Considered
 
@@ -96,7 +97,8 @@ pipeline of 1,000 commands.
 
 - KaririCode Specification 4.8.1 §13.4 (E-078) and §13.5 (E-079).
 - SPEC-001 §16; ADR-025 (the study's complaints).
-- KaririCode Devkit 1.9.1, `kcode perf:cachegrind` (its SPEC-015 and ADR-027).
+- KaririCode Devkit 1.9.2, `kcode perf:cachegrind` (its SPEC-015 and ADR-027),
+  and the fix of the probe's age (KaririCode-PHP/devkit#77, #78).
 - kariricode/data-structure ADR-002, the structures lane.
 - PHP manual, OPcache runtime configuration, `opcache.file_update_protection`:
   https://www.php.net/manual/en/opcache.configuration.php
