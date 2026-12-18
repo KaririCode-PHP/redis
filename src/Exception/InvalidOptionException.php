@@ -24,7 +24,7 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Example:
  *     new ParserLimits(depth: 0); // throws InvalidOptionException
  *
- * References: ADR-007; ADR-016; ADR-027; SPEC-001 §9.1, §10.
+ * References: ADR-007; ADR-009; ADR-016; ADR-027; SPEC-001 §6.3, §9.1, §10.
  *
  * @api
  */
@@ -43,6 +43,11 @@ final class InvalidOptionException extends ConfigurationFailure implements Redis
     public static function budgetOutOfRange(string $budget): self
     {
         return new self('The time budget ' . self::quote($budget) . ' is a whole number of milliseconds from 1 to 86400000.');
+    }
+
+    public static function deadlineOutOfRange(): self
+    {
+        return new self('A deadline is a whole number of milliseconds from 0 to 1000000000000; Deadline::none() waits without one.');
     }
 
     public static function notMilliseconds(string $parameter): self

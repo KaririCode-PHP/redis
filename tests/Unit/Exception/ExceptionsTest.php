@@ -8,9 +8,12 @@ use Closure;
 use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
 use KaririCode\Exception\RuntimeException as RuntimeFailure;
 use KaririCode\Redis\Configuration\ParserLimits;
+use KaririCode\Redis\Enum\ConnectionEvent;
+use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\ConflictingOptionsException;
+use KaririCode\Redis\Exception\IllegalConnectionStateException;
 use KaririCode\Redis\Exception\InvalidCommandNameException;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\InvalidPrefixException;
@@ -47,6 +50,7 @@ use Throwable;
 #[CoversClass(ConflictingOptionsException::class)]
 #[CoversClass(TlsUnavailableException::class)]
 #[CoversClass(InvalidPrefixException::class)]
+#[CoversClass(IllegalConnectionStateException::class)]
 #[CoversClass(RedisCode::class)]
 #[CoversClass(ParserLimits::class)]
 #[CoversClass(ServerFamily::class)]
@@ -122,6 +126,7 @@ final class ExceptionsTest extends TestCase
             'parameter outside the list' => [static fn(): Throwable => UnknownParameterException::notInGrammar(), RedisCode::DsnParameterUnknown, 'A DSN parameter is not in the closed list of SPEC-001 §10.3.'],
             'parameter of a later milestone' => [static fn(): Throwable => UnknownParameterException::notYetSupported(), RedisCode::DsnParameterUnknown, 'A DSN parameter belongs to a feature of a later milestone (SPEC-001 §18), which this version does not have yet.'],
             'time budget' => [static fn(): Throwable => InvalidOptionException::budgetOutOfRange('connectMs'), RedisCode::OptionInvalid, 'The time budget "connectMs" is a whole number of milliseconds from 1 to 86400000.'],
+            'deadline' => [static fn(): Throwable => InvalidOptionException::deadlineOutOfRange(), RedisCode::OptionInvalid, 'A deadline is a whole number of milliseconds from 0 to 1000000000000; Deadline::none() waits without one.'],
             'milliseconds parameter' => [static fn(): Throwable => InvalidOptionException::notMilliseconds('read_timeout'), RedisCode::OptionInvalid, 'The DSN parameter "read_timeout" is a whole number of milliseconds from 1 to 86400000.'],
             'choice parameter' => [static fn(): Throwable => InvalidOptionException::notAChoice('protocol'), RedisCode::OptionInvalid, 'The DSN parameter "protocol" takes one of the values SPEC-001 §10.3 lists for it.'],
             'database' => [static fn(): Throwable => InvalidOptionException::databaseBelowZero(), RedisCode::OptionInvalid, 'A database number is at least 0.'],
@@ -137,6 +142,11 @@ final class ExceptionsTest extends TestCase
             'TLS without openssl' => [static fn(): Throwable => TlsUnavailableException::opensslMissing(), RedisCode::TlsUnavailable, 'TLS was asked for (rediss or the TLS options) and the openssl extension is not loaded. Enable ext-openssl or connect without TLS.'],
             'prefix too long' => [static fn(): Throwable => InvalidPrefixException::tooLong(), RedisCode::PrefixInvalid, 'A key prefix has at most 256 bytes.'],
             'prefix not printable' => [static fn(): Throwable => InvalidPrefixException::notPrintable(), RedisCode::PrefixInvalid, 'A key prefix holds no whitespace and no control character.'],
+            'illegal transition' => [
+                static fn(): Throwable => IllegalConnectionStateException::forbidden(ConnectionState::Poisoned, ConnectionEvent::Sent),
+                RedisCode::IllegalConnectionState,
+                'A connection in the state "Poisoned" cannot take the event "Sent" (SPEC-001 §6.1). This is a defect of the client: please report it with the stack trace.',
+            ],
         ];
         foreach ($configuration as $name => [$build, $code, $text]) {
             yield 'configuration: ' . $name => [$build, $code, ConfigurationFailure::class, '[RD_' . $code->value . '] ' . $text];
@@ -165,6 +175,9 @@ final class ExceptionsTest extends TestCase
     {
         self::assertSame(42, MalformedFrameException::nullWithContent(42)->offset);
         self::assertSame(1024, ReplyLimitExceededException::bulkTooLarge(1024)->maximum);
+
+        $illegal = IllegalConnectionStateException::forbidden(ConnectionState::Ready, ConnectionEvent::Replied);
+        self::assertSame([ConnectionState::Ready, ConnectionEvent::Replied], [$illegal->state, $illegal->event]);
     }
 
     #[Test]

@@ -132,12 +132,12 @@ the milestone of §18 that brings each part is in brackets:
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
 | `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `ReadPreference`, `ConnectionState` [M2–M4] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution` [M2]; `ReadPreference` [M3–M4] |
 | `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `ServerInfo`, `Diagnostics`, results [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
-| `…\Core\Connection` | `Connection`, `Handshake`, `Deadline`, `StreamTransport`, `RecordedTransport` [M2] |
+| `…\Core\Connection` | `Connection`, `Handshake`, `Deadline`, `Lifecycle`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
 | `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
@@ -328,18 +328,28 @@ slot("{user1000}.followers")`; `slot("foo{}{bar}")` hashes the whole key;
 
 | From | Event | To |
 | --- | --- | --- |
-| Closed | open | Connecting |
-| Connecting | socket ready | Handshaking |
-| Connecting | refused, unresolved, timeout, TLS failure | Closed (exception) |
-| Handshaking | handshake replies ok | Ready |
-| Handshaking | error | Poisoned |
-| Ready | commands written | Busy(n) |
-| Busy(n) | n-th reply read | Ready |
-| Busy(n) | timeout, reset, EOF, protocol error | Poisoned |
-| Ready | `SUBSCRIBE` family (RESP2) | Subscribed |
-| Subscribed | last subscription removed | Ready |
-| any | process ID changed | Abandoned (dropped without I/O) |
-| Poisoned | — | Closed (socket closed, never read again) |
+| Closed | `Open` | Connecting |
+| Connecting | `SocketReady`: the socket, and TLS when enabled, is up | Handshaking |
+| Connecting | `ConnectFailed`: refused, unresolved, timeout, TLS failure | Closed (exception) |
+| Handshaking | `Sent` and `Replied`: the handshake's commands and replies | Handshaking |
+| Handshaking | `HandshakeDone`: every handshake reply read and accepted | Ready |
+| Ready | `Sent`: a command written | Busy(1) |
+| Busy(n) | `Sent` | Busy(n + 1) |
+| Busy(n) | `Replied`: a reply read | Busy(n − 1), or Ready when n is 1 |
+| Ready | `Reuse`: `RESET` and the handshake again (§6.2) | Handshaking |
+| Ready | `Subscribe`: the `SUBSCRIBE` family (RESP2) | Subscribed |
+| Subscribed | `Unsubscribe`: the last subscription removed | Ready |
+| Handshaking, Ready, Busy(n), Subscribed | `Failed`: timeout, reset, EOF, protocol error, an error reply to the handshake | Poisoned |
+| Handshaking, Ready, Busy(n), Subscribed | `ProcessChanged`: the process ID changed | Abandoned (dropped without I/O) |
+| any | `Close` | Closed (a poisoned socket is closed and never read again) |
+
+Each command written is one `Sent` and each reply read one `Replied`, so the
+replies due are counted at every step: `Ready` has none, and a reply cannot
+be read for the wrong command (ADR-008). `Ready` takes `Failed` for a write
+that fails before any command counts as sent. A reply that is not due, a
+`HandshakeDone` with replies still due, and every pair the table does not
+list throw RD_4628. `Core\Connection\Lifecycle` holds the state and the
+replies due, and its `after()` is the table as a pure function.
 
 ### 6.2 Reuse
 
@@ -353,11 +363,20 @@ port, TLS settings, username, database, protocol and client name.
 | Budget | Default | Covers |
 | --- | --- | --- |
 | `connectTimeout` | 1,000 ms | DNS, TCP, TLS |
-| `readTimeout` | 2,000 ms | each reply; blocking commands add their own block time (ADR-009) |
+| `readTimeout` | 2,000 ms | each write and each reply; blocking commands add their own block time to their reply's (ADR-009) |
 | `operationDeadline` | 5,000 ms | the whole call: connections, handshake, redirects, retries |
 
 All are monotonic (`hrtime()`); per-call overrides are allowed. A blocking
 command with block time 0 requires `Deadline::none()` explicitly.
+
+`Core\Connection\Deadline` is an absolute instant: `Deadline::in($ms)` starts
+a budget of 0 to 10^12 ms now (RD_4603 outside that range), and its queries
+take a reading of `hrtime(true)`, so they are pure. What is left is rounded
+up to the microsecond, so only a deadline that has passed has nothing left;
+`earliest()` picks the one that ends first, which is how a read budget is
+capped by the operation's. A failure names the budget that ran out: the
+connect or read budget (RD_4622, RD_4624, RD_4625), or the operation's
+(RD_4629) when it was the earlier one.
 
 ### 6.4 Health
 
@@ -602,6 +621,10 @@ error`, `value is not an integer or out of range`), `MaxClientsReached` or
 | `attempt`, `redirects` | counts within the operation |
 | `execution` | `NotSent`, `Rejected`, `Unknown`, `Executed` |
 | `serverError` | prefix and message, with any echo of arguments cut |
+| `systemError` | the operating system's or the TLS library's words for a failed connect, write or read |
+
+`ValueObject\Diagnostics` holds them; what was not measured reads as a first
+attempt with nothing sent, no limit and no words.
 
 ## 10. Configuration
 

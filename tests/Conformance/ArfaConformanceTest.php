@@ -51,8 +51,8 @@ final class ArfaConformanceTest extends TestCase
 
     /** The concrete exceptions of the package, each built by named constructors only. */
     private const array EXCEPTIONS = [
-        'ArgumentRefusedException', 'ConflictingOptionsException', 'InvalidCommandNameException', 'InvalidOptionException',
-        'InvalidPrefixException', 'MalformedDsnException', 'MalformedFrameException', 'ReplyLimitExceededException',
+        'ArgumentRefusedException', 'ConflictingOptionsException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
+        'InvalidOptionException', 'InvalidPrefixException', 'MalformedDsnException', 'MalformedFrameException', 'ReplyLimitExceededException',
         'TlsUnavailableException', 'UnknownParameterException', 'UnsupportedSchemeException',
     ];
 
@@ -82,7 +82,10 @@ final class ArfaConformanceTest extends TestCase
     ];
 
     /** The enums no external contract reads. */
-    private const array PURE_ENUMS = ['Enum/FrameKind.php', 'Enum/ParseSignal.php', 'Enum/Protocol.php'];
+    private const array PURE_ENUMS = [
+        'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/FrameKind.php', 'Enum/ParseSignal.php',
+        'Enum/Phase.php', 'Enum/Protocol.php',
+    ];
 
     /** Spec 4.6.2 §17: the comment criteria C2 to C5 every type documents. */
     private const array COMMENT_MARKERS = ['Preconditions:', 'Thread-safety:', 'Side effects:', 'Example', 'References:'];
@@ -173,7 +176,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(25, $values);
+        self::assertSame(26, $values);
     }
 
     #[Test]
@@ -790,8 +793,13 @@ final class ArfaConformanceTest extends TestCase
         }
 
         $type = $parameter->getType();
+        $name = $type instanceof \ReflectionNamedType ? $type->getName() : 'mixed';
 
-        return match ($type instanceof \ReflectionNamedType ? $type->getName() : 'mixed') {
+        if (enum_exists($name)) {
+            return (new \ReflectionEnum($name))->getCases()[0]->getValue();
+        }
+
+        return match ($name) {
             'int' => 1,
             'string' => 'GET',
             default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),

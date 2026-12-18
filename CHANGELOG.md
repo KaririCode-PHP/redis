@@ -74,3 +74,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `TlsUnavailableException` and `InvalidPrefixException`, and the new rules
     of `InvalidOptionException`. No message repeats the DSN, a scheme or a
     parameter read from it, or a prefix.
+  - `Core\Connection\Lifecycle`, the state machine of SPEC-001 §6.1 as a
+    pure function over the state and the replies due: each command written
+    and each reply read is one event, so a reply cannot be read for the
+    wrong command, and a transition the table does not list is
+    `IllegalConnectionStateException` (RD_4628, Configuration).
+  - `Core\Connection\Deadline`, an absolute instant on `hrtime()` for the
+    connect, read and operation budgets of ADR-009, with `Deadline::none()`
+    for a block time of 0; `ValueObject\Diagnostics`, the record of
+    SPEC-001 §9.3, with the system's words for an I/O failure; and the enums
+    `ConnectionState`, `ConnectionEvent`, `Phase` and `Execution`.
