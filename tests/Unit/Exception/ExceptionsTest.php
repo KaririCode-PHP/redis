@@ -208,6 +208,8 @@ final class ExceptionsTest extends TestCase
             'not finite' => [static fn(): Throwable => ArgumentRefusedException::notFinite('INCRBYFLOAT'), '"INCRBYFLOAT" was not sent: a number is infinite, which the server refuses there.'],
             'nothing to write' => [static fn(): Throwable => ArgumentRefusedException::nothingToWrite('MSET'), '"MSET" was not sent: it takes at least one key and value.'],
             'negative offset' => [static fn(): Throwable => ArgumentRefusedException::negativeOffset('SETRANGE'), '"SETRANGE" was not sent: an offset into a string is 0 or more.'],
+            'score is NaN' => [static fn(): Throwable => ArgumentRefusedException::scoreIsNaN(), 'A score is a number or an infinity; NaN is not one.'],
+            'no member to write' => [static fn(): Throwable => ArgumentRefusedException::noMemberToWrite('ZADD'), '"ZADD" was not sent: it takes at least one member and score.'],
             'block not positive' => [static fn(): Throwable => ArgumentRefusedException::blockNotPositive(), 'A block time is more than 0 seconds and finite; Block::forever() waits without end.'],
             'no key' => [static fn(): Throwable => ArgumentRefusedException::noKey('LMPOP'), '"LMPOP" was not sent: it takes at least one key.'],
             'rank zero' => [static fn(): Throwable => ArgumentRefusedException::rankZero('LPOS'), '"LPOS" was not sent: a rank is not 0; 1 is the first match and -1 the last.'],

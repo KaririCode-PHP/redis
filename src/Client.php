@@ -10,6 +10,7 @@ use KaririCode\Redis\Contract\HashCommands;
 use KaririCode\Redis\Contract\KeyCommands;
 use KaririCode\Redis\Contract\ListCommands;
 use KaririCode\Redis\Contract\SetCommands;
+use KaririCode\Redis\Contract\SortedSetCommands;
 use KaririCode\Redis\Contract\StringCommands;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Catalog\BlockTime;
@@ -19,6 +20,7 @@ use KaririCode\Redis\Core\Command\KeyMethods;
 use KaririCode\Redis\Core\Command\ListMethods;
 use KaririCode\Redis\Core\Command\ReplyShape;
 use KaririCode\Redis\Core\Command\SetMethods;
+use KaririCode\Redis\Core\Command\SortedSetMethods;
 use KaririCode\Redis\Core\Command\StringMethods;
 use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
@@ -44,8 +46,9 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * call, and returns the reply in the model of ADR-004, a missing value as
  * null and an error as the exception of its code. The typed commands of
  * ADR-026 (`StringCommands`, `KeyCommands`, `HashCommands`,
- * `ListCommands`, `SetCommands`, ...) check their arguments before sending
- * and read one documented shape, the same in RESP2 and RESP3.
+ * `ListCommands`, `SetCommands`, `SortedSetCommands`, ...) check their
+ * arguments before sending and read one documented shape, the same in
+ * RESP2 and RESP3.
  *
  * Every call has one deadline (ADR-009), the configured operation budget or
  * the one the caller passes, and it bounds the connect, the handshake and
@@ -91,13 +94,14 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  *
  * @api
  */
-final readonly class Client implements StringCommands, KeyCommands, HashCommands, ListCommands, SetCommands
+final readonly class Client implements StringCommands, KeyCommands, HashCommands, ListCommands, SetCommands, SortedSetCommands
 {
     use StringMethods;
     use KeyMethods;
     use HashMethods;
     use ListMethods;
     use SetMethods;
+    use SortedSetMethods;
 
     /** Pub/Sub, which the subscriber of ADR-018 runs on a connection of its own. */
     private const array PUB_SUB = ['SUBSCRIBE', 'PSUBSCRIBE', 'SSUBSCRIBE', 'UNSUBSCRIBE', 'PUNSUBSCRIBE', 'SUNSUBSCRIBE'];

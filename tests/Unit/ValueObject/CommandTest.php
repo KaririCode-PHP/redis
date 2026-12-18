@@ -96,6 +96,11 @@ final class CommandTest extends TestCase
     {
         yield 'one decimal' => [1.5, '1.5'];
         yield 'integral float' => [3.0, '3'];
+        yield 'integral float with zeros' => [100.0, '100'];
+        yield 'integral float the exponent would shorten' => [1500.0, '1500'];
+        yield 'negative integral float' => [-20.0, '-20'];
+        yield 'largest whole number in plain digits' => [999_999_999_999_999.0, '999999999999999'];
+        yield 'smallest whole number with an exponent' => [1e15, '1.0e+15'];
         yield 'tenth' => [0.1, '0.1'];
         yield 'sum that needs seventeen digits' => [0.1 + 0.2, '0.30000000000000004'];
         yield 'negative' => [-2.25, '-2.25'];
@@ -117,6 +122,7 @@ final class CommandTest extends TestCase
         $written = Command::of('ZADD', 'k', $value, 'm')->words()[2];
 
         self::assertSame($word, $written);
+        self::assertSame($word, Command::word($value), 'the word an argument is sent as, asked alone');
         if (is_finite($value)) {
             self::assertSame($value, (float) $written);
         }

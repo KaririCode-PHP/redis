@@ -54,6 +54,16 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
         return new self('A block time is more than 0 seconds and finite; Block::forever() waits without end.');
     }
 
+    public static function scoreIsNaN(): self
+    {
+        return new self('A score is a number or an infinity; NaN is not one.');
+    }
+
+    public static function noMemberToWrite(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it takes at least one member and score.');
+    }
+
     public static function expiryNotPositive(): self
     {
         return new self('An expiry is a positive number of seconds or milliseconds, or a Unix time after 1970.');

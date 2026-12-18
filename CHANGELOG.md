@@ -221,6 +221,22 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `srandMember`, `srandMembers` (`Distinct`), `smove`, `sdiff`,
     `sdiffStore`, `sinter`, `sinterCard`, `sinterStore`, `sunion`,
     `sunionStore` and `sscan`; a RESP3 set reads as the list RESP2 sends.
+  - The sorted-set family: `Contract\SortedSetCommands` through
+    `Core\Command\SortedSetMethods`: `zadd` (with `Command\ScoreCondition`:
+    `NX`, `XX`, `GT`, `LT`, `XX GT`, `XX LT`), `zrem`, `zscore`,
+    `zmscore`, `zincrBy`, `zcard`, `zcount`, `zrank`, `zrevRank`, `zrange`
+    and `zrangeWithScores` by rank, `zrangeByScore` and
+    `zrangeByScoreWithScores` (`Command\ScoreRange`, `Command\Limit`,
+    `Enum\Order`), `zremRangeByRank`, `zremRangeByScore`, `zpopMin`,
+    `zpopMax` and their counts, `bzpopMin`, `bzpopMax`, `zmpop`, `bzmpop`
+    (`Enum\ScoreEnd`, as `ValueObject\SortedSetPop`), `zrandMember`,
+    `zrandMembers` and `zscan` (member and score, the member a string).
+    Members with scores read as `ValueObject\ScoredMember`, RESP3's pairs
+    of doubles and RESP2's flat strings alike. The set operations and the
+    lexical ranges go through `execute()` for now.
+  - `Command::word()` is public: the word an argument is sent as. A whole
+    float below 10^15 is now written in plain digits (`100`, not
+    `1.0e+2`); both read as the same double on the server.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

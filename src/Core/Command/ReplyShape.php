@@ -16,6 +16,8 @@ use KaririCode\Redis\ValueObject\HashFields;
 use KaririCode\Redis\ValueObject\ListPop;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
+use KaririCode\Redis\ValueObject\ScoredMember;
+use KaririCode\Redis\ValueObject\SortedSetPop;
 
 /**
  * Reads the value of a reply (ADR-004) as the one shape a typed method
@@ -297,6 +299,95 @@ final readonly class ReplyShape
     }
 
     /**
+     * A float or null: a missing score.
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function nullableNumber(Command $command, mixed $value): ?float
+    {
+        return $value === null ? null : $this->number($command, $value);
+    }
+
+    /**
+     * Each element as a float or null, in the server's order.
+     *
+     * @return list<?float>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function nullableNumbers(Command $command, mixed $value): array
+    {
+        if (!is_array($value)) {
+            $this->unreadable($command);
+        }
+
+        return array_values(array_map(fn(mixed $element): ?float => $this->nullableNumber($command, $element), $value));
+    }
+
+    /**
+     * Members with their scores: RESP3's list of pairs, or RESP2's flat
+     * list of member and score, or one pair alone (`ZPOPMIN` without a
+     * count); none for an empty list.
+     *
+     * @return list<ScoredMember>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function scoredMembers(Command $command, mixed $value): array
+    {
+        if (!is_array($value)) {
+            $this->unreadable($command);
+        }
+
+        $elements = array_values($value);
+        if (is_array($elements[0] ?? null)) {
+            return array_map(fn(mixed $pair): ScoredMember => $this->scoredPair($command, $pair), $elements);
+        }
+
+        return $this->flatScored($command, $elements);
+    }
+
+    /**
+     * A page of a `ZSCAN`: the next cursor, `0` at the end, and the
+     * members found with their scores.
+     *
+     * @return array{string, list<ScoredMember>}
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function scoredPage(Command $command, mixed $value): array
+    {
+        [$cursor, $flat] = $this->page($command, $value);
+
+        return [$cursor, $this->flatScored($command, $flat)];
+    }
+
+    /**
+     * What a pop from one of several sorted sets took, null when it took
+     * none: the key, member and score (`BZPOPMIN`), or the key and a list
+     * of members with scores (`ZMPOP`).
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function sortedSetPop(Command $command, mixed $value): ?SortedSetPop
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if (!is_array($value) || !in_array(needle: count($value), haystack: [2, 3], strict: true)) {
+            $this->unreadable($command);
+        }
+
+        $elements = array_values($value);
+        $members = count($elements) === 3
+            ? [new ScoredMember(member: $this->text($command, $elements[1] ?? null), score: $this->number($command, $elements[2] ?? null))]
+            : $this->scoredMembers($command, $elements[1] ?? null);
+
+        return $members === [] ? $this->unreadable($command) : new SortedSetPop(key: $this->text($command, $elements[0] ?? null), members: $members);
+    }
+
+    /**
      * A yes or no: the integers 1 and 0, or a RESP3 boolean.
      *
      * @throws UnexpectedReplyException
@@ -386,6 +477,40 @@ final readonly class ReplyShape
         }
 
         return array_values(array_map(fn(mixed $code): int => $this->integer($command, $code), $value));
+    }
+
+    /**
+     * A member and its score from a pair of them.
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function scoredPair(Command $command, mixed $pair): ScoredMember
+    {
+        if (!is_array($pair) || count($pair) !== 2) {
+            $this->unreadable($command);
+        }
+
+        $elements = array_values($pair);
+
+        return new ScoredMember(member: $this->text($command, $elements[0] ?? null), score: $this->number($command, $elements[1] ?? null));
+    }
+
+    /**
+     * Members with their scores from a flat list of member and score; a
+     * member without its score is read as a missing score and refused.
+     *
+     * @param list<mixed> $flat
+     *
+     * @return list<ScoredMember>
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function flatScored(Command $command, array $flat): array
+    {
+        return array_map(
+            fn(array $pair): ScoredMember => new ScoredMember(member: $this->text($command, $pair[0] ?? null), score: $this->number($command, $pair[1] ?? null)),
+            array_chunk($flat, 2),
+        );
     }
 
     /** @throws UnexpectedReplyException */

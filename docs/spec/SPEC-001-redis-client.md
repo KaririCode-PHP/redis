@@ -131,17 +131,17 @@ the milestone of §18 that brings each part is in brackets:
 | Namespace | Holds |
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
-| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, ...) [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement` [M2]; `ReadPreference` [M3–M4] |
-| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields` and `ListPop` [M2–M6] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, ...) [M2–M7] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement`, `Order`, `ScoreEnd` [M2]; `ReadPreference` [M3–M4] |
+| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields`, `ListPop`, `ScoredMember` and `SortedSetPop` [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
 | `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2] |
-| `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, `ListMove`, `Block`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
-| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, `SetMethods`, ...) [M2] |
+| `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, `ListMove`, `Block`, `ScoreCondition`, `ScoreRange`, `Limit`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
+| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, `SetMethods`, `SortedSetMethods`, ...) [M2] |
 | `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
@@ -163,7 +163,8 @@ phpredis). No `require-dev` for tools (ADR-025).
 - A command is a RESP array of bulk strings: `*<n>\r\n` then
   `$<len>\r\n<bytes>\r\n` per argument; inline commands are never sent.
 - `string` arguments are sent as bytes; `int` in decimal; `float` in the
-  shortest decimal that round-trips, `inf` and `-inf` for infinities; `NAN`
+  shortest decimal that round-trips, a whole number below 10^15 in plain
+  digits (`100`, not `1.0e+2`), `inf` and `-inf` for infinities; `NAN`
   is refused (RD_4760); `bool` and `null` are refused, so a caller never sends
   `"1"` or `""` by accident.
 - A pipeline is the concatenation of its commands' frames, written with as
@@ -571,7 +572,9 @@ key, reads as missing for each field, and any other count is RD_4652.
 A typed blocking method takes a `Command\Block`: some seconds, which
 `execute()` adds to the call's default deadline as for any blocking
 command, or `Block::forever()`, block time 0, which runs the call with
-`Deadline::none()` (ADR-009).
+`Deadline::none()` (ADR-009). Members with scores read as
+`ValueObject\ScoredMember` from RESP3's pairs of a string and a double and
+from RESP2's flat list of strings alike, and a score as a float.
 
 `execute(Command $command, ?Deadline $deadline = null, Idempotent
 $idempotent = Idempotent::No): mixed` returns the value of the reply
