@@ -28,6 +28,8 @@ use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Core\Execution\KeyPrefix;
+use KaririCode\Redis\Core\Routing\Router;
+use KaririCode\Redis\Core\Routing\StandaloneRouter;
 use KaririCode\Redis\Core\Execution\Script;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\FrameKind;
@@ -135,7 +137,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     /** Commands that transaction() sends itself, around the commands it queues. */
     private const array TRANSACTION = ['MULTI', 'EXEC', 'DISCARD', 'WATCH', 'UNWATCH'];
 
-    private Connection $connection;
+    private Router $router;
 
     private BlockTime $blockTimes;
 
@@ -152,7 +154,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         private ClientConfig $config,
         ?Closure $transports = null,
     ) {
-        $this->connection = new Connection($config, $transports ?? static fn(): Transport => new StreamTransport());
+        $this->router = new StandaloneRouter($config, $transports ?? static fn(): Transport => new StreamTransport());
         $this->blockTimes = new BlockTime();
         $this->catalog = new CommandCatalog();
         $this->prefix = $config->prefix === '' ? null : new KeyPrefix($config->prefix);
@@ -200,7 +202,11 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $attempt = new Attempt(idempotent: $idempotent === Idempotent::Yes || $this->readsOnly($sent));
 
         return $this->retrying(
-            exchange: fn(Attempt $attempt): mixed => $this->valueOf(command: $sent, reply: $this->connection->exchange(commands: [$sent], operation: $operation, readBudgets: $readBudgets, attempt: $attempt)[0]),
+            exchange: function (Attempt $attempt) use ($sent, $operation, $readBudgets): mixed {
+                $connection = $this->router->primary($operation, $attempt);
+
+                return $this->valueOf(connection: $connection, command: $sent, reply: $connection->exchange(commands: [$sent], operation: $operation, readBudgets: $readBudgets, attempt: $attempt)[0]);
+            },
             operation: $operation,
             attempt: $attempt,
         );
@@ -278,11 +284,11 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
             }
         }
 
-        if ($watch !== [] && ($session === null || $this->connection->session() !== $session)) {
+        if ($watch !== [] && ($session === null || $session[0]->session() !== $session[1])) {
             return TransactionResult::aborted();
         }
 
-        return $this->committed(queued: $queued, watching: $watch !== []);
+        return $this->committed(queued: $queued, watching: $session);
     }
 
     /**
@@ -316,13 +322,13 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      */
     public function server(): ?ServerInfo
     {
-        return $this->connection->server();
+        return $this->router->server();
     }
 
-    /** Closes the connection; the next call opens a new one. */
+    /** Closes the connections; the next call opens new ones. */
     public function close(): void
     {
-        $this->connection->close();
+        $this->router->close();
     }
 
     /**
@@ -339,7 +345,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     /**
      * Milliseconds to wait before the call runs again, or null when it ends
      * with $failure: its command may have run and the call may not run
-     * twice, the node answered `READONLY` and a standalone client has no
+     * twice, the node answered `READONLY` and the router has no other
      * primary to find (ADR-010), the policy says no, or the delay would
      * reach the deadline.
      */
@@ -348,7 +354,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $diagnostics = $failure->diagnostics;
         $unknown = $diagnostics->execution !== Execution::NotSent && $diagnostics->execution !== Execution::Rejected;
         $policy = $this->config->retry;
-        if ($unknown && !$diagnostics->idempotent || $failure instanceof ReadOnlyReplicaException || !$policy->shouldRetry($failure, $diagnostics->attempt)) {
+        if ($unknown && !$diagnostics->idempotent || $failure instanceof ReadOnlyReplicaException && !$this->router->canFindAnotherPrimary() || !$policy->shouldRetry($failure, $diagnostics->attempt)) {
             return null;
         }
 
@@ -361,7 +367,9 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     /**
      * Runs $exchange until it succeeds, or until the failure is one not to
      * repeat, as the retry policy and the client's own rules decide
-     * (§8.5); the failure that ends it is the last attempt's.
+     * (§8.5); the router hears of each failure first, so the next attempt
+     * goes where the topology now says (§7.4). The failure that ends it is
+     * the last attempt's.
      *
      * @template T
      *
@@ -377,6 +385,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
             try {
                 return $exchange($attempt);
             } catch (ExchangeFailure $failure) {
+                $this->router->failed($failure);
                 $delay = $this->delayBeforeRetry(failure: $failure, operation: $operation) ?? throw $failure;
                 usleep($delay * 1_000);
                 $attempt = $attempt->next();
@@ -402,13 +411,17 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $operation = $deadline ?? Deadline::in(min($this->config->timeouts->operationMs + array_sum($blocks), Deadline::LONGEST_MS));
         $readBudgets = array_map(fn(int $block): ?int => $this->readBudgets($block)[0], $blocks);
         $attempt = new Attempt(idempotent: array_all($sent, fn(Command $command): bool => $this->readsOnly($command)));
-        $frames = $this->retrying(
-            exchange: fn(Attempt $attempt): array => $this->connection->exchange(commands: $sent, operation: $operation, readBudgets: $readBudgets, attempt: $attempt),
+        [$connection, $frames] = $this->retrying(
+            exchange: function (Attempt $attempt) use ($sent, $operation, $readBudgets): array {
+                $connection = $this->router->primary($operation, $attempt);
+
+                return [$connection, $connection->exchange(commands: $sent, operation: $operation, readBudgets: $readBudgets, attempt: $attempt)];
+            },
             operation: $operation,
             attempt: $attempt,
         );
 
-        return $this->results(commands: $sent, frames: $frames);
+        return $this->results(connection: $connection, commands: $sent, frames: $frames);
     }
 
     /**
@@ -444,51 +457,64 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      * The replies of a batch as values, a refusal as an error at its
      * position, with what throws the exception of each refusal.
      *
+     * @param Connection $connection the connection that read them
      * @param list<Command> $commands as sent
      * @param list<Frame> $frames
      */
-    private function results(array $commands, array $frames): PipelineResult
+    private function results(Connection $connection, array $commands, array $frames): PipelineResult
     {
         $values = array_map(
-            fn(Command $command, Frame $frame): mixed => $frame->value instanceof ErrorReply ? $frame->value : $this->valueOf(command: $command, reply: $frame),
+            fn(Command $command, Frame $frame): mixed => $frame->value instanceof ErrorReply ? $frame->value : $this->valueOf(connection: $connection, command: $command, reply: $frame),
             $commands,
             $frames,
         );
 
-        return new PipelineResult($values, fn(int $position): mixed => $this->connection->valueOf($commands[$position], $frames[$position]));
+        return new PipelineResult($values, static fn(int $position): mixed => $connection->valueOf($commands[$position], $frames[$position]));
     }
 
     /**
-     * Sends `WATCH` for the keys and returns the socket that holds it.
+     * Sends `WATCH` for the keys and returns the connection and the socket
+     * that hold it, or null when the socket closed already.
      *
      * @param list<string> $keys
      *
+     * @return array{Connection, int}|null
+     *
      * @throws RedisException a failure of the connection
      */
-    private function watched(array $keys): ?int
+    private function watched(array $keys): ?array
     {
         $watch = $this->prefix?->apply(command: Command::of('WATCH', ...$keys), family: $this->family()) ?? Command::of('WATCH', ...$keys);
         $operation = Deadline::in($this->config->timeouts->operationMs);
-        $this->shape->ok($watch, $this->retrying(
-            exchange: fn(Attempt $attempt): mixed => $this->valueOf(command: $watch, reply: $this->connection->exchange(commands: [$watch], operation: $operation, attempt: $attempt)[0]),
+        $connection = $this->retrying(
+            exchange: function (Attempt $attempt) use ($watch, $operation): Connection {
+                $connection = $this->router->primary($operation, $attempt);
+                $this->shape->ok($watch, $this->valueOf(connection: $connection, command: $watch, reply: $connection->exchange(commands: [$watch], operation: $operation, attempt: $attempt)[0]));
+
+                return $connection;
+            },
             operation: $operation,
             attempt: new Attempt(idempotent: true),
-        ));
+        );
+        $session = $connection->session();
 
-        return $this->connection->session();
+        return $session === null ? null : [$connection, $session];
     }
 
     /**
      * Sends `UNWATCH` on the socket that holds the `WATCH`, when it still
      * does; a closed one took the `WATCH` with it.
      *
+     * @param array{Connection, int} $session the connection and the socket watched() returned
+     *
      * @throws RedisException a failure of the connection
      */
-    private function unwatched(int $session): void
+    private function unwatched(array $session): void
     {
-        if ($this->connection->session() === $session) {
+        [$connection, $socket] = $session;
+        if ($connection->session() === $socket) {
             $unwatch = Command::of('UNWATCH');
-            $this->shape->ok($unwatch, $this->valueOf(command: $unwatch, reply: $this->connection->exchange(commands: [$unwatch], operation: Deadline::in($this->config->timeouts->operationMs))[0]));
+            $this->shape->ok($unwatch, $this->valueOf(connection: $connection, command: $unwatch, reply: $connection->exchange(commands: [$unwatch], operation: Deadline::in($this->config->timeouts->operationMs))[0]));
         }
     }
 
@@ -519,33 +545,39 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      * reads what `EXEC` says.
      *
      * @param list<Command> $queued as sent
+     * @param array{Connection, int}|null $watching the connection that holds the `WATCH`, which alone may run the
+     *                                           transaction, or null when nothing is watched
      *
      * @throws TransactionDiscardedException when the server refused a queued command
      * @throws RedisException a failure of the connection
      */
-    private function committed(array $queued, bool $watching): TransactionResult
+    private function committed(array $queued, ?array $watching): TransactionResult
     {
         $exec = Command::of('EXEC');
         $batch = [Command::of('MULTI'), ...$queued, $exec];
         $operation = Deadline::in($this->config->timeouts->operationMs);
-        $frames = $watching
-            ? $this->connection->exchange(commands: $batch, operation: $operation)
+        [$connection, $frames] = $watching !== null
+            ? [$watching[0], $watching[0]->exchange(commands: $batch, operation: $operation)]
             : $this->retrying(
-                exchange: fn(Attempt $attempt): array => $this->connection->exchange(commands: $batch, operation: $operation, attempt: $attempt),
+                exchange: function (Attempt $attempt) use ($batch, $operation): array {
+                    $connection = $this->router->primary($operation, $attempt);
+
+                    return [$connection, $connection->exchange(commands: $batch, operation: $operation, attempt: $attempt)];
+                },
                 operation: $operation,
                 attempt: new Attempt(),
             );
         foreach (array_slice(array: $frames, offset: 1, length: count($queued)) as $index => $frame) {
             if ($frame->value instanceof ErrorReply) {
-                $this->connection->discarded(refused: $queued[$index], error: $frame->value);
+                $connection->discarded(refused: $queued[$index], error: $frame->value);
             }
         }
 
-        $replies = $this->shape->execReplies(exec: $exec, value: $this->connection->valueOf($exec, $frames[count($queued) + 1] ?? new Frame(null, FrameKind::Reply)), queued: count($queued));
+        $replies = $this->shape->execReplies(exec: $exec, value: $connection->valueOf($exec, $frames[count($queued) + 1] ?? new Frame(null, FrameKind::Reply)), queued: count($queued));
 
         return $replies === null
             ? TransactionResult::aborted()
-            : TransactionResult::committed($this->results(commands: $queued, frames: array_map(static fn(mixed $reply): Frame => new Frame($reply, FrameKind::Reply), $replies)));
+            : TransactionResult::committed($this->results(connection: $connection, commands: $queued, frames: array_map(static fn(mixed $reply): Frame => new Frame($reply, FrameKind::Reply), $replies)));
     }
 
     /**
@@ -554,13 +586,13 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      *
      * @throws RedisException the exception of an error reply, or a key outside the prefix
      */
-    private function valueOf(Command $command, Frame $reply): mixed
+    private function valueOf(Connection $connection, Command $command, Frame $reply): mixed
     {
         if ($this->prefix === null) {
-            return $this->connection->valueOf($command, $reply);
+            return $connection->valueOf($command, $reply);
         }
 
-        return $this->prefix->strip(command: $command, reply: $this->connection->valueOf($command, $reply), node: $this->config->endpoint->label());
+        return $this->prefix->strip(command: $command, reply: $connection->valueOf($command, $reply), node: $connection->node());
     }
 
     /** Whether the catalog says the command only reads: flagged READONLY, every key read-only (ADR-006). */
@@ -572,7 +604,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     /** The family the server named in the handshake, whose catalog names its commands; Redis before the first. */
     private function family(): ServerFamily
     {
-        return $this->connection->server()?->family() ?? ServerFamily::Redis;
+        return $this->router->server()?->family() ?? ServerFamily::Redis;
     }
 
     /** Refuses, before sending it, a command `execute()` does not run. */

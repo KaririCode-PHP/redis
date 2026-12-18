@@ -362,6 +362,12 @@ final class ClientTest extends TestCase
             {
                 $this->recorded->close();
             }
+
+            #[\Override]
+            public function isClosedByPeer(): bool
+            {
+                return $this->recorded->isClosedByPeer();
+            }
         };
         $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), retry: new RecordingRetryPolicy());
         $client = new Client($config, static fn(): Transport => $slow);

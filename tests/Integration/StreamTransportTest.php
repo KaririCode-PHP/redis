@@ -254,6 +254,30 @@ final class StreamTransportTest extends ServerTestCase
         $server->close();
     }
 
+    /**
+     * SPEC-001 §6.6: an idle socket the peer closed reads as closed, one
+     * that holds bytes does not, and the look takes none of them.
+     */
+    #[Test]
+    public function tellsAnIdleSocketThePeerClosedWithoutReadingIt(): void
+    {
+        self::assertFalse($this->transport->isClosedByPeer(), 'nothing is open');
+        $server = LocalServer::listen();
+        self::assertNull($this->transport->open($server->endpoint, new TlsOptions(), Deadline::in(1_000)));
+        $peer = $server->accept();
+        self::assertFalse($this->transport->isClosedByPeer(), 'open and silent');
+
+        fwrite($peer, "+PONG\r\n");
+        usleep(20_000);
+        self::assertFalse($this->transport->isClosedByPeer(), 'bytes wait to be read');
+        self::assertSame("+PONG\r\n", $this->transport->receive(Deadline::in(1_000)), 'the look took none of them');
+
+        fclose($peer);
+        usleep(20_000);
+        self::assertTrue($this->transport->isClosedByPeer());
+        $server->close();
+    }
+
     #[Test]
     public function readsAResetAsTheEnd(): void
     {

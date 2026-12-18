@@ -51,7 +51,10 @@ use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
 use KaririCode\Redis\Exception\Resp3UnavailableException;
+use KaririCode\Redis\Exception\RoleMismatchException;
 use KaririCode\Redis\Exception\ScriptBusyException;
+use KaririCode\Redis\Exception\SentinelMasterUnknownException;
+use KaririCode\Redis\Exception\SentinelUnreachableException;
 use KaririCode\Redis\Exception\ScriptNotFoundException;
 use KaririCode\Redis\Exception\ServerErrorException;
 use KaririCode\Redis\Exception\ServerLoadingException;
@@ -90,6 +93,9 @@ use Throwable;
 #[CoversClass(MalformedDsnException::class)]
 #[CoversClass(UnsupportedSchemeException::class)]
 #[CoversClass(UnknownParameterException::class)]
+#[CoversClass(SentinelUnreachableException::class)]
+#[CoversClass(SentinelMasterUnknownException::class)]
+#[CoversClass(RoleMismatchException::class)]
 #[CoversClass(ConflictingOptionsException::class)]
 #[CoversClass(TlsUnavailableException::class)]
 #[CoversClass(InvalidPrefixException::class)]
@@ -270,6 +276,7 @@ final class ExceptionsTest extends TestCase
             'node address' => [static fn(): Throwable => MalformedDsnException::nodeAddress(), RedisCode::DsnMalformed, 'A node DSN names one host, an optional port and an optional database number as its path.' . self::GRAMMAR],
             'db parameter not a number' => [static fn(): Throwable => MalformedDsnException::databaseNotANumber(), RedisCode::DsnMalformed, 'The "db" parameter of a unix DSN is a database number.' . self::GRAMMAR],
             'parameter repeated or empty' => [static fn(): Throwable => MalformedDsnException::parameterRepeatedOrEmpty(), RedisCode::DsnMalformed, 'Each DSN parameter appears once and has a value.' . self::GRAMMAR],
+            'no Sentinel knows the service' => [static fn(): Throwable => SentinelMasterUnknownException::byEverySentinel(), RedisCode::SentinelMasterUnknown, 'Every Sentinel that answered knows no primary of the configured service.'],
             'scheme' => [static fn(): Throwable => UnsupportedSchemeException::notSupported(), RedisCode::DsnSchemeUnsupported, 'A DSN scheme is "redis", "rediss" or "unix"; the Sentinel and cluster forms arrive with their milestones (SPEC-001 §18).'],
             'parameter outside the list' => [static fn(): Throwable => UnknownParameterException::notInGrammar(), RedisCode::DsnParameterUnknown, 'A DSN parameter is not in the closed list of SPEC-001 §10.3.'],
             'parameter of a later milestone' => [static fn(): Throwable => UnknownParameterException::notYetSupported(), RedisCode::DsnParameterUnknown, 'A DSN parameter belongs to a feature of a later milestone (SPEC-001 §18), which this version does not have yet.'],
@@ -308,6 +315,8 @@ final class ExceptionsTest extends TestCase
             'unresolved' => [static fn(): Throwable => HostUnresolvedException::byResolver($diagnostics), RedisCode::HostUnresolved, RuntimeFailure::class, 'The node\'s host name did not resolve to an address; nothing was sent.'],
             'connect timed out' => [static fn(): Throwable => ConnectTimedOutException::withinBudget($diagnostics), RedisCode::ConnectTimedOut, DeadlineFailure::class, 'The connection was not established within the connect budget; nothing was sent.'],
             'TLS handshake' => [static fn(): Throwable => TlsHandshakeFailedException::withNode($diagnostics), RedisCode::TlsHandshakeFailed, RuntimeFailure::class, 'The TLS handshake with the node failed: its certificate, its name or the protocol version was refused; nothing was sent.'],
+            'no Sentinel answered' => [static fn(): Throwable => SentinelUnreachableException::noneAnswered($diagnostics), RedisCode::SentinelUnreachable, RuntimeFailure::class, 'No Sentinel answered: Redis Sentinel is unreachable.'],
+            'role of the node' => [static fn(): Throwable => RoleMismatchException::notPrimary($diagnostics), RedisCode::RoleMismatch, RuntimeFailure::class, 'The node the Sentinels named did not answer ROLE as a primary before the deadline.'],
             'write timed out' => [static fn(): Throwable => WriteTimedOutException::withinBudget($diagnostics), RedisCode::WriteTimedOut, DeadlineFailure::class, 'The node did not take the commands\' bytes within the read budget; the connection is discarded.'],
             'read timed out' => [static fn(): Throwable => ReadTimedOutException::withinBudget($diagnostics), RedisCode::ReadTimedOut, DeadlineFailure::class, 'No complete reply arrived within the read budget; the connection is discarded.'],
             'closed by peer' => [static fn(): Throwable => ClosedByPeerException::whileReplyDue($diagnostics), RedisCode::ClosedByPeer, RuntimeFailure::class, 'The node closed the connection while a reply was due; the connection is discarded.'],
@@ -364,6 +373,8 @@ final class ExceptionsTest extends TestCase
             HostUnresolvedException::byResolver($diagnostics)->diagnostics,
             ConnectTimedOutException::withinBudget($diagnostics)->diagnostics,
             TlsHandshakeFailedException::withNode($diagnostics)->diagnostics,
+            SentinelUnreachableException::noneAnswered($diagnostics)->diagnostics,
+            RoleMismatchException::notPrimary($diagnostics)->diagnostics,
             WriteTimedOutException::withinBudget($diagnostics)->diagnostics,
             ReadTimedOutException::withinBudget($diagnostics)->diagnostics,
             ClosedByPeerException::whileReplyDue($diagnostics)->diagnostics,

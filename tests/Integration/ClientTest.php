@@ -10,14 +10,11 @@ use KaririCode\Redis\Configuration\Timeouts;
 use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Execution;
-use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Enum\ServerFamily;
-use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
-use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
 use KaririCode\Redis\Exception\ServerLoadingException;
 use KaririCode\Redis\Tests\Support\LocalServer;
@@ -135,37 +132,31 @@ final class ClientTest extends ServerTestCase
     }
 
     /**
-     * Scenario S02: the server drops the connection (`CLIENT KILL`) and the
-     * next command finds it closed after it left. A read runs again on a
-     * new connection; a write does not, since it may have run, unless the
-     * call says it may run twice.
+     * An idle connection the server dropped (`CLIENT KILL`, as a Sentinel
+     * does to the clients of a node it reconfigures) is found closed before
+     * the next command leaves, so that command runs on a new connection, a
+     * write too, since no byte of it was sent (SPEC-001 §6.6). A reply lost
+     * after the command left is Scenario S02 of the unit suite.
      */
     #[Test]
     #[TestWith([ServerFamily::Redis])]
     #[TestWith([ServerFamily::Valkey])]
-    public function repeatsAReadOnANewConnectionButNotAWriteWhoseReplyWasLost(ServerFamily $family): void
+    public function runsOnANewConnectionAfterTheServerDroppedTheIdleOne(ServerFamily $family): void
     {
         $admin = $this->connect($family);
         $client = new Client(new ClientConfig(endpoint: self::endpoint($family)));
         $key = self::key();
         $client->execute(Command::of('SET', $key, 'kept'));
+        $first = self::id($client);
+
+        $admin->call('CLIENT', 'KILL', 'ID', $first);
+        self::assertSame('kept', $client->execute(Command::of('GET', $key)), 'a read on a new connection');
 
         $admin->call('CLIENT', 'KILL', 'ID', self::id($client));
-        self::assertSame('kept', $client->execute(Command::of('GET', $key)), 'read again on a new connection');
-
-        $admin->call('CLIENT', 'KILL', 'ID', self::id($client));
-        try {
-            $client->execute(Command::of('INCR', $key . ':hits'));
-            self::fail('the connection was not dropped');
-        } catch (ClosedByPeerException|ConnectionResetException $e) {
-            self::assertSame([Execution::Unknown, false, 1], [$e->diagnostics->execution, $e->diagnostics->idempotent, $e->diagnostics->attempt]);
-        }
-
-        $admin->call('CLIENT', 'KILL', 'ID', self::id($client));
-        self::assertSame('OK', $client->execute(Command::of('SET', $key, 'again'), idempotent: Idempotent::Yes));
-        self::assertSame('again', $client->execute(Command::of('GET', $key)));
-        self::assertNull($client->execute(Command::of('GET', $key . ':hits')), 'the server dropped the increment unread');
-        $client->execute(Command::of('DEL', $key));
+        self::assertSame(1, $client->execute(Command::of('INCR', $key . ':hits')), 'a write, sent once, on a new connection');
+        self::assertSame('1', $client->execute(Command::of('GET', $key . ':hits')));
+        self::assertNotSame($first, self::id($client));
+        $client->execute(Command::of('DEL', $key, $key . ':hits'));
         $client->close();
     }
 

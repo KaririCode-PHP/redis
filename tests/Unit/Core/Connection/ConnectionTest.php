@@ -46,6 +46,7 @@ use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ReadTimedOutException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\RoleMismatchException;
 use KaririCode\Redis\Exception\Resp3UnavailableException;
 use KaririCode\Redis\Exception\ScriptBusyException;
 use KaririCode\Redis\Exception\ScriptNotFoundException;
@@ -113,6 +114,61 @@ final class ConnectionTest extends TestCase
         $second = $connection->exchange([Command::of('PING')], Deadline::in(5_000));
 
         self::assertSame('PONG', $second[0]->value, 'the second exchange did not open again');
+    }
+
+    /**
+     * A socket the server closed while it was idle, as a Sentinel closes
+     * the clients of a node it reconfigures, is found before the next
+     * command leaves, so the command goes whole on a new socket (SPEC-001
+     * §6.6, §7.2).
+     */
+    #[Test]
+    public function opensANewSocketBeforeSendingWhenTheServerClosedTheIdleOne(): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n", self::HANDSHAKE, ":1\r\n"]);
+        $connection = self::connection($transport);
+        $connection->exchange([Command::of('PING')], Deadline::in(5_000));
+        $transport->closeByPeer();
+
+        self::assertSame(ConnectionState::Closed, $connection->tidy());
+        self::assertSame(1, $connection->exchange([Command::of('INCR', 'hits')], Deadline::in(5_000))[0]->value);
+        self::assertSame(self::handshake() . self::bytes(Command::of('PING')) . self::handshake() . self::bytes(Command::of('INCR', 'hits')), $transport->written, 'nothing went to the closed socket');
+        self::assertSame(2, $connection->session(), 'the second socket');
+        self::assertSame(ConnectionState::Ready, $connection->tidy(), 'an idle socket the server keeps stays');
+    }
+
+    /** SPEC-001 §7.2: a primary a Sentinel named answers ROLE in the handshake's round trip. */
+    #[Test]
+    public function checksTheNodesRoleInTheHandshake(): void
+    {
+        $role = "*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n";
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE . $role, "+PONG\r\n"]);
+        $connection = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $transport, 'master');
+
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value);
+        self::assertTrue(str_ends_with($transport->written, self::bytes(Command::of('ROLE'), Command::of('PING'))), 'ROLE ends the handshake');
+        self::assertSame('10.0.0.5:6381', $connection->node());
+    }
+
+    /** Scenario S12: a node that answers ROLE as a replica fails the handshake with nothing sent, and its socket closes. */
+    #[Test]
+    public function failsTheHandshakeOfANodeOfAnotherRole(): void
+    {
+        $replica = "*5\r\n$5\r\nslave\r\n$8\r\n10.0.0.6\r\n:6381\r\n$9\r\nconnected\r\n:42\r\n";
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE . $replica]);
+        $connection = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $transport, 'master');
+
+        $failure = self::failure(static fn(): array => $connection->exchange([Command::of('SET', 'k', 'v')], Deadline::in(5_000)), RoleMismatchException::class);
+
+        self::assertSame(['10.0.0.5:6381', Phase::Handshake, Execution::NotSent, 'ROLE', 'slave'], [$failure->diagnostics->node, $failure->diagnostics->phase, $failure->diagnostics->execution, $failure->diagnostics->command, $failure->diagnostics->serverError]);
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        self::assertFalse($transport->isOpen());
+        self::assertStringNotContainsString(self::bytes(Command::of('SET', 'k', 'v')), $transport->written);
+
+        $odd = new RecordedTransport(incoming: [self::HANDSHAKE . "+master\r\n"]);
+        $unread = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $odd, 'master');
+        $failure = self::failure(static fn(): array => $unread->exchange([Command::of('PING')], Deadline::in(5_000)), RoleMismatchException::class);
+        self::assertSame('', $failure->diagnostics->serverError, 'a reply that is not ROLE\'s array names no role');
     }
 
     #[Test]
@@ -280,6 +336,12 @@ final class ConnectionTest extends TestCase
             public function close(): void
             {
                 $this->recorded->close();
+            }
+
+            #[\Override]
+            public function isClosedByPeer(): bool
+            {
+                return $this->recorded->isClosedByPeer();
             }
         });
 

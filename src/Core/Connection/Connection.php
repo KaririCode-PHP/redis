@@ -44,6 +44,7 @@ use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ReadTimedOutException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\Exception\RoleMismatchException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
 use KaririCode\Redis\Exception\Resp3UnavailableException;
 use KaririCode\Redis\Exception\ScriptBusyException;
@@ -157,6 +158,9 @@ final class Connection
     /** Holds the connection during each exchange on a persistent socket, for the shutdown function. */
     private readonly ?ShutdownGuard $guard;
 
+    /** The role the node must answer to `ROLE` in each handshake; null when it is not checked (SPEC-001 §7.2). */
+    private ?string $role = null;
+
     /** Bytes the exchange in progress has written, for its diagnostics. */
     private int $written = 0;
 
@@ -192,6 +196,21 @@ final class Connection
         }
     }
 
+    /**
+     * A connection whose every handshake checks that the node answers
+     * `ROLE` with $role, `master` for a primary a Sentinel named, so no
+     * command reaches a node of another role (SPEC-001 §7.2).
+     *
+     * @param Closure(): Transport $transports makes the transport of each socket the connection opens
+     */
+    public static function checkingRole(ClientConfig $config, Closure $transports, string $role): self
+    {
+        $connection = new self($config, $transports);
+        $connection->role = $role;
+
+        return $connection;
+    }
+
     /** Where the connection stands in the table of SPEC-001 §6.1. */
     public function state(): ConnectionState
     {
@@ -222,7 +241,7 @@ final class Connection
         if ($failure !== null) {
             $this->lifecycle = $this->lifecycle->after(ConnectionEvent::ConnectFailed);
             $diagnostics = new Diagnostics(
-                node: $this->config->endpoint->label(),
+                node: $this->node(),
                 phase: Phase::Connect,
                 execution: Execution::NotSent,
                 idempotent: $this->attempt->idempotent,
@@ -265,8 +284,7 @@ final class Connection
     public function exchange(array $commands, Deadline $operation, array $readBudgets = [], Attempt $attempt = new Attempt()): array
     {
         $this->attempt = $attempt;
-        $this->letGoAfterFork();
-        $this->closeUnlessIdle();
+        $this->tidy();
         $this->guard?->watch($this);
         if ($this->lifecycle->state === ConnectionState::Closed) {
             $this->open($operation);
@@ -280,6 +298,32 @@ final class Connection
         $this->guard?->release();
 
         return $replies;
+    }
+
+    /**
+     * Readies the connection for its next exchange without writing a byte
+     * and returns the state that remains: `Ready`, an idle socket of this
+     * process that the server has not closed, or `Closed`. It lets go of a
+     * socket another process owns (ADR-008), closes one left in the middle
+     * of an exchange, and closes one the server closed while it was idle,
+     * so the next exchange opens a new one before it sends anything
+     * (SPEC-001 §6.6), and a router finds the node again first (§7.2).
+     */
+    public function tidy(): ConnectionState
+    {
+        $this->letGoAfterFork();
+        $this->closeUnlessIdle();
+        if ($this->lifecycle->state === ConnectionState::Ready && $this->transport->isClosedByPeer()) {
+            $this->close();
+        }
+
+        return $this->lifecycle->state;
+    }
+
+    /** The node the connection talks to, as diagnostics name it. */
+    public function node(): string
+    {
+        return $this->config->endpoint->label();
     }
 
     /**
@@ -302,7 +346,7 @@ final class Connection
     public function discarded(Command $refused, ErrorReply $error): never
     {
         throw TransactionDiscardedException::byServer(new Diagnostics(
-            node: $this->config->endpoint->label(),
+            node: $this->node(),
             phase: Phase::Read,
             execution: Execution::Rejected,
             idempotent: $this->attempt->idempotent,
@@ -336,7 +380,7 @@ final class Connection
         }
 
         $diagnostics = new Diagnostics(
-            node: $this->config->endpoint->label(),
+            node: $this->node(),
             phase: $this->lifecycle->state === ConnectionState::Handshaking ? Phase::Handshake : Phase::Read,
             execution: Execution::Rejected,
             idempotent: $this->attempt->idempotent,
@@ -448,7 +492,7 @@ final class Connection
      */
     private function handshake(Deadline $operation): void
     {
-        $plan = new Handshake($this->config);
+        $plan = new Handshake($this->config, $this->role);
         $commands = $plan->commands();
         $replies = $this->roundTrip($commands, $operation);
         if ($plan->resets()) {
@@ -466,7 +510,9 @@ final class Connection
 
         try {
             foreach ($commands as $index => $command) {
-                if (!$plan->isOptional($command)) {
+                if ($command->name === 'ROLE') {
+                    $this->checkRole(expected: $plan->role(), answered: $this->valueOf($command, $replies[$index]));
+                } elseif (!$plan->isOptional($command)) {
                     $this->valueOf($command, $replies[$index]);
                 }
             }
@@ -477,6 +523,37 @@ final class Connection
         }
 
         $this->server = $switched ? $this->serverFrom($replies[0]) : new ServerInfo(protocol: 2);
+    }
+
+    /**
+     * Fails the handshake when the node answered `ROLE` with another role
+     * than the one checked: a Sentinel named it with stale information, or
+     * a failover has not ended (SPEC-001 §7.2).
+     *
+     * @throws RoleMismatchException
+     */
+    private function checkRole(?string $expected, mixed $answered): void
+    {
+        $role = '';
+        if (is_array($answered) && isset($answered[0]) && is_string($answered[0])) {
+            $role = $answered[0];
+        }
+
+        if ($expected === null || $role === $expected) {
+            return;
+        }
+
+        throw RoleMismatchException::notPrimary(new Diagnostics(
+            node: $this->node(),
+            phase: Phase::Handshake,
+            execution: Execution::NotSent,
+            idempotent: $this->attempt->idempotent,
+            command: 'ROLE',
+            bytesWritten: $this->written,
+            bytesRead: $this->received,
+            attempt: $this->attempt->number,
+            serverError: $role,
+        ));
     }
 
     /**
@@ -499,7 +576,7 @@ final class Connection
         }
 
         $diagnostics = new Diagnostics(
-            node: $this->config->endpoint->label(),
+            node: $this->node(),
             phase: Phase::Handshake,
             execution: Execution::NotSent,
             idempotent: $this->attempt->idempotent,
@@ -526,7 +603,7 @@ final class Connection
         }
 
         $diagnostics = new Diagnostics(
-            node: $this->config->endpoint->label(),
+            node: $this->node(),
             phase: Phase::Handshake,
             execution: Execution::Rejected,
             idempotent: $this->attempt->idempotent,
@@ -553,7 +630,7 @@ final class Connection
         }
 
         $diagnostics = new Diagnostics(
-            node: $this->config->endpoint->label(),
+            node: $this->node(),
             phase: Phase::Handshake,
             execution: Execution::NotSent,
             idempotent: $this->attempt->idempotent,
@@ -588,7 +665,7 @@ final class Connection
             if ($sent instanceof IoFailure) {
                 $index = self::inFlight($frames, $this->written);
                 $diagnostics = new Diagnostics(
-                    node: $this->config->endpoint->label(),
+                    node: $this->node(),
                     phase: $this->phase(Phase::Write),
                     execution: $index === 0 ? Execution::NotSent : $this->execution(),
                     idempotent: $this->attempt->idempotent,
@@ -642,7 +719,7 @@ final class Connection
         }
 
         $diagnostics = new Diagnostics(
-            node: $this->config->endpoint->label(),
+            node: $this->node(),
             phase: $this->phase(Phase::Read),
             execution: $this->execution(),
             idempotent: $this->attempt->idempotent,

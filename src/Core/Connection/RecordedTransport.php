@@ -64,6 +64,8 @@ final class RecordedTransport implements Transport
 
     private bool $open = false;
 
+    private bool $closedByPeer = false;
+
     /**
      * @param list<string|IoFailure> $incoming what each receive() returns, in order
      * @param list<IoFailure|null> $opens what each open() returns, in order; null opens
@@ -83,6 +85,7 @@ final class RecordedTransport implements Transport
         $this->reuseKeys[] = $reuseKey;
         $outcome = array_shift($this->opens);
         $this->open = $outcome === null;
+        $this->closedByPeer = false;
 
         return $outcome;
     }
@@ -128,5 +131,18 @@ final class RecordedTransport implements Transport
     public function isOpen(): bool
     {
         return $this->open;
+    }
+
+    /** True once closeByPeer() ended the open connection, until the next open(). */
+    #[\Override]
+    public function isClosedByPeer(): bool
+    {
+        return $this->open && $this->closedByPeer;
+    }
+
+    /** The peer closes the open connection while it is idle, as a server that kills its clients does. */
+    public function closeByPeer(): void
+    {
+        $this->closedByPeer = true;
     }
 }

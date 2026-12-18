@@ -121,6 +121,22 @@ final class RecordedTransportTest extends TestCase
         self::assertSame("+OK\r\n", $transport->receive(Deadline::none()), 'the script survives a reconnection');
     }
 
+    #[Test]
+    public function readsAsClosedByThePeerOnceToldUntilItOpensAgain(): void
+    {
+        $transport = new RecordedTransport();
+        $transport->closeByPeer();
+        self::assertFalse($transport->isClosedByPeer(), 'nothing is open');
+
+        self::open($transport);
+        self::assertFalse($transport->isClosedByPeer());
+        $transport->closeByPeer();
+        self::assertTrue($transport->isClosedByPeer());
+
+        self::open($transport);
+        self::assertFalse($transport->isClosedByPeer(), 'a new socket');
+    }
+
     private static function open(RecordedTransport $transport): void
     {
         self::assertNull($transport->open(Endpoint::tcp('127.0.0.1'), new TlsOptions(), Deadline::in(1_000)));
