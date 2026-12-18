@@ -60,7 +60,7 @@ final class ArfaConformanceTest extends TestCase
         'CommandNotAllowedException', 'CommandRejectedException', 'ConflictingOptionsException', 'ConnectTimedOutException',
         'ConnectionRefusedException', 'ConnectionResetException', 'CrossSlotException', 'GroupExistsException',
         'GroupNotFoundException', 'HostUnresolvedException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
-        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'MalformedDsnException',
+        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysUnknownException', 'MalformedDsnException',
         'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
         'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
         'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',

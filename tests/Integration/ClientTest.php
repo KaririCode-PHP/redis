@@ -15,6 +15,7 @@ use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ClosedByPeerException;
+use KaririCode\Redis\Exception\CommandNotAllowedException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
@@ -24,6 +25,7 @@ use KaririCode\Redis\Tests\Support\RecordingRetryPolicy;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
+use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
@@ -302,6 +304,75 @@ final class ClientTest extends ServerTestCase
         $second->execute(Command::of('DEL', $key));
         $first->close();
         $second->close();
+    }
+
+    /**
+     * A key prefix on both servers and protocols (ADR-015): keys stored under
+     * it, `SCAN` within it even when the prefix holds glob characters, keys
+     * in replies without it, script `KEYS` under it, and the commands that
+     * reach beyond it refused.
+     */
+    #[Test]
+    #[TestWith([ServerFamily::Redis, Protocol::Auto])]
+    #[TestWith([ServerFamily::Valkey, Protocol::Auto])]
+    #[TestWith([ServerFamily::Redis, Protocol::Resp2])]
+    #[TestWith([ServerFamily::Valkey, Protocol::Resp2])]
+    public function keepsEveryKeyUnderItsPrefix(ServerFamily $family, Protocol $protocol): void
+    {
+        $prefix = 'kariricode:prefix:' . bin2hex(random_bytes(4)) . ':[x]*?:';
+        $client = new Client(new ClientConfig(endpoint: self::endpoint($family), protocol: $protocol, prefix: $prefix));
+        $raw = $this->connect($family);
+        $outside = 'kariricode:prefix:' . bin2hex(random_bytes(4)) . ':outside';
+        $raw->call('SET', $outside, 'x');
+
+        $client->execute(Command::of('SET', 'a', '1'));
+        $client->execute(Command::of('RPUSH', 'jobs', 'job-7'));
+        $client->execute(Command::of('XADD', 'events', '1-0', 'f', 'v'));
+        self::assertSame('1', $raw->call('GET', $prefix . 'a'), 'stored under the prefix');
+
+        self::assertSame(['a', 'events', 'jobs'], self::scanned($client), 'only the prefix\'s keys, without it');
+        self::assertSame(['jobs', 'job-7'], $client->execute(Command::of('BLPOP', 'jobs', 1)));
+        self::assertSame('1', $client->execute(Command::of('EVAL', "return redis.call('GET', KEYS[1])", 1, 'a')), 'script KEYS');
+
+        $read = $client->execute(Command::of('XREAD', 'STREAMS', 'events', '0'));
+        $streams = $read instanceof Map ? $read->keys() : array_map(static fn(mixed $stream): mixed => is_array($stream) ? $stream[0] : null, (array) $read);
+        self::assertSame(['events'], $streams, 'stream names without the prefix');
+
+        try {
+            $client->execute(Command::of('FLUSHDB'));
+            self::fail('FLUSHDB reached beyond the prefix');
+        } catch (CommandNotAllowedException) {
+        }
+
+        self::assertSame('x', $raw->call('GET', $outside), 'untouched');
+        self::assertSame(2, $client->execute(Command::of('DEL', 'a', 'events')));
+        $raw->call('DEL', $outside);
+        $client->close();
+    }
+
+    /**
+     * Every key `SCAN` finds, sorted.
+     *
+     * @return list<string>
+     */
+    private static function scanned(Client $client): array
+    {
+        $keys = [];
+        $cursor = '0';
+        do {
+            $page = $client->execute(Command::of('SCAN', $cursor, 'COUNT', 1_000));
+            self::assertIsArray($page);
+            [$cursor, $found] = $page;
+            self::assertIsString($cursor);
+            self::assertIsArray($found);
+            foreach ($found as $key) {
+                self::assertIsString($key);
+                $keys[] = $key;
+            }
+        } while ($cursor !== '0');
+        sort($keys);
+
+        return $keys;
     }
 
     private static function id(Client $client): int

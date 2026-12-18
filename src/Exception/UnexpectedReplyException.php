@@ -8,12 +8,14 @@ use KaririCode\Exception\RuntimeException as RuntimeFailure;
 use KaririCode\Redis\ValueObject\Diagnostics;
 
 /**
- * RD_4652: a reply of another shape than its command documents, read where
- * the handshake checks the shape: `RESET` answers `RESET`, and `HELLO 3`
- * answers its map or an error. Anything else means the connection was out
- * of step with its replies, a reused socket that still held bytes of an
- * earlier exchange, so every reply after would answer another command. The
+ * RD_4652: a reply of another shape than its command documents. Where the
+ * handshake checks the shape (`RESET` answers `RESET`, and `HELLO 3` its
+ * map or an error), anything else means the connection was out of step
+ * with its replies, a reused socket that still held bytes of an earlier
+ * exchange, so every reply after would answer another command: the
  * connection is discarded unread, and the caller's command was not sent.
+ * Under a key prefix, a key in a reply that lacks the prefix (ADR-015)
+ * names a key the client never asked about; the command ran.
  *
  * A fault of the dependency or of what the socket carried: the Runtime
  * family (ADR-027); a retry runs on a new socket (ADR-012).
@@ -33,7 +35,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *         $e->diagnostics->command; // 'RESET'
  *     }
  *
- * References: ADR-004; ADR-008; ADR-012; ADR-027; SPEC-001 §4.5, §6.2, §9.1, §9.3.
+ * References: ADR-004; ADR-008; ADR-012; ADR-015; ADR-027; SPEC-001 §4.5, §6.2, §9.1, §9.3, §13.6.
  *
  * @api
  */
@@ -56,5 +58,10 @@ final class UnexpectedReplyException extends RuntimeFailure implements ExchangeF
     public static function toHello(Diagnostics $diagnostics): self
     {
         return new self($diagnostics, 'The server answered HELLO 3 with neither its map nor an error: the connection is out of step with its replies, so it is discarded unread.');
+    }
+
+    public static function keyOutsideThePrefix(Diagnostics $diagnostics): self
+    {
+        return new self($diagnostics, 'A key in the reply lacks the key prefix: the reply names a key the client never asked about.');
     }
 }

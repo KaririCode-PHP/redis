@@ -158,6 +158,17 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     holds the connection during each exchange), or by the next exchange;
     a command now counts as sent from its first byte. Scenarios S06 and
     S09 are delivered.
+  - The key prefix of SPEC-001 §13.6 (ADR-015), `Core\Execution\KeyPrefix`:
+    on every key a command names, found by the key specifications of the
+    server's family, the native extractors and `Key` marks, script `KEYS`
+    and `SORT` patterns included; off every key a reply names (the pops,
+    `SCAN`'s page, `XREAD`'s streams in RESP2 and RESP3); `SCAN` kept inside
+    it with the glob characters of the prefix escaped. Refused under a
+    prefix, before sending: `FLUSHDB`, `FLUSHALL`, `DBSIZE`, `KEYS` and
+    `RANDOMKEY` (RD_4762), and a command the catalog does not know without
+    marked keys (`KeysUnknownException`, RD_4704, now Configuration: only
+    marking the keys fixes it). A key outside the prefix in a reply is
+    RD_4652, `Executed`.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

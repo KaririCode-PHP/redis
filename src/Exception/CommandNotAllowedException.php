@@ -13,7 +13,8 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * database, the user, the protocol), which the configuration sets and every
  * new connection's handshake restores; and those that change how many
  * replies the server sends, since a connection reads one reply per command
- * (ADR-008).
+ * (ADR-008). Under a key prefix: the commands that reach every key of the
+ * database, beyond the prefix (ADR-015).
  *
  * A mistake of the calling code, which only a change of that code fixes:
  * the Configuration family (ADR-027).
@@ -29,7 +30,7 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Example:
  *     $client->execute(Command::of('SELECT', 2)); // throws CommandNotAllowedException
  *
- * References: ADR-008; ADR-018; ADR-027; SPEC-001 §8.1, §9.1.
+ * References: ADR-008; ADR-015; ADR-018; ADR-027; SPEC-001 §8.1, §9.1, §13.6.
  *
  * @api
  */
@@ -53,5 +54,10 @@ final class CommandNotAllowedException extends ConfigurationFailure implements R
     public static function changesTheReplies(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it changes how many replies the server sends, and the connection reads one reply per command.');
+    }
+
+    public static function reachesBeyondThePrefix(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it reaches every key of the database, beyond the key prefix (ADR-015).');
     }
 }

@@ -139,7 +139,7 @@ the milestone of §18 that brings each part is in brackets:
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
 | `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
-| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
+| `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2] |
 | `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
 | `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
@@ -705,7 +705,7 @@ change of configuration or of the calling code fixes it (ADR-027).
 | 4701 | `SlotUnassigned` | Runtime | no node serves the slot after a refresh |
 | 4702 | `TopologyUnavailable` | Runtime | no seed or known node answered |
 | 4703 | `KeysSpanSlots` | Configuration | a transaction, script or single-slot command with keys in several slots, caught before sending |
-| 4704 | `KeysUnknown` | Runtime | a cluster command whose keys cannot be found |
+| 4704 | `KeysUnknown` | Configuration | a command whose keys cannot be found where they are needed: under a key prefix, and in a cluster; marking them with `Key` fixes it |
 | 4705 | `NoReplicaAvailable` | Runtime | read preference `Replica` and none is healthy |
 | 4706 | `ClusterRedirectUnexpected` | Configuration | `MOVED` or `ASK` on a client not configured for cluster |
 | 4730 | `SentinelUnreachable` | Runtime | no Sentinel answered |
@@ -924,6 +924,21 @@ script `KEYS`; stripped from keys in replies; `SCAN MATCH` escaped; channels
 only when configured; `FLUSHDB`, `FLUSHALL`, `DBSIZE`, `KEYS`, `RANDOMKEY`
 refused under a prefix (RD_4762).
 
+`Core\Execution\KeyPrefix` does it for `execute()`, and so for every typed
+command. Keys come from the key specifications of the server's family, the
+native extractors (§5.3) and the arguments marked with `Key`; the patterns
+of `SORT` (`BY`, `GET`, never `BY nosort` or `GET #`) take the prefix too,
+and slot-only arguments (a sharded channel) do not. A command the catalog
+does not know needs its keys marked (RD_4704) until the run-time completion
+of ADR-006 arrives. `SCAN` gets a `MATCH` pattern that starts with the
+prefix, its glob characters (`*`, `?`, `[`, `]`, `\`) escaped, whether the
+caller gave a pattern or not. Replies lose the prefix where they name keys:
+the key of `BLPOP`, `BRPOP`, `BZPOPMIN`, `BZPOPMAX`, `LMPOP`, `BLMPOP`,
+`ZMPOP` and `BZMPOP`, `SCAN`'s page, and the stream names of `XREAD` and
+`XREADGROUP`, in RESP3's map as in RESP2's list. A key there without the
+prefix is RD_4652, with the execution `Executed`, so the call never runs
+again.
+
 ## 14. Ecosystem interface points
 
 | Component | Seam | Change in that component |
@@ -1053,4 +1068,7 @@ The README's *Limits* section mirrors this list for each release:
   name of its own;
 - a persistent client registers a shutdown function, which PHP keeps until
   the process ends: a worker that builds a persistent client per job keeps
-  one more each time, so keep one client per configuration.
+  one more each time, so keep one client per configuration;
+- under a key prefix, a command the catalog does not know (a module's, or a
+  newer server's) needs its keys marked with `Key` until the run-time
+  completion of ADR-006 (`COMMAND INFO`) arrives.

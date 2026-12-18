@@ -33,6 +33,7 @@ use KaririCode\Redis\Exception\InvalidCommandNameException;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\InvalidPrefixException;
 use KaririCode\Redis\Exception\KeyExistsException;
+use KaririCode\Redis\Exception\KeysUnknownException;
 use KaririCode\Redis\Exception\MalformedDsnException;
 use KaririCode\Redis\Exception\MalformedFrameException;
 use KaririCode\Redis\Exception\MasterDownException;
@@ -94,6 +95,7 @@ use Throwable;
 #[CoversClass(InvalidPrefixException::class)]
 #[CoversClass(IllegalConnectionStateException::class)]
 #[CoversClass(ClosedByPeerException::class)]
+#[CoversClass(KeysUnknownException::class)]
 #[CoversClass(UnexpectedReplyException::class)]
 #[CoversClass(ConnectTimedOutException::class)]
 #[CoversClass(ConnectionRefusedException::class)]
@@ -212,6 +214,18 @@ final class ExceptionsTest extends TestCase
             ConfigurationFailure::class,
             '[RD_4762] "MONITOR" was not sent: it changes how many replies the server sends, and the connection reads one reply per command.',
         ];
+        yield 'a command beyond the prefix' => [
+            static fn(): Throwable => CommandNotAllowedException::reachesBeyondThePrefix('FLUSHDB'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "FLUSHDB" was not sent: it reaches every key of the database, beyond the key prefix (ADR-015).',
+        ];
+        yield 'keys the client cannot find' => [
+            static fn(): Throwable => KeysUnknownException::withoutMarks('JSON.GET'),
+            RedisCode::KeysUnknown,
+            ConfigurationFailure::class,
+            '[RD_4704] "JSON.GET" was not sent: the catalog does not know its keys and no argument is marked as one; mark them with Key, so the key prefix reaches them.',
+        ];
         yield 'option' => [
             static fn(): Throwable => InvalidOptionException::limitBelowOne('depth'),
             RedisCode::OptionInvalid,
@@ -269,6 +283,7 @@ final class ExceptionsTest extends TestCase
             'operation deadline' => [static fn(): Throwable => OperationDeadlineExceededException::beforeItEnded($diagnostics), RedisCode::OperationDeadlineExceeded, DeadlineFailure::class, 'The operation did not finish within its deadline; the connection is discarded.'],
             'stale reply to RESET' => [static fn(): Throwable => UnexpectedReplyException::toReset($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'A reused connection answered RESET with another reply: it still held bytes of an earlier exchange, so it is discarded unread.'],
             'HELLO out of step' => [static fn(): Throwable => UnexpectedReplyException::toHello($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'The server answered HELLO 3 with neither its map nor an error: the connection is out of step with its replies, so it is discarded unread.'],
+            'key outside the prefix' => [static fn(): Throwable => UnexpectedReplyException::keyOutsideThePrefix($diagnostics), RedisCode::UnexpectedReply, RuntimeFailure::class, 'A key in the reply lacks the key prefix: the reply names a key the client never asked about.'],
         ];
         foreach ($exchange as $name => [$build, $code, $family, $text]) {
             yield 'exchange: ' . $name => [$build, $code, $family, '[RD_' . $code->value . '] ' . $text];
@@ -323,6 +338,7 @@ final class ExceptionsTest extends TestCase
             OperationDeadlineExceededException::beforeItEnded($diagnostics)->diagnostics,
             UnexpectedReplyException::toReset($diagnostics)->diagnostics,
             UnexpectedReplyException::toHello($diagnostics)->diagnostics,
+            UnexpectedReplyException::keyOutsideThePrefix($diagnostics)->diagnostics,
             ServerErrorException::byServer($diagnostics)->diagnostics,
             CommandRejectedException::byServer($diagnostics)->diagnostics,
             WrongTypeException::byServer($diagnostics)->diagnostics,

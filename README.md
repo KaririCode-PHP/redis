@@ -107,6 +107,11 @@ What milestone M2 has added so far:
   sockets; every checkout starts with `RESET` and the handshake in one round
   trip, a socket that still holds an earlier reply is discarded unread, and
   one left in the middle of an exchange is closed, at shutdown too.
+- **A key prefix that reaches every key**: found by the key specifications,
+  so script `KEYS` and `SORT` patterns get it, taken off the keys replies
+  name (`BLPOP`, `SCAN`, `XREAD`), with `SCAN` kept inside it even when the
+  prefix holds glob characters, and `FLUSHDB`, `KEYS` and their like
+  refused under it.
 
 ## Requirements
 
@@ -267,6 +272,8 @@ that part is not empty.
 - A persistent client registers a shutdown function, which PHP keeps until
   the process ends: in a long-running worker, keep one client per
   configuration rather than one per job.
+- Under a key prefix, a command the catalog does not know (a module's, or a
+  newer server's) needs its keys marked with `Key` (SPEC-001 §13.6).
 - A process created by `fork()` that inherits a TLS connection sends the TLS
   close alert on the shared socket when PHP frees it, which ends the
   parent's session: connect after forking (SPEC-001 §19).

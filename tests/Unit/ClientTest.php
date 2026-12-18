@@ -22,6 +22,7 @@ use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ServerLoadingException;
+use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\Tests\Support\RecordingRetryPolicy;
 use KaririCode\Redis\Tests\Support\WatchedTransport;
@@ -407,6 +408,43 @@ final class ClientTest extends TestCase
             self::fail('a standalone client has no primary to find');
         } catch (ReadOnlyReplicaException $e) {
             self::assertSame(1, $e->diagnostics->attempt);
+        }
+
+        self::assertSame([], $policy->attempts, 'the policy was not asked');
+    }
+
+    /** A key prefix goes on every key the command names and comes off every key the reply names (ADR-015). */
+    #[Test]
+    public function putsTheKeyPrefixOnTheCommandAndTakesItOffTheReply(): void
+    {
+        $transport = new WatchedTransport(new RecordedTransport(incoming: [self::HANDSHAKE, "*2\r\n$8\r\napp:jobs\r\n$5\r\njob-7\r\n"]));
+        $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), prefix: 'app:'), static fn(): WatchedTransport => $transport);
+
+        self::assertSame(['jobs', 'job-7'], $client->execute(Command::of('BLPOP', 'jobs', 1)));
+        self::assertStringEndsWith("*3\r\n$5\r\nBLPOP\r\n$8\r\napp:jobs\r\n$1\r\n1\r\n", $transport->recorded->written);
+
+        $written = $transport->recorded->written;
+        try {
+            $client->execute(Command::of('FLUSHDB'));
+            self::fail('FLUSHDB reached beyond the prefix');
+        } catch (CommandNotAllowedException) {
+            self::assertSame($written, $transport->recorded->written, 'refused before sending');
+        }
+    }
+
+    /** A reply that names a key outside the prefix ends the call: the command ran, so it never runs again. */
+    #[Test]
+    public function neverRepeatsACallWhoseReplyNamedAKeyOutsideThePrefix(): void
+    {
+        $policy = new RecordingRetryPolicy();
+        $transport = new WatchedTransport(new RecordedTransport(incoming: [self::HANDSHAKE, "*2\r\n$5\r\nother\r\n$1\r\nx\r\n", "*2\r\n$8\r\napp:jobs\r\n$1\r\nx\r\n"]));
+        $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), retry: $policy, prefix: 'app:'), static fn(): WatchedTransport => $transport);
+
+        try {
+            $client->execute(Command::of('BLPOP', 'jobs', 1));
+            self::fail('a key outside the prefix was accepted');
+        } catch (UnexpectedReplyException $e) {
+            self::assertSame([Execution::Executed, 'BLPOP'], [$e->diagnostics->execution, $e->diagnostics->command]);
         }
 
         self::assertSame([], $policy->attempts, 'the policy was not asked');
