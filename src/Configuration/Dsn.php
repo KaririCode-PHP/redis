@@ -14,7 +14,8 @@ use KaririCode\Redis\ValueObject\Endpoint;
 /**
  * A connection string read strictly (ADR-016): `redis://` and `rediss://`
  * for a node, `redis+sentinel://` and `rediss+sentinel://` for a service
- * Redis Sentinel monitors, `unix://` for a socket, with percent-encoded
+ * Redis Sentinel monitors, `redis+cluster://` and `rediss+cluster://` for a
+ * cluster named by its seeds, `unix://` for a socket, with percent-encoded
  * credentials, the database in the path (or the `db` parameter of a
  * socket) and a closed list of query parameters. Anything outside the
  * grammar is an error, never a silent default: a misspelled `read_timeout`
@@ -25,8 +26,9 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * brackets, port 6379 by default); a Sentinel DSN names its Sentinels,
  * separated by commas (port 26379 by default), then the service. The
  * userinfo is the primary's; `sentinel_username` and `sentinel_password`
- * are the Sentinels'. The cluster form of SPEC-001 §10.2, and the
- * parameters of later milestones, are refused until those features exist.
+ * are the Sentinels'. A cluster DSN names its seeds (port 6379 by default)
+ * and no path. The parameters of later milestones are refused until those
+ * features exist.
  *
  * Thread-safety: immutable.
  *
@@ -47,7 +49,7 @@ use KaririCode\Redis\ValueObject\Endpoint;
  */
 final readonly class Dsn
 {
-    private const array SCHEMES = ['redis', 'rediss', 'redis+sentinel', 'rediss+sentinel', 'unix'];
+    private const array SCHEMES = ['redis', 'rediss', 'redis+sentinel', 'rediss+sentinel', 'redis+cluster', 'rediss+cluster', 'unix'];
 
     /** The parameters of SPEC-001 §10.3 this version reads. */
     private const array PARAMETERS = [
@@ -71,7 +73,7 @@ final readonly class Dsn
 
     /** @param array<string, string> $parameters */
     private function __construct(
-        public Endpoint|SentinelService $endpoint,
+        public Endpoint|SentinelService|ClusterSeeds $endpoint,
         public ?Credentials $credentials,
         public int $database,
         public bool $tls,
@@ -104,6 +106,7 @@ final readonly class Dsn
         return match (true) {
             $scheme === 'unix' => self::socket($location, $parameters),
             $sentinel => self::service(location: $location, parameters: $parameters, tls: $scheme === 'rediss+sentinel'),
+            str_ends_with($scheme, '+cluster') => self::cluster(location: $location, parameters: $parameters, tls: $scheme === 'rediss+cluster'),
             default => self::node(location: $location, parameters: $parameters, tls: $scheme === 'rediss'),
         };
     }
@@ -163,7 +166,7 @@ final readonly class Dsn
         return new self(
             endpoint: new SentinelService(
                 name: rawurldecode($match['service']),
-                sentinels: array_map(self::sentinel(...), explode(',', $match['sentinels'])),
+                sentinels: array_map(static fn(string $sentinel): Endpoint => self::listed(text: $sentinel, defaultPort: self::SENTINEL_PORT), explode(',', $match['sentinels'])),
                 credentials: self::sentinelCredentials($parameters),
             ),
             credentials: self::credentials($userinfo),
@@ -174,15 +177,38 @@ final readonly class Dsn
     }
 
     /**
-     * One Sentinel of a Sentinel DSN's list, which matched HOST_AND_PORT.
+     * A cluster DSN: `[userinfo@]seed[,seed...]`, with no path, since a
+     * cluster serves database 0.
+     *
+     * @param array<string, string> $parameters
+     */
+    private static function cluster(string $location, array $parameters, bool $tls): self
+    {
+        [$userinfo, $address] = self::userinfo($location);
+        if (array_key_exists('db', $parameters) || preg_match(pattern: '/\A' . self::HOST_AND_PORT . '(?:,' . self::HOST_AND_PORT . ')*\z/', subject: $address) !== 1) {
+            throw MalformedDsnException::clusterAddress();
+        }
+
+        return new self(
+            endpoint: new ClusterSeeds(array_map(static fn(string $seed): Endpoint => self::listed(text: $seed, defaultPort: self::NODE_PORT), explode(',', $address))),
+            credentials: self::credentials($userinfo),
+            database: 0,
+            tls: $tls,
+            parameters: $parameters,
+        );
+    }
+
+    /**
+     * One endpoint of a DSN's list of Sentinels or seeds, which matched
+     * HOST_AND_PORT.
      *
      * @throws InvalidOptionException when the host or the port is not valid
      */
-    private static function sentinel(string $text): Endpoint
+    private static function listed(string $text, int $defaultPort): Endpoint
     {
         preg_match(pattern: '/\A' . self::HOST_AND_PORT . '\z/', subject: $text, matches: $part);
 
-        return self::endpoint(host: $part[1] ?? '', port: $part[2] ?? '', defaultPort: self::SENTINEL_PORT);
+        return self::endpoint(host: $part[1] ?? '', port: $part[2] ?? '', defaultPort: $defaultPort);
     }
 
     /**

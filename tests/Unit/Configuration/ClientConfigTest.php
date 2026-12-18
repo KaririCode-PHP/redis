@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Tests\Unit\Configuration;
 
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Configuration\Timeouts;
@@ -29,6 +30,7 @@ use PHPUnit\Framework\TestCase;
  */
 #[CoversClass(ClientConfig::class)]
 #[CoversClass(SentinelService::class)]
+#[CoversClass(ClusterSeeds::class)]
 #[CoversClass(Timeouts::class)]
 #[CoversClass(TlsOptions::class)]
 final class ClientConfigTest extends TestCase
@@ -84,6 +86,11 @@ final class ClientConfigTest extends TestCase
             static fn(): ClientConfig => new ClientConfig(endpoint: new SentinelService('cache', [Endpoint::tcp('s1', 26379), Endpoint::unix('/run/sentinel.sock')]), tls: new TlsOptions(enabled: true)),
             RedisCode::OptionsConflict,
         ];
+        yield 'TLS on a seed\'s socket' => [
+            static fn(): ClientConfig => new ClientConfig(endpoint: new ClusterSeeds([Endpoint::tcp('h', 7000), Endpoint::unix('/run/redis.sock')]), tls: new TlsOptions(enabled: true)),
+            RedisCode::OptionsConflict,
+        ];
+        yield 'a cluster without seeds' => [static fn(): ClusterSeeds => new ClusterSeeds([]), RedisCode::OptionInvalid];
         yield 'an empty service name' => [static fn(): SentinelService => new SentinelService('', [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
         yield 'a service name with a line feed' => [static fn(): SentinelService => new SentinelService("cache\n", [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
         yield 'a service name with a delete' => [static fn(): SentinelService => new SentinelService("cache\x7F", [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];

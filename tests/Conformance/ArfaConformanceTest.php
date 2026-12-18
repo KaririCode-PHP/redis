@@ -60,14 +60,14 @@ final class ArfaConformanceTest extends TestCase
         'CommandNotAllowedException', 'CommandRejectedException', 'ConflictingOptionsException', 'ConnectTimedOutException',
         'ConnectionRefusedException', 'ConnectionResetException', 'CrossSlotException', 'GroupExistsException',
         'GroupNotFoundException', 'HostUnresolvedException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
-        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysUnknownException', 'MalformedDsnException',
+        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysSpanSlotsException', 'KeysUnknownException', 'MalformedDsnException',
         'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
         'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
         'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
-        'ReadTimedOutException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
+        'ReadTimedOutException', 'RedirectLimitExceededException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
         'ScriptBusyException', 'ScriptNotFoundException', 'SentinelMasterUnknownException', 'SentinelUnreachableException',
-        'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException',
-        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
+        'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException', 'SlotUnassignedException',
+        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TopologyUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
         'UnexpectedReplyException', 'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException',
         'WrongCredentialsException', 'WrongTypeException',
     ];
@@ -225,7 +225,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(37, $values);
+        self::assertSame(38, $values);
     }
 
     /**
@@ -906,6 +906,7 @@ final class ArfaConformanceTest extends TestCase
         return match ($name) {
             'int' => 1,
             'string' => 'GET',
+            'array' => [1, 2],
             Diagnostics::class => new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Read, execution: Execution::Unknown),
             default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
         };

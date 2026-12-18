@@ -29,7 +29,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *     try {
  *         $client->get('session:42');
  *     } catch (SentinelUnreachableException $e) {
- *         $e->diagnostics->node; // '10.0.0.1:26379, 10.0.0.2:26379'
+ *         $e->diagnostics->node; // '10.0.0.1:26379,10.0.0.2:26379/cache'
  *     }
  *
  * References: ADR-010; ADR-027; SPEC-001 §7.2, §9.1; redis.io "Sentinel
