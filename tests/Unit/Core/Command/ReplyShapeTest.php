@@ -43,6 +43,7 @@ final class ReplyShapeTest extends TestCase
         $shape->ok($command, 'OK');
         self::assertSame(['a', 'b'], $shape->texts($command, [3 => 'a', 9 => 'b']), 'a list');
         self::assertSame([3, -1], $shape->integers($command, [4 => 3, 9 => -1]), 'a list');
+        self::assertSame([true, false, true], $shape->flags($command, [4 => 1, 7 => 0, 9 => true]), 'a list');
         self::assertSame([null, 7], [$shape->nullableInteger($command, null), $shape->nullableInteger($command, 7)]);
         self::assertSame([[], ['a']], [$shape->textsOrNone($command, null), $shape->textsOrNone($command, ['a'])]);
         self::assertSame(['17', ['a']], $shape->page($command, ['17', ['a']]));
@@ -74,6 +75,7 @@ final class ReplyShapeTest extends TestCase
         $fields = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->fields($command, $value);
         $fieldsPage = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->fieldsPage($command, $value);
         $integers = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->integers($command, $value);
+        $flags = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->flags($command, $value);
         $nullableInteger = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->nullableInteger($command, $value);
         $ok = static function (ReplyShape $shape, Command $command, mixed $value): mixed {
             $shape->ok($command, $value);
@@ -109,6 +111,8 @@ final class ReplyShapeTest extends TestCase
         yield 'fields: a string' => [$fields, 'a'];
         yield 'fields page: a name without its value' => [$fieldsPage, ['0', ['a']]];
         yield 'integers: a string inside' => [$integers, [1, '2']];
+        yield 'flags: 2 inside' => [$flags, [1, 2]];
+        yield 'flags: an integer' => [$flags, 1];
         yield 'integers: an integer' => [$integers, 1];
         yield 'nullable integer: a string' => [$nullableInteger, '1'];
     }

@@ -215,6 +215,12 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `Command\Block` says how long a blocking method waits: some seconds,
     added to the call's default deadline, or `Block::forever()`, which runs
     the call with `Deadline::none()`.
+  - The set family: `Contract\SetCommands` through
+    `Core\Command\SetMethods`: `sadd`, `srem`, `smembers`, `sismember`,
+    `smismember` (one bool per member), `scard`, `spop`, `spopCount`,
+    `srandMember`, `srandMembers` (`Distinct`), `smove`, `sdiff`,
+    `sdiffStore`, `sinter`, `sinterCard`, `sinterStore`, `sunion`,
+    `sunionStore` and `sscan`; a RESP3 set reads as the list RESP2 sends.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

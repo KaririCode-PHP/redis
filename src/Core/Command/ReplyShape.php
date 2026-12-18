@@ -311,6 +311,22 @@ final readonly class ReplyShape
     }
 
     /**
+     * Each element as a yes or no, in the server's order.
+     *
+     * @return list<bool>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function flags(Command $command, mixed $value): array
+    {
+        if (!is_array($value)) {
+            $this->unreadable($command);
+        }
+
+        return array_values(array_map(fn(mixed $element): bool => $this->flag($command, $element), $value));
+    }
+
+    /**
      * Whether a write happened: `OK`, or null when its condition was not
      * met (ADR-014).
      *
