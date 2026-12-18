@@ -59,6 +59,11 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
         return new self('A score is a number or an infinity; NaN is not one.');
     }
 
+    public static function noParameterToWrite(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it takes at least one parameter and value.');
+    }
+
     public static function noMemberToWrite(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it takes at least one member and score.');

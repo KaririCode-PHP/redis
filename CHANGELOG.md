@@ -234,6 +234,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     Members with scores read as `ValueObject\ScoredMember`, RESP3's pairs
     of doubles and RESP2's flat strings alike. The set operations and the
     lexical ranges go through `execute()` for now.
+  - The server basics: `Contract\ServerCommands` through
+    `Core\Command\ServerMethods`: `ping`, `echo`, `time` and `lastSave`
+    (as `DateTimeImmutable` in UTC), `dbSize`, `info` (the report by
+    section and field), `flushDb` and `flushAll` (`Enum\Flush`, or the
+    server's default), `clientId`, `clientGetName`, `configGet`,
+    `configSet`, `memoryUsage` and `objectEncoding`. `DBSIZE` and the
+    flushes stay refused under a key prefix.
   - `Command::word()` is public: the word an argument is sent as. A whole
     float below 10^15 is now written in plain digits (`100`, not
     `1.0e+2`); both read as the same double on the server.

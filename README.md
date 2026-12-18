@@ -42,7 +42,7 @@ table. Milestone M2 is in progress: the client runs any command against one
 server, over TCP, a Unix socket or TLS, with deadlines, the handshake, the
 server's errors mapped, retries, persistent connections and the key prefix.
 The typed commands cover the string, key, hash, list, set and sorted-set
-families so far; server basics, pipelines, transactions and scripts
+families and the server basics; pipelines, transactions and scripts
 follow. Do not depend on this
 package until a tagged release appears.
 
@@ -138,8 +138,8 @@ composer require kariricode/redis:1.x-dev
 The client runs any command against one server and returns the reply in
 PHP values: a missing key is `null`, a server error the exception of its
 code. Typed methods cover the string, key, hash, list, set and
-sorted-set commands so far, each reading one shape in RESP2 and RESP3;
-`execute()` takes any other. Each call has one deadline, and a blocking command adds its block
+sorted-set commands and the server basics, each reading one shape in
+RESP2 and RESP3; `execute()` takes any other. Each call has one deadline, and a blocking command adds its block
 time to it (SPEC-001 §6.3, §8.1). A failed call runs again when the server
 did not run it or its command only reads; `Idempotent::Yes` marks a write
 that may run twice (§8.5).
@@ -285,8 +285,9 @@ that part is not empty.
 
 - The client runs one server for now: Sentinel and cluster are later
   milestones (SPEC-001 §18). Typed methods cover the string, key, hash,
-  list, set and sorted-set families so far; `execute()` takes any other
-  command, the set operations and lexical ranges of sorted sets included.
+  list, set and sorted-set families and the server basics; `execute()`
+  takes any other command, streams, the set operations and lexical ranges
+  of sorted sets included.
 - `EXPIRE`'s conditions (`ExpireCondition`) and `EXPIRETIME` need Redis 7.0
   or Valkey 7.2; Redis 6.2 refuses them with its own error. A hash field's
   own expiry needs Redis 7.4 or Valkey 9.0, and `HGETEX` and `HSETEX` Redis

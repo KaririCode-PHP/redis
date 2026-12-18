@@ -131,8 +131,8 @@ the milestone of §18 that brings each part is in brackets:
 | Namespace | Holds |
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
-| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, ...) [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement`, `Order`, `ScoreEnd` [M2]; `ReadPreference` [M3–M4] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`, ...) [M2–M7] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement`, `Order`, `ScoreEnd`, `Flush` [M2]; `ReadPreference` [M3–M4] |
 | `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields`, `ListPop`, `ScoredMember` and `SortedSetPop` [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
@@ -141,7 +141,7 @@ the milestone of §18 that brings each part is in brackets:
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2] |
 | `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, `ListMove`, `Block`, `ScoreCondition`, `ScoreRange`, `Limit`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
-| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, `SetMethods`, `SortedSetMethods`, ...) [M2] |
+| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, `SetMethods`, `SortedSetMethods`, `ServerMethods`, ...) [M2] |
 | `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |

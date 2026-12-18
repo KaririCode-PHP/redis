@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Core\Command;
 
+use DateTimeImmutable;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\ExpiryOutcome;
 use KaririCode\Redis\Enum\PersistOutcome;
@@ -117,6 +118,47 @@ final readonly class ReplyShape
         }
 
         return array_values(array_map(fn(mixed $element): string => $this->text($command, $element), $value));
+    }
+
+    /**
+     * The server's clock from `TIME`'s seconds and microseconds, in UTC.
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function clock(Command $command, mixed $value): DateTimeImmutable
+    {
+        $parts = $this->texts($command, $value);
+        $clock = count($parts) === 2 && ctype_digit(implode('', $parts))
+            ? DateTimeImmutable::createFromFormat('U.u', $parts[0] . '.' . str_pad(string: $parts[1], length: 6, pad_string: '0', pad_type: STR_PAD_LEFT))
+            : false;
+
+        return $clock === false ? $this->unreadable($command) : $clock;
+    }
+
+    /**
+     * `INFO`'s report: each `# Section` line opens a section, named in
+     * lower case, and each `field:value` line below it is one field; a
+     * field before any section goes under the empty name.
+     *
+     * @return array<string, array<string, string>>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function report(Command $command, mixed $value): array
+    {
+        $report = [];
+        $section = '';
+        foreach (explode("\n", str_replace(search: "\r\n", replace: "\n", subject: $this->text($command, $value))) as $line) {
+            $colon = strpos($line, ':');
+            if (str_starts_with($line, '# ')) {
+                $section = strtolower(substr($line, 2));
+                $report[$section] ??= [];
+            } elseif ($colon !== false) {
+                $report[$section][substr(string: $line, offset: 0, length: $colon)] = substr($line, $colon + 1);
+            }
+        }
+
+        return $report;
     }
 
     /**
