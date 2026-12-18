@@ -25,6 +25,7 @@ final class DiagnosticsTest extends TestCase
         $diagnostics = new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Connect, execution: Execution::NotSent);
 
         self::assertSame(['127.0.0.1:6379', Phase::Connect, Execution::NotSent], [$diagnostics->node, $diagnostics->phase, $diagnostics->execution]);
+        self::assertFalse($diagnostics->idempotent, 'a call may not run twice unless it says so');
         self::assertSame([0, null, ''], [$diagnostics->elapsedMs, $diagnostics->limitMs, $diagnostics->command]);
         self::assertSame([0, 0, 1, 0], [$diagnostics->bytesWritten, $diagnostics->bytesRead, $diagnostics->attempt, $diagnostics->redirects]);
         self::assertSame(['', ''], [$diagnostics->serverError, $diagnostics->systemError]);
@@ -37,6 +38,7 @@ final class DiagnosticsTest extends TestCase
             node: '[::1]:6380',
             phase: Phase::Read,
             execution: Execution::Unknown,
+            idempotent: true,
             elapsedMs: 2_001,
             limitMs: 2_000,
             command: 'CLIENT SETINFO',
@@ -48,6 +50,7 @@ final class DiagnosticsTest extends TestCase
             systemError: 'Connection reset by peer',
         );
 
+        self::assertTrue($diagnostics->idempotent);
         self::assertSame([2_001, 2_000, 'CLIENT SETINFO'], [$diagnostics->elapsedMs, $diagnostics->limitMs, $diagnostics->command]);
         self::assertSame([52, 7, 2, 1], [$diagnostics->bytesWritten, $diagnostics->bytesRead, $diagnostics->attempt, $diagnostics->redirects]);
         self::assertSame(['ERR unknown subcommand', 'Connection reset by peer'], [$diagnostics->serverError, $diagnostics->systemError]);

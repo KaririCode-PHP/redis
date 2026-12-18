@@ -35,7 +35,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *
  * @api
  */
-final class ReadOnlyReplicaException extends RuntimeFailure implements RedisException
+final class ReadOnlyReplicaException extends RuntimeFailure implements ExchangeFailure
 {
     /** What the client knew of the exchange the server refused. */
     public readonly Diagnostics $diagnostics;

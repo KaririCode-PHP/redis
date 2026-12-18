@@ -35,7 +35,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *
  * @api
  */
-final class HostUnresolvedException extends RuntimeFailure implements RedisException
+final class HostUnresolvedException extends RuntimeFailure implements ExchangeFailure
 {
     /** What the client knew of the exchange that failed. */
     public readonly Diagnostics $diagnostics;

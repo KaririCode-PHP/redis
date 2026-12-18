@@ -34,7 +34,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *
  * @api
  */
-final class CrossSlotException extends ConfigurationFailure implements RedisException
+final class CrossSlotException extends ConfigurationFailure implements ExchangeFailure
 {
     /** What the client knew of the exchange the server refused. */
     public readonly Diagnostics $diagnostics;

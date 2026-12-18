@@ -82,6 +82,7 @@ final class ArfaConformanceTest extends TestCase
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
+        'KaririCode\Redis\Core\Connection\Connection::$attempt',
         'KaririCode\Redis\Core\Connection\Connection::$lifecycle',
         'KaririCode\Redis\Core\Connection\Connection::$owner',
         'KaririCode\Redis\Core\Connection\Connection::$parser',
@@ -113,8 +114,8 @@ final class ArfaConformanceTest extends TestCase
 
     /** The enums no external contract reads. */
     private const array PURE_ENUMS = [
-        'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/FrameKind.php', 'Enum/IoFault.php',
-        'Enum/ParseSignal.php', 'Enum/Phase.php', 'Enum/Protocol.php',
+        'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/FrameKind.php', 'Enum/Idempotent.php',
+        'Enum/IoFault.php', 'Enum/ParseSignal.php', 'Enum/Phase.php', 'Enum/Protocol.php',
     ];
 
     /** Spec 4.6.2 §17: the comment criteria C2 to C5 every type documents. */
@@ -127,6 +128,7 @@ final class ArfaConformanceTest extends TestCase
     /** Imports from outside the package, and the only places that may use them. */
     private const array IMPORTS = [
         'KaririCode\\Exception' => ['Exception/'],
+        'KaririCode\\Contract\\Resilience' => ['Configuration/ClientConfig.php', 'Core/Execution/'],
     ];
 
     private const int MARKER_WIDTH = 72;

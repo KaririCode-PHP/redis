@@ -8,6 +8,7 @@ use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Configuration\Timeouts;
 use KaririCode\Redis\Configuration\TlsOptions;
+use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\RedisCode;
@@ -39,6 +40,8 @@ final class ClientConfigTest extends TestCase
         self::assertSame(Protocol::Auto, $config->protocol);
         self::assertSame('', $config->clientName);
         self::assertSame([1_000, 2_000, 5_000], [$config->timeouts->connectMs, $config->timeouts->readMs, $config->timeouts->operationMs]);
+        self::assertInstanceOf(DefaultRetryPolicy::class, $config->retry);
+        self::assertSame([3, 50, 1_000], [$config->retry->attempts, $config->retry->firstDelayMs, $config->retry->longestDelayMs]);
         self::assertFalse($config->tls->enabled);
         self::assertFalse($config->persistent);
         self::assertSame('', $config->prefix);
@@ -176,6 +179,7 @@ final class ClientConfigTest extends TestCase
         $timeouts = new Timeouts();
         $tls = new TlsOptions();
         $limits = new ParserLimits();
+        $retry = new DefaultRetryPolicy(attempts: 5);
         $credentials = new Credentials(username: 'app', secret: 'hunter2');
         $config = new ClientConfig(
             endpoint: Endpoint::tcp('h', 6380),
@@ -184,6 +188,7 @@ final class ClientConfigTest extends TestCase
             protocol: Protocol::Resp3,
             clientName: 'billing',
             timeouts: $timeouts,
+            retry: $retry,
             tls: $tls,
             persistent: true,
             prefix: 'app:',
@@ -193,7 +198,7 @@ final class ClientConfigTest extends TestCase
         self::assertSame(
             [
                 'endpoint' => 'h:6380', 'database' => 3, 'credentials' => $credentials, 'protocol' => 'Resp3', 'clientName' => 'billing',
-                'timeouts' => $timeouts, 'tls' => $tls, 'persistent' => true, 'prefix' => 'app:', 'limits' => $limits,
+                'timeouts' => $timeouts, 'retry' => $retry, 'tls' => $tls, 'persistent' => true, 'prefix' => 'app:', 'limits' => $limits,
             ],
             $config->__debugInfo(),
         );

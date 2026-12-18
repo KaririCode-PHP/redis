@@ -236,6 +236,8 @@ final class ExceptionsTest extends TestCase
             'host' => [static fn(): Throwable => InvalidOptionException::hostInvalid(), RedisCode::OptionInvalid, 'An endpoint host is an IP address or a host name.'],
             'port' => [static fn(): Throwable => InvalidOptionException::portOutOfRange(), RedisCode::OptionInvalid, 'An endpoint port is from 1 to 65535.'],
             'socket path' => [static fn(): Throwable => InvalidOptionException::socketPathInvalid(), RedisCode::OptionInvalid, 'A Unix socket path is absolute and holds no control character.'],
+            'retry attempts' => [static fn(): Throwable => InvalidOptionException::attemptsOutOfRange(), RedisCode::OptionInvalid, 'A retry policy makes from 1 to 100 attempts, the first one included.'],
+            'back-off' => [static fn(): Throwable => InvalidOptionException::backOffOutOfRange(), RedisCode::OptionInvalid, 'A back-off delay is a whole number of milliseconds from 0 to 86400000, and the first delay is not longer than the longest.'],
             'TLS over a socket' => [static fn(): Throwable => ConflictingOptionsException::tlsOverUnixSocket(), RedisCode::OptionsConflict, 'A Unix socket does not use TLS: turn TLS off or connect over TCP.'],
             'key without certificate' => [static fn(): Throwable => ConflictingOptionsException::keyWithoutCertificate(), RedisCode::OptionsConflict, 'A TLS client key needs the certificate it belongs to: set the certificate file too.'],
             'TLS files while off' => [static fn(): Throwable => ConflictingOptionsException::tlsFilesWhileOff(), RedisCode::OptionsConflict, 'TLS files or a server name are set while TLS is off: enable TLS or remove them.'],

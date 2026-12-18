@@ -40,25 +40,33 @@ chmod +x .git/hooks/pre-push
 ### The servers of the integration suite
 
 The suite runs against the servers `REDIS_ENDPOINT` and `VALKEY_ENDPOINT`
-name (`tcp://127.0.0.1:6379`, `unix:///tmp/redis.sock`) and skips, naming
-the variable, without them. `DEBUG PROTOCOL` needs the debug command on for
-local connections, and the catalog comparison needs the exact versions the
-catalog was generated from, built from their tags:
+name (`tcp://127.0.0.1:6379`, `unix:///tmp/redis.sock`), and against the
+TLS port `REDIS_TLS_ENDPOINT` names, whose certificate authority
+`REDIS_TLS_CA` names; it skips, naming the variable, without them.
+`DEBUG PROTOCOL`, `DEBUG SLEEP` and `DEBUG RELOAD` need the debug command on
+for local connections, and a reload writes the dataset to the server's
+folder, so each server gets its own. The catalog comparison needs the exact
+versions the catalog was generated from, built from their tags, as CI does:
 
 ```bash
 git clone --depth 1 --branch 8.12.2 https://github.com/redis/redis.git /tmp/redis-8.12.2
 git -C /tmp/redis-8.12.2 rev-parse HEAD   # 048c952b2e2625af56ed152431a18556804a322d
-make -C /tmp/redis-8.12.2 -j"$(nproc)" BUILD_TLS=no
-/tmp/redis-8.12.2/src/redis-server --port 6379 --save '' --appendonly no \
+make -C /tmp/redis-8.12.2 -j"$(nproc)" BUILD_TLS=yes
+tools/tls/certificates.sh /tmp/tls
+mkdir -p /tmp/redis-data /tmp/valkey-data
+/tmp/redis-8.12.2/src/redis-server --port 6379 --save '' --appendonly no --dir /tmp/redis-data \
+  --tls-port 6390 --tls-cert-file /tmp/tls/server.crt --tls-key-file /tmp/tls/server.key \
+  --tls-ca-cert-file /tmp/tls/ca.crt --tls-auth-clients no \
   --enable-debug-command local --daemonize yes
 
 git clone --depth 1 --branch 9.2.2 https://github.com/valkey-io/valkey.git /tmp/valkey-9.2.2
 git -C /tmp/valkey-9.2.2 rev-parse HEAD   # c949477343c6fcdd984530d905f8b73f35951da8
 make -C /tmp/valkey-9.2.2 -j"$(nproc)" BUILD_TLS=no
-/tmp/valkey-9.2.2/src/valkey-server --port 6380 --save '' --appendonly no \
+/tmp/valkey-9.2.2/src/valkey-server --port 6380 --save '' --appendonly no --dir /tmp/valkey-data \
   --enable-debug-command local --daemonize yes
 
-REDIS_ENDPOINT=tcp://127.0.0.1:6379 VALKEY_ENDPOINT=tcp://127.0.0.1:6380 composer test-integration
+REDIS_ENDPOINT=tcp://127.0.0.1:6379 VALKEY_ENDPOINT=tcp://127.0.0.1:6380 \
+REDIS_TLS_ENDPOINT=tcp://127.0.0.1:6390 REDIS_TLS_CA=/tmp/tls/ca.crt composer test-integration
 ```
 
 ### The command catalog

@@ -34,7 +34,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *
  * @api
  */
-final class WrongCredentialsException extends ConfigurationFailure implements RedisException
+final class WrongCredentialsException extends ConfigurationFailure implements ExchangeFailure
 {
     /** What the client knew of the exchange the server refused. */
     public readonly Diagnostics $diagnostics;

@@ -24,7 +24,7 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Example:
  *     new ParserLimits(depth: 0); // throws InvalidOptionException
  *
- * References: ADR-007; ADR-009; ADR-016; ADR-027; SPEC-001 §6.3, §9.1, §10.
+ * References: ADR-007; ADR-009; ADR-012; ADR-016; ADR-027; SPEC-001 §6.3, §8.5, §9.1, §10.
  *
  * @api
  */
@@ -93,5 +93,15 @@ final class InvalidOptionException extends ConfigurationFailure implements Redis
     public static function socketPathInvalid(): self
     {
         return new self('A Unix socket path is absolute and holds no control character.');
+    }
+
+    public static function attemptsOutOfRange(): self
+    {
+        return new self('A retry policy makes from 1 to 100 attempts, the first one included.');
+    }
+
+    public static function backOffOutOfRange(): self
+    {
+        return new self('A back-off delay is a whole number of milliseconds from 0 to 86400000, and the first delay is not longer than the longest.');
     }
 }

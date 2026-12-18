@@ -84,6 +84,25 @@ What milestone M1 delivers:
 - **Coded exceptions** in block RD 4600–4799, on kariricode/exception's
   family bases, with messages that name the cause and the remedy.
 
+What milestone M2 has added so far:
+
+- **One connection per client, discarded on any doubt**: TCP, Unix sockets
+  and TLS (peer and host name verified by default). A timeout, an end of
+  file, a reset or a malformed reply closes the socket, so a late reply is
+  never read as another command's; after `fork()` the child opens its own.
+- **One deadline per call**, bounding the connect, the handshake, the write
+  and the read; a blocking command adds its block time, read where the
+  official argument schemas put it.
+- **The handshake in one round trip**: `HELLO 3` with the credentials and
+  the client name, the library's name and version, and the database; RESP2
+  when the server cannot switch, unless RESP3 is required.
+- **Every error reply mapped to its exception**, with diagnostics that name
+  the node, the command (never its arguments), the phase, the budget, the
+  attempt and whether the command may have run.
+- **Retries that never run a write twice**: a call the server did not run,
+  or one whose command only reads, runs again after a full-jitter back-off
+  inside its deadline; the policy is replaceable.
+
 ## Requirements
 
 - PHP ^8.4
@@ -107,11 +126,14 @@ composer require kariricode/redis:1.x-dev
 The client runs any command against one server and returns the reply in
 PHP values: a missing key is `null`, a server error the exception of its
 code. Each call has one deadline, and a blocking command adds its block
-time to it (SPEC-001 §6.3, §8.1).
+time to it (SPEC-001 §6.3, §8.1). A failed call runs again when the server
+did not run it or its command only reads; `Idempotent::Yes` marks a write
+that may run twice (§8.5).
 
 ```php
 // illustrative: it needs a server
 use KaririCode\Redis\Client;
+use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
 
@@ -122,6 +144,7 @@ $client->execute(Command::of('GET', 'cart:42'));                   // 'ana'
 $client->execute(Command::of('GET', 'cart:43'));                   // null
 $client->execute(Command::of('BLPOP', 'jobs', 30));                // waits up to 30 s
 $client->execute(Command::of('GET', 'cart:42'), Deadline::in(50)); // or fails within 50 ms
+$client->execute(Command::of('SET', 'cart:42:seen', 1), idempotent: Idempotent::Yes); // again after a lost reply
 ```
 
 The M1 layers work without a server: encode a command, read the server's

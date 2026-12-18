@@ -34,7 +34,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *
  * @api
  */
-final class ConnectTimedOutException extends DeadlineFailure implements RedisException
+final class ConnectTimedOutException extends DeadlineFailure implements ExchangeFailure
 {
     /** What the client knew of the exchange that failed. */
     public readonly Diagnostics $diagnostics;

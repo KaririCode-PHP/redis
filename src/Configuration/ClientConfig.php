@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Configuration;
 
+use KaririCode\Contract\Resilience\RetryPolicy;
+use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Exception\ConflictingOptionsException;
 use KaririCode\Redis\Exception\InvalidOptionException;
@@ -17,8 +19,9 @@ use KaririCode\Redis\ValueObject\Endpoint;
 /**
  * Everything a client needs to reach one server and talk to it: the
  * endpoint, the database, the credentials, the protocol, the client name,
- * the time budgets, TLS, whether sockets persist across requests, the key
- * prefix and the parser limits. Built in code or from a DSN.
+ * the time budgets, the retry policy, TLS, whether sockets persist across
+ * requests, the key prefix and the parser limits. Built in code or from a
+ * DSN; a DSN takes the default retry policy (ADR-012).
  *
  * Preconditions: the database is at least 0; a client name is 1 to 128
  * printable ASCII characters without spaces (what `CLIENT SETNAME`
@@ -33,7 +36,7 @@ use KaririCode\Redis\ValueObject\Endpoint;
  *     $config = ClientConfig::fromDsn('redis://localhost:6379/1?client_name=billing');
  *     $config = new ClientConfig(endpoint: Endpoint::tcp('localhost'), timeouts: new Timeouts(readMs: 500));
  *
- * References: ADR-008; ADR-009; ADR-016; SPEC-001 §10.
+ * References: ADR-008; ADR-009; ADR-012; ADR-016; SPEC-001 §10.
  *
  * @api
  */
@@ -59,6 +62,7 @@ final readonly class ClientConfig
         public Protocol $protocol = Protocol::Auto,
         public string $clientName = '',
         public Timeouts $timeouts = new Timeouts(),
+        public RetryPolicy $retry = new DefaultRetryPolicy(),
         public TlsOptions $tls = new TlsOptions(),
         public bool $persistent = false,
         public string $prefix = '',
@@ -137,6 +141,7 @@ final readonly class ClientConfig
             'protocol' => $this->protocol->name,
             'clientName' => $this->clientName,
             'timeouts' => $this->timeouts,
+            'retry' => $this->retry,
             'tls' => $this->tls,
             'persistent' => $this->persistent,
             'prefix' => $this->prefix,

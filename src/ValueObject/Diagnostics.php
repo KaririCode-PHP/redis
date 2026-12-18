@@ -42,6 +42,8 @@ final readonly class Diagnostics
      * @param string $node the node as `Endpoint::label()` writes it: `host:port`, `[ipv6]:port` or the socket path
      * @param Phase $phase the step that failed
      * @param Execution $execution whether the server may have run the command
+     * @param bool $idempotent whether the call may run twice: its command only reads, or the caller marked it
+     *                         `Idempotent::Yes` (ADR-012)
      * @param int $elapsedMs whole milliseconds spent against the budget that applied
      * @param int|null $limitMs that budget, or null when no deadline applied
      * @param string $command the command's name and subcommand, never its arguments; empty before the first command
@@ -56,6 +58,7 @@ final readonly class Diagnostics
         public string $node,
         public Phase $phase,
         public Execution $execution,
+        public bool $idempotent = false,
         public int $elapsedMs = 0,
         public ?int $limitMs = null,
         public string $command = '',

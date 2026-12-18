@@ -34,7 +34,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *
  * @api
  */
-final class ConnectionResetException extends RuntimeFailure implements RedisException
+final class ConnectionResetException extends RuntimeFailure implements ExchangeFailure
 {
     /** What the client knew of the exchange that failed. */
     public readonly Diagnostics $diagnostics;

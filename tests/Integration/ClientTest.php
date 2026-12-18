@@ -7,22 +7,33 @@ namespace KaririCode\Redis\Tests\Integration;
 use KaririCode\Redis\Client;
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Configuration\Timeouts;
+use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Enum\ServerFamily;
+use KaririCode\Redis\Exception\ClosedByPeerException;
+use KaririCode\Redis\Exception\ConnectionRefusedException;
+use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
+use KaririCode\Redis\Exception\ServerLoadingException;
+use KaririCode\Redis\Tests\Support\LocalServer;
+use KaririCode\Redis\Tests\Support\RecordingRetryPolicy;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
+use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 
 /**
- * The client against the real servers (SPEC-001 §8.1): commands and their
- * values, a missing key as null in both protocols, blocking commands timed
- * by their block time, and the configuration a DSN gives.
+ * The client against the real servers (SPEC-001 §8.1, §8.5): commands and
+ * their values, a missing key as null in both protocols, blocking commands
+ * timed by their block time, the configuration a DSN gives, and the
+ * retries: a refused connect, a connection the server dropped, a server
+ * still loading its dataset.
  */
 #[CoversClass(Client::class)]
 final class ClientTest extends ServerTestCase
@@ -104,6 +115,111 @@ final class ClientTest extends ServerTestCase
         self::assertStringContainsString(' db=1 ', $text);
         self::assertStringContainsString(' name=kariricode-dsn ', $text);
         $client->close();
+    }
+
+    /** Scenario S03: a refused connect runs again with back-off, and the failure that ends the call counts the attempts. */
+    #[Test]
+    public function retriesARefusedConnectAndCountsTheAttempts(): void
+    {
+        $client = new Client(new ClientConfig(endpoint: LocalServer::closedPort()));
+
+        try {
+            $client->execute(Command::of('PING'));
+            self::fail('the connect was not refused');
+        } catch (ConnectionRefusedException $e) {
+            self::assertSame([3, Phase::Connect, Execution::NotSent], [$e->diagnostics->attempt, $e->diagnostics->phase, $e->diagnostics->execution]);
+        }
+    }
+
+    /**
+     * Scenario S02: the server drops the connection (`CLIENT KILL`) and the
+     * next command finds it closed after it left. A read runs again on a
+     * new connection; a write does not, since it may have run, unless the
+     * call says it may run twice.
+     */
+    #[Test]
+    #[TestWith([ServerFamily::Redis])]
+    #[TestWith([ServerFamily::Valkey])]
+    public function repeatsAReadOnANewConnectionButNotAWriteWhoseReplyWasLost(ServerFamily $family): void
+    {
+        $admin = $this->connect($family);
+        $client = new Client(new ClientConfig(endpoint: self::endpoint($family)));
+        $key = self::key();
+        $client->execute(Command::of('SET', $key, 'kept'));
+
+        $admin->call('CLIENT', 'KILL', 'ID', self::id($client));
+        self::assertSame('kept', $client->execute(Command::of('GET', $key)), 'read again on a new connection');
+
+        $admin->call('CLIENT', 'KILL', 'ID', self::id($client));
+        try {
+            $client->execute(Command::of('INCR', $key . ':hits'));
+            self::fail('the connection was not dropped');
+        } catch (ClosedByPeerException|ConnectionResetException $e) {
+            self::assertSame([Execution::Unknown, false, 1], [$e->diagnostics->execution, $e->diagnostics->idempotent, $e->diagnostics->attempt]);
+        }
+
+        $admin->call('CLIENT', 'KILL', 'ID', self::id($client));
+        self::assertSame('OK', $client->execute(Command::of('SET', $key, 'again'), idempotent: Idempotent::Yes));
+        self::assertSame('again', $client->execute(Command::of('GET', $key)));
+        self::assertNull($client->execute(Command::of('GET', $key . ':hits')), 'the server dropped the increment unread');
+        $client->execute(Command::of('DEL', $key));
+        $client->close();
+    }
+
+    /**
+     * Scenario S17: a server loading its dataset (here `DEBUG RELOAD`,
+     * slowed to about 400 ms) answers LOADING; the call backs off and runs
+     * again until the server answers, within its deadline.
+     */
+    #[Test]
+    #[TestWith([ServerFamily::Redis])]
+    #[TestWith([ServerFamily::Valkey])]
+    public function backsOffWhileTheServerLoadsItsDataset(ServerFamily $family): void
+    {
+        $admin = $this->connect($family);
+        $admin->call('SELECT', 9);
+        $key = self::key();
+        $admin->call('SET', $key, 'ready');
+        $populated = $admin->call('DEBUG', 'POPULATE', 400, 'kariricode:loading', 1_024);
+        if ($populated instanceof ErrorReply) {
+            self::markTestSkipped('DEBUG is disabled: start the server with --enable-debug-command local.');
+        }
+
+        $admin->call('CONFIG', 'SET', 'key-load-delay', 1_000);
+        $admin->call('CONFIG', 'SET', 'loading-process-events-interval-bytes', 1_024);
+        $admin->send('DEBUG', 'RELOAD');
+        usleep(50_000);
+
+        try {
+            $once = new Client(new ClientConfig(endpoint: self::endpoint($family), database: 9, retry: new DefaultRetryPolicy(attempts: 1)));
+            try {
+                $once->execute(Command::of('GET', $key));
+                self::fail('the server was not loading');
+            } catch (ServerLoadingException $e) {
+                self::assertSame([Execution::Rejected, 1], [$e->diagnostics->execution, $e->diagnostics->attempt]);
+            }
+
+            $policy = new RecordingRetryPolicy(delayMs: 25);
+            $patient = new Client(new ClientConfig(endpoint: self::endpoint($family), database: 9, retry: $policy));
+
+            self::assertSame('ready', $patient->execute(Command::of('GET', $key)));
+            self::assertGreaterThanOrEqual(2, count($policy->attempts), 'LOADING more than once, each time retried');
+            self::assertSame('OK', $admin->reply()->value, 'the reload ended');
+        } finally {
+            $cleanup = $this->connect($family);
+            $cleanup->call('CONFIG', 'SET', 'key-load-delay', 0);
+            $cleanup->call('CONFIG', 'SET', 'loading-process-events-interval-bytes', 2_097_152);
+            $cleanup->call('SELECT', 9);
+            $cleanup->call('FLUSHDB');
+        }
+    }
+
+    private static function id(Client $client): int
+    {
+        $id = $client->execute(Command::of('CLIENT', 'ID'));
+        self::assertIsInt($id);
+
+        return $id;
     }
 
     private static function key(): string

@@ -8,10 +8,17 @@ use Closure;
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Catalog\BlockTime;
+use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\StreamTransport;
+use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Idempotent;
+use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
+use KaririCode\Redis\Exception\ExchangeFailure;
+use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
@@ -29,6 +36,14 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * read budget and to the default deadline, so `BLPOP jobs 30` waits thirty
  * seconds while a dead node still fails any other command within the read
  * budget; a block time of 0 waits without end and needs `Deadline::none()`.
+ *
+ * A failed call runs again as the configured `RetryPolicy` decides
+ * (ADR-012), after the delay it asks for and only within the deadline. The
+ * client itself never repeats a call whose command may have run (the reply
+ * was lost) unless the command only reads or the call is marked
+ * `Idempotent::Yes`, and, with no topology to rediscover, it surfaces
+ * `READONLY` (ADR-010). The failure that ends a call is the last one, its
+ * diagnostics counting the attempts.
  *
  * Preconditions: `execute()` refuses, before sending them, Pub/Sub (it holds
  * a connection of its own, ADR-018), the commands that change what the
@@ -48,8 +63,8 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  *     $client->execute(Command::of('GET', 'missing'));                // null
  *     $client->execute(Command::of('BLPOP', 'jobs', 0), Deadline::none()); // waits for a job
  *
- * References: ADR-004; ADR-008; ADR-009; ADR-018; ADR-026; SPEC-001 §6.3,
- * §7.1, §8.1.
+ * References: ADR-004; ADR-008; ADR-009; ADR-010; ADR-012; ADR-018;
+ * ADR-026; SPEC-001 §6.3, §7.1, §8.1, §8.5.
  *
  * @api
  */
@@ -68,6 +83,8 @@ final readonly class Client
 
     private BlockTime $blockTimes;
 
+    private CommandCatalog $catalog;
+
     /**
      * @param (Closure(): Transport)|null $transports makes the transport of each connection; a StreamTransport by default
      */
@@ -77,6 +94,7 @@ final readonly class Client
     ) {
         $this->connection = new Connection($config, $transports ?? static fn(): Transport => new StreamTransport());
         $this->blockTimes = new BlockTime();
+        $this->catalog = new CommandCatalog();
     }
 
     /**
@@ -90,15 +108,20 @@ final readonly class Client
     }
 
     /**
-     * Runs one command and returns the value of its reply (ADR-004).
+     * Runs one command and returns the value of its reply (ADR-004), again
+     * after a failure the retry policy allows (ADR-012).
      *
-     * @param Deadline|null $deadline the deadline of the whole call; the configured operation budget, plus a block time, by default
+     * @param Deadline|null $deadline the deadline of the whole call, retries included; the configured operation
+     *                                budget, plus a block time, by default
+     * @param Idempotent $idempotent Yes when the call may run twice although its command writes, so a lost reply
+     *                               does not end it
      *
      * @throws CommandNotAllowedException when execute() does not run the command
      * @throws ArgumentRefusedException when a block time of 0 comes without Deadline::none()
-     * @throws RedisException a failure of the connection, or the exception of the server's error reply
+     * @throws RedisException a failure of the connection, or the exception of the server's error reply: the last
+     *                        attempt's
      */
-    public function execute(Command $command, ?Deadline $deadline = null): mixed
+    public function execute(Command $command, ?Deadline $deadline = null, Idempotent $idempotent = Idempotent::No): mixed
     {
         $this->admit($command);
         $block = $this->blockTimes->of($command);
@@ -106,12 +129,21 @@ final readonly class Client
             throw ArgumentRefusedException::blocksWithoutDeadline($command->name);
         }
 
-        $timeouts = $this->config->timeouts;
-        $operation = $deadline ?? Deadline::in(min($timeouts->operationMs + ($block ?? 0), Deadline::LONGEST_MS));
-        $readBudgets = $block === null ? [] : [0 => $block === 0 ? null : min($timeouts->readMs + $block, Deadline::LONGEST_MS)];
-        $reply = $this->connection->exchange(commands: [$command], operation: $operation, readBudgets: $readBudgets)[0];
+        $operation = $deadline ?? Deadline::in(min($this->config->timeouts->operationMs + ($block ?? 0), Deadline::LONGEST_MS));
+        $readBudgets = $this->readBudgets($block);
+        $attempt = new Attempt(idempotent: $idempotent === Idempotent::Yes || $this->readsOnly($command));
 
-        return $this->connection->valueOf($command, $reply);
+        while (true) {
+            try {
+                $reply = $this->connection->exchange(commands: [$command], operation: $operation, readBudgets: $readBudgets, attempt: $attempt)[0];
+
+                return $this->connection->valueOf($command, $reply);
+            } catch (ExchangeFailure $failure) {
+                $delay = $this->delayBeforeRetry(failure: $failure, operation: $operation) ?? throw $failure;
+                usleep($delay * 1_000);
+                $attempt = $attempt->next();
+            }
+        }
     }
 
     /**
@@ -129,6 +161,47 @@ final readonly class Client
     public function close(): void
     {
         $this->connection->close();
+    }
+
+    /**
+     * The read budget of the reply: the configured one plus the block time
+     * of a blocking command, or none for a block time of 0 (ADR-009).
+     *
+     * @return array<int, int|null> as Connection::exchange() takes them
+     */
+    private function readBudgets(?int $block): array
+    {
+        return [0 => $block === 0 ? null : min($this->config->timeouts->readMs + ($block ?? 0), Deadline::LONGEST_MS)];
+    }
+
+    /**
+     * Milliseconds to wait before the call runs again, or null when it ends
+     * with $failure: its command may have run and the call may not run
+     * twice, the node answered `READONLY` and a standalone client has no
+     * primary to find (ADR-010), the policy says no, or the delay would
+     * reach the deadline.
+     */
+    private function delayBeforeRetry(ExchangeFailure $failure, Deadline $operation): ?int
+    {
+        $diagnostics = $failure->diagnostics;
+        $unknown = $diagnostics->execution !== Execution::NotSent && $diagnostics->execution !== Execution::Rejected;
+        $policy = $this->config->retry;
+        if ($unknown && !$diagnostics->idempotent || $failure instanceof ReadOnlyReplicaException || !$policy->shouldRetry($failure, $diagnostics->attempt)) {
+            return null;
+        }
+
+        $delay = $policy->delayMilliseconds($failure, $diagnostics->attempt);
+        $remaining = $operation->remainingMilliseconds(hrtime(true));
+
+        return $remaining === null || $delay < $remaining ? $delay : null;
+    }
+
+    /** Whether the catalog says the command only reads: flagged READONLY, every key read-only (ADR-006). */
+    private function readsOnly(Command $command): bool
+    {
+        $family = $this->connection->server()?->family() ?? ServerFamily::Redis;
+
+        return $this->catalog->resolve(argv: $command->words(), family: $family)?->isReadOnly() === true;
     }
 
     /** Refuses, before sending it, a command `execute()` does not run. */

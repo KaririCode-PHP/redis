@@ -127,6 +127,22 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     connection's state and those that change the reply count are refused
     before sending (`CommandNotAllowedException`, RD_4762). Scenarios S31
     and S35 are delivered.
+  - The retries of SPEC-001 §8.5 (ADR-012): `Core\Execution\DefaultRetryPolicy`
+    implements kariricode/contract's `RetryPolicy`. A call runs again when
+    the server did not run it (a failed connect or TLS handshake, a write
+    cut short, any I/O failure of the handshake, `LOADING`, `TRYAGAIN`,
+    `CLUSTERDOWN`, `MASTERDOWN`), or when it may run twice: its command only
+    reads, by the catalog's flags, or the call passes `Idempotent::Yes`
+    (`Enum\Idempotent`). Three attempts by default, with full-jitter
+    back-off from 50 ms capped at 1 s, set through `ClientConfig::$retry`
+    and never past the operation's deadline. Whatever the policy, the client
+    never repeats a call that may have run and may not run twice, and a
+    standalone client surfaces `READONLY` (ADR-010). Every failure that
+    carries diagnostics implements `Exception\ExchangeFailure`, and the
+    diagnostics record the attempt and whether the call may run twice; the
+    exception that ends a call is the last attempt's. Scenario S17 is
+    delivered, and S02 and S03 now cover the retries too.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
-  authority for it.
+  authority for it. Each test server keeps its data in a folder of its own, since a
+  `DEBUG RELOAD` writes the dataset there.

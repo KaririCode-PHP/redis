@@ -132,16 +132,16 @@ the milestone of §18 that brings each part is in brackets:
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
 | `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault` [M2]; `ReadPreference` [M3–M4] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent` [M2]; `ReadPreference` [M3–M4] |
 | `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
-| `…\Core\Connection` | `Connection`, `Handshake`, `Lifecycle`, `StreamTransport`, `RecordedTransport` [M2] |
+| `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy` [M2] |
 | `…\Command` | options value objects [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
-| `…\Exception` | `RedisCode`, `RedisException`, and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
+| `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
 | `…\Provider` | `RedisServiceProvider` [M8] |
@@ -518,9 +518,10 @@ recovers (ADR-022).
 extract keys (§5.3), apply the prefix (§13.6), pick the node (§7, §8.4), send
 within the deadlines (§6.3), decode, and follow redirects and retries (§8.5).
 
-`execute(Command $command, ?Deadline $deadline = null): mixed` returns the
-value of the reply (ADR-004) and throws the exception of an error reply's
-code (§9.2). The call's deadline is the caller's, or the configured
+`execute(Command $command, ?Deadline $deadline = null, Idempotent
+$idempotent = Idempotent::No): mixed` returns the value of the reply
+(ADR-004) and throws the exception of an error reply's code (§9.2), after
+the retries of §8.5 within the call's deadline. The call's deadline is the caller's, or the configured
 operation budget; a blocking command adds its block time, read by
 `Core\Catalog\BlockTime` where the official argument schemas put it, to
 its reply's read budget and to that default deadline, never to a deadline
@@ -573,18 +574,31 @@ throws RD_4678 with the queued error; an error inside `EXEC` is an
 
 | Failure | Execution | Retried |
 | --- | --- | --- |
-| connect refused, unresolved, connect timeout | not sent | yes |
-| write failed before the command's last byte | not sent | yes |
+| connect refused, unresolved, connect timeout, TLS handshake failed | not sent | yes |
+| write failed before the command's last byte; any I/O failure of the handshake | not sent | yes |
 | `MOVED`, `ASK` | rejected | followed, not counted |
 | `TRYAGAIN`, `CLUSTERDOWN`, `LOADING`, `MASTERDOWN` | rejected | yes, with back-off |
-| `READONLY` | rejected | yes, after rediscovery |
-| read timeout, reset or EOF after sending | unknown | only read-only commands, or calls marked `Idempotent::yes()` |
-| `NOAUTH`, `WRONGPASS` | rejected | once, after re-authentication (ADR-016) |
+| `READONLY` | rejected | yes, after rediscovery; a standalone client surfaces it (ADR-010) |
+| read timeout, reset or EOF after sending | unknown | only read-only commands, or calls marked `Idempotent::Yes` |
+| `NOAUTH`, `WRONGPASS` | rejected | once, after re-authentication with fresh credentials from a provider (ADR-016, M7); never with fixed credentials |
 | `BUSY`, `OOM`, `NOPERM`, validation and conflict errors | rejected | no |
 
 Defaults: 3 attempts; full-jitter exponential back-off from 50 ms, capped at
 1 s; never past the operation deadline. The policy is replaceable through
 `KaririCode\Contract\Resilience\RetryPolicy`.
+
+`Core\Execution\DefaultRetryPolicy` is this table. Its `shouldRetry()` reads
+the failure's diagnostics, which every failure of an exchange carries
+(`Exception\ExchangeFailure`): the execution, the attempt, and whether the
+call may run twice (`idempotent`: the catalog flags the command `READONLY`
+with every key specification `RO`, §5.1, or the call passed
+`Idempotent::Yes`). Whatever the configured policy says, the client never
+repeats a call that may have run unless it may run twice, never waits a
+delay that would reach the operation's deadline, and, standalone, surfaces
+`READONLY`. A call runs again on a new connection when the failure
+discarded the old one (§6.1), on the same one after an error reply. The
+exception that ends a call is the last attempt's, its `attempt` counting
+the attempts made.
 
 ### 8.6 Scripts and functions
 
@@ -712,6 +726,7 @@ argument may be a secret (E-047); a cut ends with an ellipsis.
 | `bytesWritten`, `bytesRead` | for the failed exchange |
 | `attempt`, `redirects` | counts within the operation |
 | `execution` | `NotSent`, `Rejected`, `Unknown`, `Executed` |
+| `idempotent` | whether the call may run twice: its command only reads, or the call passed `Idempotent::Yes` (§8.5) |
 | `serverError` | prefix and message, with any echo of arguments cut |
 | `systemError` | the operating system's or the TLS library's words for a failed connect, write or read |
 

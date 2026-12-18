@@ -36,7 +36,7 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  *
  * @api
  */
-final class TlsHandshakeFailedException extends RuntimeFailure implements RedisException
+final class TlsHandshakeFailedException extends RuntimeFailure implements ExchangeFailure
 {
     /** What the client knew of the exchange that failed. */
     public readonly Diagnostics $diagnostics;

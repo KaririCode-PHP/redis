@@ -43,7 +43,7 @@ or whether the reply was merely lost.
 - **Safe only for read-only commands**: `Unknown` (timeout or reset after the
   command was sent). A command is read-only when the catalog flags it
   `READONLY` and every key specification is `RO` (ADR-006); a caller may mark
-  a write as idempotent for one call (`Idempotent::yes()`), taking that
+  a write as idempotent for one call (`Idempotent::Yes`), taking that
   responsibility.
 - **Never retried automatically**: `BUSY` (a script is running and may run
   for long), `OOM`, `NOAUTH`, `WRONGPASS` (one re-authentication is attempted
@@ -57,6 +57,11 @@ or whether the reply was merely lost.
   pass its own policy, and kariricode/circuit-breaker may wrap the client
   (ADR-022) without the client knowing.
 - Each retry dispatches `RetryScheduled` with the cause and delay (ADR-023).
+
+Amended 2026-12-18: `Idempotent` is an enum, so a call is marked
+`Idempotent::Yes` (it was written `Idempotent::yes()`). The diagnostics
+record whether the call may run twice, so a policy decides from the
+exception alone (SPEC-001 §8.5, §9.3).
 
 ## Consequences
 

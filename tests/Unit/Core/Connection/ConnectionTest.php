@@ -9,6 +9,7 @@ use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Contract\Transport;
+use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\Handshake;
 use KaririCode\Redis\Core\Connection\RecordedTransport;
@@ -601,6 +602,39 @@ final class ConnectionTest extends TestCase
 
         self::assertSame('CONFIG INFO', $valkeys->diagnostics->command, 'Valkey 9.2 has CONFIG INFO');
         self::assertSame('CONFIG', $rediss->diagnostics->command, 'Redis 8.12 does not');
+    }
+
+    /** @return iterable<string, array{Closure(): RecordedTransport, Protocol, class-string<\Throwable>}> */
+    public static function failuresOfAnAttempt(): iterable
+    {
+        yield 'a connect' => [static fn(): RecordedTransport => new RecordedTransport(opens: [new IoFailure(fault: IoFault::Refused)]), Protocol::Auto, ConnectionRefusedException::class];
+        yield 'a handshake that cannot switch' => [static fn(): RecordedTransport => new RecordedTransport(incoming: ["-NOPROTO unsupported protocol version\r\n+OK\r\n+OK\r\n"]), Protocol::Resp3, Resp3UnavailableException::class];
+        yield 'a write' => [static fn(): RecordedTransport => new RecordedTransport(incoming: [self::HANDSHAKE], sendFailure: new IoFailure(fault: IoFault::Reset), failAfterBytes: strlen(self::handshake())), Protocol::Auto, ConnectionResetException::class];
+        yield 'a read' => [static fn(): RecordedTransport => new RecordedTransport(incoming: [self::HANDSHAKE, new IoFailure(fault: IoFault::Closed)]), Protocol::Auto, ClosedByPeerException::class];
+        yield 'an error reply' => [static fn(): RecordedTransport => new RecordedTransport(incoming: [self::HANDSHAKE, "-LOADING Redis is loading the dataset in memory\r\n"]), Protocol::Auto, ServerLoadingException::class];
+    }
+
+    /**
+     * The attempt an exchange belongs to, in the diagnostics of each
+     * failure, where a retry policy reads it (ADR-012).
+     *
+     * @param Closure(): RecordedTransport $transport
+     * @param class-string<\Throwable> $class
+     */
+    #[Test]
+    #[DataProvider('failuresOfAnAttempt')]
+    public function recordsTheAttemptInTheDiagnosticsOfEveryFailure(Closure $transport, Protocol $protocol, string $class): void
+    {
+        $connection = new Connection(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), protocol: $protocol), $transport);
+        $command = Command::of('GET', 'k');
+
+        $failure = self::failure(static function () use ($connection, $command): mixed {
+            $reply = $connection->exchange([$command], Deadline::in(5_000), attempt: new Attempt(number: 2, idempotent: true))[0];
+
+            return $connection->valueOf($command, $reply);
+        }, $class);
+
+        self::assertSame([2, true], [self::diagnostics($failure)->attempt, self::diagnostics($failure)->idempotent]);
     }
 
     #[Test]

@@ -142,6 +142,9 @@ final class Connection
     /** Bytes the exchange in progress has read, for its diagnostics. */
     private int $received = 0;
 
+    /** The attempt the exchange in progress belongs to, for its diagnostics. */
+    private Attempt $attempt;
+
     /**
      * @param Closure(): Transport $transports makes the transport of each socket the connection opens
      * @param (Closure(): (int|false))|null $processId reads the current process ID; getmypid() by default
@@ -158,6 +161,7 @@ final class Connection
         $this->processId = $processId ?? static fn(): int|false => getmypid();
         $this->pushes = $pushes ?? static function (Frame $push): void {};
         $this->lifecycle = Lifecycle::closed();
+        $this->attempt = new Attempt();
         $this->transport = ($transports)();
         $this->parser = new Parser($config->limits);
     }
@@ -194,8 +198,10 @@ final class Connection
                 node: $this->config->endpoint->label(),
                 phase: Phase::Connect,
                 execution: Execution::NotSent,
+                idempotent: $this->attempt->idempotent,
                 elapsedMs: $connect->elapsedMs(hrtime(true)),
                 limitMs: $connect->limitMs,
+                attempt: $this->attempt->number,
                 systemError: $failure->detail,
             );
 
@@ -221,6 +227,7 @@ final class Connection
      * @param array<int, int|null> $readBudgets the read budget of the reply to the command at a position, in
      *                                          milliseconds, or null for none: a blocking command's block time
      *                                          plus the read budget (ADR-009); the configured one elsewhere
+     * @param Attempt $attempt the attempt this exchange is, which the diagnostics of a failure record
      *
      * @return list<Frame> the replies, in the order of the commands; an error reply is a frame too
      *
@@ -228,8 +235,9 @@ final class Connection
      * @throws WriteTimedOutException|ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
      * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
      */
-    public function exchange(array $commands, Deadline $operation, array $readBudgets = []): array
+    public function exchange(array $commands, Deadline $operation, array $readBudgets = [], Attempt $attempt = new Attempt()): array
     {
+        $this->attempt = $attempt;
         $this->letGoAfterFork();
         if ($this->lifecycle->state === ConnectionState::Closed) {
             $this->open($operation);
@@ -263,9 +271,11 @@ final class Connection
             node: $this->config->endpoint->label(),
             phase: $this->lifecycle->state === ConnectionState::Handshaking ? Phase::Handshake : Phase::Read,
             execution: Execution::Rejected,
+            idempotent: $this->attempt->idempotent,
             command: $this->name($command),
             bytesWritten: $this->written,
             bytesRead: $this->received,
+            attempt: $this->attempt->number,
             serverError: $error->withoutArguments(),
         );
 
@@ -358,7 +368,9 @@ final class Connection
                     node: $this->config->endpoint->label(),
                     phase: Phase::Handshake,
                     execution: Execution::Rejected,
+                    idempotent: $this->attempt->idempotent,
                     command: 'HELLO',
+                    attempt: $this->attempt->number,
                     serverError: $hello->value instanceof ErrorReply ? $hello->value->withoutArguments() : '',
                 );
                 $this->poison();
@@ -406,10 +418,12 @@ final class Connection
                     node: $this->config->endpoint->label(),
                     phase: $this->phase(Phase::Write),
                     execution: $index === 0 ? Execution::NotSent : $this->execution(),
+                    idempotent: $this->attempt->idempotent,
                     elapsedMs: $deadline->elapsedMs(hrtime(true)),
                     limitMs: $deadline->limitMs,
                     command: $this->name($commands[$index]),
                     bytesWritten: $this->written,
+                    attempt: $this->attempt->number,
                     systemError: $sent->detail,
                 );
                 $this->poison();
@@ -462,11 +476,13 @@ final class Connection
             node: $this->config->endpoint->label(),
             phase: $this->phase(Phase::Read),
             execution: $this->execution(),
+            idempotent: $this->attempt->idempotent,
             elapsedMs: $deadline->elapsedMs(hrtime(true)),
             limitMs: $deadline->limitMs,
             command: $this->name($command),
             bytesWritten: $this->written,
             bytesRead: $this->received,
+            attempt: $this->attempt->number,
             systemError: $bytes->detail,
         );
         $this->poison();
