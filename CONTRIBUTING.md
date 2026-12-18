@@ -8,7 +8,7 @@ when `composer check` passes.
 
 - PHP 8.4+ and Composer 2
 - [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`)
-  1.9.1, checked against its published SHA-256; pcov or Xdebug for mutation
+  1.9.2, checked against its published SHA-256; pcov or Xdebug for mutation
   testing
 - For the integration suite, a Redis and a Valkey server at the versions the
   catalog describes (below)
@@ -97,7 +97,7 @@ versions), never the text of the sources, whose licences differ by version
 | Complexity (§13) | `composer complexity` (`kcode complexity`) | cyclomatic ≤ 10, cognitive ≤ 15, nesting ≤ 3, parameters ≤ 4; `tools/complexity-baseline.json` may only shrink |
 | Mutation testing | `composer mutation` | MSI ≥ 80 and covered MSI ≥ 80 |
 | Algorithmic cost (§13.3) | `composer perf-audit` | 0 findings |
-| Instruction counts (§13.4) | `composer perf-cachegrind`, with Valgrind, OPcache loaded and `opcache.file_update_protection=0` | every lane `passed`; on another PHP build than the baseline's (8.4.28) a lane is undecided, so CI only runs each lane to check its total (ADR-028) |
+| Instruction counts (§13.4) | `composer perf-cachegrind`, with Valgrind and OPcache loaded | every lane `passed`; on another PHP build than the baseline's (8.4.28) a lane is undecided, so CI only runs each lane to check its total (ADR-028) |
 | Security | `composer security` (`kcode secret:scan`) | valid manifest and lock, no advisories in either lock, no secrets |
 | SBOM | `composer sbom` (`kcode sbom`) | CycloneDX 1.5 written to `sbom.cdx.json` |
 

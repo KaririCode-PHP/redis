@@ -39,8 +39,8 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Specification 4.8.1 and Devkit 1.9.1, from 4.6.2 and 1.8.0: CI installs
-  kcode 1.9.1 checked against its SHA-256, `extra.kariricode.spec` is
+- Specification 4.8.1 and Devkit 1.9.2, from 4.6.2 and 1.8.0: CI installs
+  kcode 1.9.2 checked against its SHA-256, `extra.kariricode.spec` is
   4.8.1, PHP-CS-Fixer's set is spelled `@PER-CS3x0`, and the conformance
   suite reads the quality record of the declared version (QD-V480 for
   4.8.x).
@@ -293,10 +293,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     counted by `composer perf-cachegrind` in the `opcache` and `jit` modes
     within 1% of `tools/quality/devkit-instructions.json`, measured on PHP
     8.4.28. Each lane checks its own total, which CI checks by running each
-    once, and PHPStan analyses them. The runs need OPcache loaded and
-    `opcache.file_update_protection=0`: Devkit writes its probe just before
-    the first lane, and OPcache keeps a file younger than 2 seconds out of
-    its cache, which moved the first lane by 1.9% between two runs.
+    once, and PHPStan analyses them. The runs need OPcache loaded. Devkit
+    1.9.1 counted the first lane while OPcache still kept its freshly
+    written probe out of the cache, which moved that lane by 1.9% between
+    two runs; Devkit 1.9.2 runs the lanes with
+    `opcache.file_update_protection=0` (KaririCode-PHP/devkit#77, #78),
+    and three runs with it gave every lane within 16 instructions of its
+    baseline.
   - The quality record of M2, `docs/quality/QD-V480-COMPLIANCE.md` (Spec
     §29.4): every automated gate, the lanes, the equivalent mutants and the
     findings against the official sources.

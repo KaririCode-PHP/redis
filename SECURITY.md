@@ -91,7 +91,7 @@ Level 2 is the target. The controls of M1 map to these tests:
 - `composer sbom` writes a CycloneDX 1.5 document (`kcode sbom`); CI keeps
   it as a build artifact.
 - The toolchain is pinned in `devkit.php` and `devkit.lock`; CI installs
-  kcode 1.9.1 with a verified SHA-256, pins every action by its full commit
+  kcode 1.9.2 with a verified SHA-256, pins every action by its full commit
   SHA, builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
   checked, and runs the dependency review on pull requests.
 - Release tags are created and signed by the maintainer (Specification 4.8.1
