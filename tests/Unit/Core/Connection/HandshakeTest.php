@@ -54,6 +54,20 @@ final class HandshakeTest extends TestCase
         ], self::words($plan->commands()));
     }
 
+    /** SPEC-001 §7.2: a node a Sentinel named answers ROLE last, in the same round trip, in either plan. */
+    #[Test]
+    public function asksTheRoleLastWhenOneIsChecked(): void
+    {
+        $plan = new Handshake(self::config(database: 2), role: 'master');
+
+        self::assertSame('master', $plan->role());
+        self::assertSame(['SELECT', '2'], self::words($plan->commands())[3]);
+        self::assertSame(['ROLE'], self::words($plan->commands())[4]);
+        self::assertSame(['ROLE'], self::words($plan->fallback())[3]);
+        self::assertNull((new Handshake(self::config()))->role());
+        self::assertNotContains(['ROLE'], self::words((new Handshake(self::config()))->commands()));
+    }
+
     /** Scenario S06: a persistent socket may be one an earlier request used, so RESET goes first, in the same round trip. */
     #[Test]
     public function resetsAPersistentSocketFirstInTheSameRoundTrip(): void

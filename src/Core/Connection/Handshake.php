@@ -18,8 +18,10 @@ use KaririCode\Redis\ValueObject\Reply\ErrorReply;
  * configuration that pins RESP2: `AUTH`, `CLIENT SETNAME`, then the same.
  * A persistent socket may be one an earlier request used, so its round trip
  * starts with `RESET`, which returns the socket to the state of a new one
- * (SPEC-001 §6.2). It only plans and reads replies; the connection
- * exchanges them.
+ * (SPEC-001 §6.2). A node a Sentinel named also answers `ROLE`, last in
+ * the same round trip, so the client never sends a command to a node of
+ * another role (SPEC-001 §7.2). It only plans and reads replies; the
+ * connection exchanges them.
  *
  * Preconditions: none; the configuration was checked when it was built.
  *
@@ -51,8 +53,13 @@ final readonly class Handshake
     /** The version `CLIENT SETINFO LIB-VER` gives the server: the next release while it is unreleased. */
     public const string LIBRARY_VERSION = '1.0.0-dev';
 
+    /**
+     * @param string|null $role the role `ROLE` must answer, `master` for a primary a Sentinel named; null when
+     *                          the node is not checked
+     */
     public function __construct(
         private ClientConfig $config,
+        private ?string $role = null,
     ) {}
 
     /** True when the first round trip asks for RESP3 with `HELLO 3`. */
@@ -109,6 +116,15 @@ final readonly class Handshake
     {
         return $hello->value instanceof ErrorReply
             && ($hello->value->is('NOPROTO') || $hello->value->is('ERR') && str_contains(strtolower($hello->value->message), 'unknown command'));
+    }
+
+    /**
+     * The role the node must answer to `ROLE`, the plan's last command,
+     * or null when the plan does not check it.
+     */
+    public function role(): ?string
+    {
+        return $this->role;
     }
 
     /** True for a command whose error the handshake ignores: `CLIENT SETINFO`, which servers before 7.2 lack. */
@@ -169,6 +185,10 @@ final readonly class Handshake
         ];
         if ($this->config->database !== 0) {
             $commands[] = Command::of('SELECT', $this->config->database);
+        }
+
+        if ($this->role !== null) {
+            $commands[] = Command::of('ROLE');
         }
 
         return $commands;

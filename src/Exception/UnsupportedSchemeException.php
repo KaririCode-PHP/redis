@@ -36,6 +36,6 @@ final class UnsupportedSchemeException extends ConfigurationFailure implements R
 
     public static function notSupported(): self
     {
-        return new self('A DSN scheme is "redis", "rediss" or "unix"; the Sentinel and cluster forms arrive with their milestones (SPEC-001 §18).');
+        return new self('A DSN scheme is "redis", "rediss", "redis+sentinel", "rediss+sentinel" or "unix"; the cluster forms arrive with their milestone (SPEC-001 §18).');
     }
 }

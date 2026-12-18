@@ -159,6 +159,41 @@ final class StreamTransport implements Transport
         return self::timedOut($socket) ? new IoFailure(fault: IoFault::TimedOut) : new IoFailure(fault: IoFault::Closed, detail: self::words($warnings));
     }
 
+    /**
+     * A look that does not wait: a socket that reads as ready, while
+     * nothing is due, either holds bytes, which stay unread, or has ended.
+     * `feof()` tells them apart without taking a byte: it peeks below PHP's
+     * buffer, and on TLS it peeks at the next record, so a peer's closing
+     * alert reads as the end too. The socket does not block meanwhile, so a
+     * record that has not all arrived reads as bytes.
+     */
+    #[\Override]
+    public function isClosedByPeer(): bool
+    {
+        $socket = $this->socket;
+        if (!is_resource($socket)) {
+            return false;
+        }
+
+        [$ended] = self::quietly(static function () use ($socket): bool {
+            $read = [$socket];
+            $write = null;
+            $except = null;
+            if (stream_select(read: $read, write: $write, except: $except, seconds: 0, microseconds: 0) !== 1) {
+                return false;
+            }
+
+            stream_set_blocking($socket, false);
+            try {
+                return feof($socket);
+            } finally {
+                stream_set_blocking($socket, true);
+            }
+        });
+
+        return $ended;
+    }
+
     #[\Override]
     public function close(): void
     {

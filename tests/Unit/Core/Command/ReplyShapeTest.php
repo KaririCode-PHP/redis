@@ -72,6 +72,19 @@ final class ReplyShapeTest extends TestCase
         self::assertSame([], $shape->execReplies(exec: $command, value: [], queued: 0));
     }
 
+    /** SPEC-001 §7.2: a Sentinel names the primary's host and port, or nothing for a service it does not know. */
+    #[Test]
+    public function readsTheAddressASentinelNames(): void
+    {
+        $shape = new ReplyShape('10.0.0.1:26379');
+        $question = Command::of('SENTINEL', 'get-master-addr-by-name', 'cache');
+
+        self::assertNull($shape->primaryAddress($question, null));
+        self::assertSame('10.0.0.5:6379', $shape->primaryAddress($question, ['10.0.0.5', '6379'])?->label());
+        self::assertSame('[::1]:1', $shape->primaryAddress($question, ['::1', '1'])?->label());
+        self::assertSame('cache-2.internal:65535', $shape->primaryAddress($question, [4 => 'cache-2.internal', 7 => '65535'])?->label(), 'a host name a Sentinel announces, in a list');
+    }
+
     /** @return iterable<string, array{\Closure(ReplyShape, Command, mixed): mixed, mixed}> */
     public static function otherShapes(): iterable
     {
@@ -90,6 +103,7 @@ final class ReplyShapeTest extends TestCase
         $flags = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->flags($command, $value);
         $nullableInteger = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->nullableInteger($command, $value);
         $execReplies = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->execReplies(exec: $command, value: $value, queued: 2);
+        $address = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->primaryAddress($command, $value);
         $ok = static function (ReplyShape $shape, Command $command, mixed $value): mixed {
             $shape->ok($command, $value);
 
@@ -128,6 +142,17 @@ final class ReplyShapeTest extends TestCase
         yield 'flags: an integer' => [$flags, 1];
         yield 'integers: an integer' => [$integers, 1];
         yield 'nullable integer: a string' => [$nullableInteger, '1'];
+        yield 'primary address: a host alone' => [$address, ['10.0.0.5']];
+        yield 'primary address: three elements' => [$address, ['10.0.0.5', '6379', 'x']];
+        yield 'primary address: an integer port' => [$address, ['10.0.0.5', 6379]];
+        yield 'primary address: port 0' => [$address, ['10.0.0.5', '0']];
+        yield 'primary address: port 65536' => [$address, ['10.0.0.5', '65536']];
+        yield 'primary address: a port with a leading zero' => [$address, ['10.0.0.5', '06379']];
+        yield 'primary address: a port with a sign' => [$address, ['10.0.0.5', '+6379']];
+        yield 'primary address: a port of six digits' => [$address, ['10.0.0.5', '163790']];
+        yield 'primary address: a port with a space' => [$address, ['10.0.0.5', '6379 ']];
+        yield 'primary address: a host with a space' => [$address, ['10.0.0 5', '6379']];
+        yield 'primary address: a string' => [$address, '10.0.0.5:6379'];
         yield 'EXEC replies: one reply fewer than the commands queued' => [$execReplies, ['OK']];
         yield 'EXEC replies: one reply more than the commands queued' => [$execReplies, ['OK', 1, 2]];
         yield 'EXEC replies: a string' => [$execReplies, 'OK'];

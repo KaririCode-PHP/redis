@@ -3,7 +3,10 @@
     // Spec 4.8.1 §19.4 and §29.1: MSI >= 80 for all of the code the unit
     // and integration suites cover (ADR-025). The unit suite talks to no
     // server; the integration suite needs the servers REDIS_ENDPOINT and
-    // VALKEY_ENDPOINT name, and skips, naming the variable, without them.
+    // VALKEY_ENDPOINT name, and the Sentinel groups REDIS_SENTINEL_DSN and
+    // VALKEY_SENTINEL_DSN name, and skips, naming the variable, without
+    // them. The group `failover` reconfigures a Sentinel group (kind F of
+    // SPEC-001 §15): mutants run in parallel, so they leave it out.
     "source": { "directories": ["src"] },
     "timeout": 15,
     "logs": {
@@ -17,7 +20,7 @@
     },
     "mutators": { "@default": true },
     "testFramework": "phpunit",
-    "testFrameworkOptions": "--testsuite=unit,integration",
+    "testFrameworkOptions": "--testsuite=unit,integration --exclude-group=failover",
     "minMsi": 80,
     "minCoveredMsi": 80
 }

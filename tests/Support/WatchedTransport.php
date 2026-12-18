@@ -49,4 +49,10 @@ final class WatchedTransport implements Transport
     {
         $this->recorded->close();
     }
+
+    #[\Override]
+    public function isClosedByPeer(): bool
+    {
+        return $this->recorded->isClosedByPeer();
+    }
 }

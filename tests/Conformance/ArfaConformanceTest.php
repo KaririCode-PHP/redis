@@ -64,8 +64,9 @@ final class ArfaConformanceTest extends TestCase
         'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
         'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
         'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
-        'ReadTimedOutException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'ScriptBusyException',
-        'ScriptNotFoundException', 'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException',
+        'ReadTimedOutException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
+        'ScriptBusyException', 'ScriptNotFoundException', 'SentinelMasterUnknownException', 'SentinelUnreachableException',
+        'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException',
         'TlsHandshakeFailedException', 'TlsUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
         'UnexpectedReplyException', 'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException',
         'WrongCredentialsException', 'WrongTypeException',
@@ -90,9 +91,11 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Connection\Connection::$parser',
         'KaririCode\Redis\Core\Connection\Connection::$received',
         'KaririCode\Redis\Core\Connection\Connection::$reusable',
+        'KaririCode\Redis\Core\Connection\Connection::$role',
         'KaririCode\Redis\Core\Connection\Connection::$server',
         'KaririCode\Redis\Core\Connection\Connection::$transport',
         'KaririCode\Redis\Core\Connection\Connection::$written',
+        'KaririCode\Redis\Core\Connection\RecordedTransport::$closedByPeer',
         'KaririCode\Redis\Core\Connection\RecordedTransport::$incoming',
         'KaririCode\Redis\Core\Connection\RecordedTransport::$open',
         'KaririCode\Redis\Core\Connection\RecordedTransport::$opens',
@@ -109,6 +112,8 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Protocol\Parser::$lineEnd',
         'KaririCode\Redis\Core\Protocol\Parser::$offset',
         'KaririCode\Redis\Core\Protocol\Parser::$stack',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$sentinels',
     ];
 
     /** ARFA 1.3 E-003: each backed enum reads values from an external contract. */
@@ -220,7 +225,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(36, $values);
+        self::assertSame(37, $values);
     }
 
     /**

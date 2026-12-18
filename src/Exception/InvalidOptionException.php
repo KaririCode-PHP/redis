@@ -95,6 +95,21 @@ final class InvalidOptionException extends ConfigurationFailure implements Redis
         return new self('A Unix socket path is absolute and holds no control character.');
     }
 
+    public static function serviceNameInvalid(): self
+    {
+        return new self('A Sentinel service name is not empty and holds no control character.');
+    }
+
+    public static function noSentinel(): self
+    {
+        return new self('A Sentinel service names at least one Sentinel to ask for its primary.');
+    }
+
+    public static function endpointNotANode(): self
+    {
+        return new self('A connection reaches one node: the client asks the Sentinels for the node of a Sentinel service before it connects.');
+    }
+
     public static function attemptsOutOfRange(): self
     {
         return new self('A retry policy makes from 1 to 100 attempts, the first one included.');

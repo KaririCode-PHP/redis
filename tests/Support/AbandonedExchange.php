@@ -63,6 +63,12 @@ final class AbandonedExchange
                 file_put_contents($this->marker, 'closed', FILE_APPEND);
                 $this->recorded->close();
             }
+
+            #[\Override]
+            public function isClosedByPeer(): bool
+            {
+                return $this->recorded->isClosedByPeer();
+            }
         };
         $connection = new Connection(
             new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true),

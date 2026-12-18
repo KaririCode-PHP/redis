@@ -72,4 +72,13 @@ interface Transport
 
     /** Closes the connection, if one is open; nothing is read or written after. */
     public function close(): void;
+
+    /**
+     * Whether the peer closed the connection while it was idle, as a
+     * server does when it restarts, times an idle client out or, after a
+     * failover, kills its clients (SPEC-001 §6.6, §7.2): the socket reads
+     * as ended, and no byte is consumed. False when nothing is open or
+     * bytes wait to be read.
+     */
+    public function isClosedByPeer(): bool;
 }

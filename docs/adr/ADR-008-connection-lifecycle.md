@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0
+Accepted — design baseline for 1.0.0; amended 2026-12-18 (milestone M3)
 
 ## Date
 
@@ -75,6 +75,15 @@ the intended database, user and tracking mode.
   `PING` in the same round trip as its first command's pipeline when the
   topology allows; a failed `PING` means a fresh connection, not a retry of
   the user's command on the old one.
+
+Amended 2026-12-18 (milestone M3): before each exchange, an idle connection
+is looked at without waiting, a zero-timeout `select` and `feof()`, which
+peeks and reads a TLS closing alert as the end; a socket the server closed
+(a restart, an idle timeout, Sentinel's `CLIENT KILL`) is replaced before
+anything is sent, so a write is not lost to it. The look costs one
+non-blocking `select` per exchange and leaves waiting bytes unread. It
+cannot see a half-open connection; the `PING` above remains the answer to
+that and arrives with the failover suite (M8, SPEC-001 §6.6).
 
 ## Consequences
 

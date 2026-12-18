@@ -51,6 +51,20 @@ final class EndpointTest extends TestCase
         self::assertSame('a', Endpoint::tcp('a')->host);
     }
 
+    /** The check a server's announced address goes through is the one tcp() applies. */
+    #[Test]
+    public function tellsWhetherTcpTakesAHostAndAPort(): void
+    {
+        self::assertTrue(Endpoint::isTcpAddress('10.0.0.5', 6379));
+        self::assertTrue(Endpoint::isTcpAddress('::1', 1));
+        self::assertTrue(Endpoint::isTcpAddress(str_repeat('a', 253), 65_535));
+        self::assertFalse(Endpoint::isTcpAddress('10.0.0.5', 0));
+        self::assertFalse(Endpoint::isTcpAddress('10.0.0.5', 65_536));
+        self::assertFalse(Endpoint::isTcpAddress('', 6379));
+        self::assertFalse(Endpoint::isTcpAddress('cache.', 6379));
+        self::assertFalse(Endpoint::isTcpAddress('[::1]', 6379));
+    }
+
     /** @return iterable<string, array{\Closure(): Endpoint}> */
     public static function refusedEndpoints(): iterable
     {

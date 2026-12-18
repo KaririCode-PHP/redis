@@ -7,6 +7,7 @@ namespace KaririCode\Redis\Tests\Unit;
 use KaririCode\Contract\Resilience\RetryPolicy;
 use KaririCode\Redis\Client;
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Configuration\Timeouts;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Contract\Transport;
@@ -25,6 +26,7 @@ use KaririCode\Redis\Exception\ServerLoadingException;
 use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\Tests\Support\RecordingRetryPolicy;
+use KaririCode\Redis\Tests\Support\ScriptedNetwork;
 use KaririCode\Redis\Tests\Support\WatchedTransport;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
@@ -362,6 +364,12 @@ final class ClientTest extends TestCase
             {
                 $this->recorded->close();
             }
+
+            #[\Override]
+            public function isClosedByPeer(): bool
+            {
+                return $this->recorded->isClosedByPeer();
+            }
         };
         $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), retry: new RecordingRetryPolicy());
         $client = new Client($config, static fn(): Transport => $slow);
@@ -411,6 +419,39 @@ final class ClientTest extends TestCase
         }
 
         self::assertSame([], $policy->attempts, 'the policy was not asked');
+    }
+
+    /**
+     * Under Sentinel, `READONLY` from a primary the Sentinels demoted runs
+     * the call again on the primary they name now (SPEC-001 §7.2, §7.4,
+     * ADR-010), within its deadline and as the retry policy allows.
+     */
+    #[Test]
+    public function writesToTheNewPrimaryAfterTheSentinelsMovedIt(): void
+    {
+        $role = "*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n";
+        $old = new RecordedTransport(incoming: [self::HANDSHAKE . $role, "-READONLY You can't write against a read only replica.\r\n"]);
+        $network = new ScriptedNetwork([
+            '10.0.0.1:26379' => [
+                new RecordedTransport(incoming: [self::HANDSHAKE, "*2\r\n$8\r\n10.0.0.5\r\n$4\r\n6379\r\n"]),
+                new RecordedTransport(incoming: [self::HANDSHAKE, "*2\r\n$8\r\n10.0.0.6\r\n$4\r\n6379\r\n"]),
+            ],
+            '10.0.0.5:6379' => [$old],
+            '10.0.0.6:6379' => [new RecordedTransport(incoming: [self::HANDSHAKE . $role, "+OK\r\n"])],
+        ]);
+        $config = new ClientConfig(
+            endpoint: new SentinelService('cache', [Endpoint::tcp('10.0.0.1', 26379)]),
+            retry: new DefaultRetryPolicy(random: static fn(int $min, int $max): int => $min),
+        );
+        $client = new Client($config, $network->transports());
+
+        self::assertTrue($client->set('greeting', 'hello'));
+        self::assertSame(['10.0.0.1:26379', '10.0.0.5:6379', '10.0.0.1:26379', '10.0.0.6:6379'], $network->opened);
+        self::assertFalse($old->isOpen(), 'the demoted primary was let go');
+        self::assertSame(3, $client->server()?->protocol);
+
+        $client->close();
+        self::assertSame(['10.0.0.1:26379', '10.0.0.5:6379', '10.0.0.1:26379', '10.0.0.6:6379'], $network->opened, 'closing opens nothing');
     }
 
     /** A key prefix goes on every key the command names and comes off every key the reply names (ADR-015). */

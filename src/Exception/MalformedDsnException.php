@@ -45,12 +45,22 @@ final class MalformedDsnException extends ConfigurationFailure implements RedisE
 
     public static function databaseParameterOnNode(): self
     {
-        return new self('A redis or rediss DSN takes the database from its path, not from the "db" parameter.');
+        return new self('A node or Sentinel DSN takes the database from its path, not from the "db" parameter.');
     }
 
     public static function nodeAddress(): self
     {
         return new self('A node DSN names one host, an optional port and an optional database number as its path.');
+    }
+
+    public static function sentinelAddress(): self
+    {
+        return new self('A Sentinel DSN names its Sentinels, separated by commas, then the service and an optional database number as its path.');
+    }
+
+    public static function sentinelCredentialsOutsideSentinel(): self
+    {
+        return new self('The "sentinel_username" and "sentinel_password" parameters belong to a Sentinel DSN.');
     }
 
     public static function databaseNotANumber(): self

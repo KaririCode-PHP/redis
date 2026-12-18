@@ -6,6 +6,7 @@ namespace KaririCode\Redis\Tests\Unit\Configuration;
 
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Configuration\ParserLimits;
+use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Configuration\Timeouts;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
@@ -23,9 +24,11 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The options of SPEC-001 §10.1 built in code: their defaults, the range of
- * each, the combinations refused (RD_4604) and the prefix rule (RD_4606).
+ * each, the combinations refused (RD_4604), the prefix rule (RD_4606), and
+ * a Sentinel service as the endpoint (§7.2).
  */
 #[CoversClass(ClientConfig::class)]
+#[CoversClass(SentinelService::class)]
 #[CoversClass(Timeouts::class)]
 #[CoversClass(TlsOptions::class)]
 final class ClientConfigTest extends TestCase
@@ -77,6 +80,14 @@ final class ClientConfigTest extends TestCase
         yield 'a prefix with a space' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, prefix: 'a b'), RedisCode::PrefixInvalid];
         yield 'a prefix with a line feed' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, prefix: "a\n"), RedisCode::PrefixInvalid];
         yield 'TLS on a socket' => [static fn(): ClientConfig => new ClientConfig(endpoint: Endpoint::unix('/run/redis.sock'), tls: new TlsOptions(enabled: true)), RedisCode::OptionsConflict];
+        yield 'TLS on a Sentinel\'s socket' => [
+            static fn(): ClientConfig => new ClientConfig(endpoint: new SentinelService('cache', [Endpoint::tcp('s1', 26379), Endpoint::unix('/run/sentinel.sock')]), tls: new TlsOptions(enabled: true)),
+            RedisCode::OptionsConflict,
+        ];
+        yield 'an empty service name' => [static fn(): SentinelService => new SentinelService('', [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
+        yield 'a service name with a line feed' => [static fn(): SentinelService => new SentinelService("cache\n", [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
+        yield 'a service name with a delete' => [static fn(): SentinelService => new SentinelService("cache\x7F", [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
+        yield 'a service without Sentinels' => [static fn(): SentinelService => new SentinelService('cache', []), RedisCode::OptionInvalid];
         yield 'a zero connect budget' => [static fn(): Timeouts => new Timeouts(connectMs: 0), RedisCode::OptionInvalid];
         yield 'a read budget beyond a day' => [static fn(): Timeouts => new Timeouts(readMs: 86_400_001), RedisCode::OptionInvalid];
         yield 'a zero operation budget' => [static fn(): Timeouts => new Timeouts(operationMs: 0), RedisCode::OptionInvalid];
@@ -126,6 +137,23 @@ final class ClientConfigTest extends TestCase
         self::assertStringNotContainsString('tenant', self::refusal("tenant\x01"));
     }
 
+    private static function sentinelConfig(): ClientConfig
+    {
+        return new ClientConfig(
+            endpoint: new SentinelService('cache', [Endpoint::tcp('s1', 26379)]),
+            database: 4,
+            credentials: new Credentials('app', 'hunter2'),
+            protocol: Protocol::Resp3,
+            clientName: 'worker',
+            timeouts: new Timeouts(connectMs: 800, readMs: 700, operationMs: 9_000),
+            retry: new DefaultRetryPolicy(attempts: 5),
+            tls: new TlsOptions(enabled: true),
+            persistent: true,
+            prefix: 'app:',
+            limits: new ParserLimits(depth: 9),
+        );
+    }
+
     private static function refusal(string $prefix): string
     {
         try {
@@ -159,6 +187,60 @@ final class ClientConfigTest extends TestCase
         self::assertSame(STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT, $relaxed['crypto_method']);
         self::assertSame(['/c.pem', '/k.pem'], [$relaxed['local_cert'], $relaxed['local_pk']]);
         self::assertArrayNotHasKey('cafile', $relaxed);
+    }
+
+    #[Test]
+    public function takesASentinelServiceAsItsEndpoint(): void
+    {
+        $service = new SentinelService(
+            name: 'cache main',
+            sentinels: [Endpoint::tcp('s1', 26379), Endpoint::tcp('::1', 26380), Endpoint::unix('/run/sentinel.sock')],
+            credentials: new Credentials('watcher', 'sentinel-secret'),
+        );
+        $config = new ClientConfig(endpoint: $service, database: 3, credentials: new Credentials('app', 'hunter2'));
+        $printed = print_r($config, true);
+
+        self::assertSame($service, $config->endpoint);
+        self::assertSame('s1:26379,[::1]:26380,/run/sentinel.sock/cache main', $service->label());
+        self::assertStringContainsString('cache main', $printed);
+        self::assertStringContainsString('[::1]:26380', $printed);
+        self::assertStringContainsString('watcher', $printed);
+        self::assertStringNotContainsString('sentinel-secret', $printed);
+        self::assertStringNotContainsString('hunter2', $printed);
+        self::assertSame('ä-cache', new SentinelService('ä-cache', [Endpoint::tcp('s1', 26379)])->name, 'any byte but a control character');
+        self::assertNotSame($config->reuseKey(), new ClientConfig(endpoint: Endpoint::tcp('s1', 26379), database: 3)->reuseKey());
+    }
+
+    /** The connection to the node the Sentinels named keeps every option of the client's configuration. */
+    #[Test]
+    public function aimsTheSameOptionsAtTheNodeASentinelNamed(): void
+    {
+        $config = self::sentinelConfig();
+        $node = $config->atNode(Endpoint::tcp('10.0.0.5', 6380));
+
+        self::assertSame('10.0.0.5:6380', $node->endpoint instanceof Endpoint ? $node->endpoint->label() : 'a service');
+        self::assertSame(
+            [$config->database, $config->credentials, $config->protocol, $config->clientName, $config->timeouts, $config->retry, $config->tls, $config->persistent, $config->prefix, $config->limits],
+            [$node->database, $node->credentials, $node->protocol, $node->clientName, $node->timeouts, $node->retry, $node->tls, $node->persistent, $node->prefix, $node->limits],
+        );
+    }
+
+    /** SPEC-001 §7.2: a Sentinel gets 250 ms to connect, its own credentials, database 0, and nothing that is the primary's. */
+    #[Test]
+    public function asksASentinelWithItsOwnCredentialsAndAShortConnectBudget(): void
+    {
+        $config = self::sentinelConfig();
+        $sentinel = $config->atSentinel(Endpoint::tcp('s2', 26379), new Credentials('watcher', 'sentinel-secret'));
+
+        self::assertSame('s2:26379', $sentinel->endpoint instanceof Endpoint ? $sentinel->endpoint->label() : 'a service');
+        self::assertSame('watcher', $sentinel->credentials?->username);
+        self::assertSame(0, $sentinel->database);
+        self::assertSame([250, 700, 9_000], [$sentinel->timeouts->connectMs, $sentinel->timeouts->readMs, $sentinel->timeouts->operationMs]);
+        self::assertFalse($sentinel->persistent);
+        self::assertSame('', $sentinel->prefix);
+        self::assertSame([$config->protocol, $config->clientName, $config->retry, $config->tls, $config->limits], [$sentinel->protocol, $sentinel->clientName, $sentinel->retry, $sentinel->tls, $sentinel->limits]);
+        self::assertNull($config->atSentinel(Endpoint::tcp('s2', 26379), null)->credentials);
+        self::assertSame(100, new ClientConfig(endpoint: Endpoint::tcp('h'), timeouts: new Timeouts(connectMs: 100))->atSentinel(Endpoint::tcp('s2', 26379), null)->timeouts->connectMs, 'a shorter budget stays');
     }
 
     #[Test]
