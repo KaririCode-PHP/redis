@@ -48,7 +48,8 @@ use KaririCode\Redis\Exception\InvalidOptionException;
  */
 final readonly class Deadline
 {
-    private const int MAXIMUM_MS = 1_000_000_000_000;
+    /** The longest budget, 10^12 ms (about 31 years), so that an instant on hrtime() fits an integer. */
+    public const int LONGEST_MS = 1_000_000_000_000;
 
     private const int NANOSECONDS_PER_MILLISECOND = 1_000_000;
 
@@ -81,7 +82,7 @@ final readonly class Deadline
      */
     public static function startingAt(int $start, int $milliseconds): self
     {
-        if ($milliseconds < 0 || $milliseconds > self::MAXIMUM_MS) {
+        if ($milliseconds < 0 || $milliseconds > self::LONGEST_MS) {
             throw InvalidOptionException::deadlineOutOfRange();
         }
 

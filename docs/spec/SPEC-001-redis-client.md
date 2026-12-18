@@ -518,6 +518,20 @@ recovers (ADR-022).
 extract keys (§5.3), apply the prefix (§13.6), pick the node (§7, §8.4), send
 within the deadlines (§6.3), decode, and follow redirects and retries (§8.5).
 
+`execute(Command $command, ?Deadline $deadline = null): mixed` returns the
+value of the reply (ADR-004) and throws the exception of an error reply's
+code (§9.2). The call's deadline is the caller's, or the configured
+operation budget; a blocking command adds its block time, read by
+`Core\Catalog\BlockTime` where the official argument schemas put it, to
+its reply's read budget and to that default deadline, never to a deadline
+the caller passed. A block time of 0 waits without end and is refused unless
+the deadline is `Deadline::none()` (RD_4760). Before sending, `execute()`
+refuses (RD_4762) Pub/Sub, which holds a connection of its own (ADR-018);
+`SELECT`, `AUTH`, `HELLO`, `RESET` and `QUIT`, which change what the client
+keeps for its connection and the handshake restores; and `MONITOR`, `SYNC`,
+`PSYNC` and `CLIENT REPLY`, after which the server no longer sends one reply
+per command.
+
 ### 8.2 Pipelines
 
 `$client->pipeline(Command ...$commands): PipelineResult` or the builder

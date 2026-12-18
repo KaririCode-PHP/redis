@@ -35,10 +35,13 @@ Redis and Valkey client for PHP 8.4, built from the official RESP specification 
 ## Status
 
 No release yet. The design is in [`docs/`](docs/): the client
-specification (SPEC-001) and 26 decision records. The code follows its
-milestones (SPEC-001 §18), one pull request each. Milestone M1 is in this
-branch: the protocol, the command catalog, key extraction, hash slots and
-the error table. There is no connection yet: that is M2. Do not depend on
+specification (SPEC-001) and 27 decision records. The code follows its
+milestones (SPEC-001 §18), one pull request each. Milestone M1 is merged:
+the protocol, the command catalog, key extraction, hash slots and the error
+table. Milestone M2 is in progress: the client runs any command against one
+server, over TCP, a Unix socket or TLS, with deadlines, the handshake and
+the server's errors mapped; the typed commands, retries, persistent
+connections, pipelines, transactions and scripts follow. Do not depend on
 this package until a tagged release appears.
 
 ## Overview
@@ -87,7 +90,7 @@ What milestone M1 delivers:
 - [kariricode/contract](https://github.com/KaririCode-PHP/contract) ^2.16
   and [kariricode/exception](https://github.com/KaririCode-PHP/exception)
   ^2.1.11
-- ext-openssl, suggested, for TLS connections once they exist (M2)
+- ext-openssl, suggested, for TLS connections
 
 ## Installation
 
@@ -100,6 +103,26 @@ composer require kariricode/redis:1.x-dev
 ```
 
 ## Usage
+
+The client runs any command against one server and returns the reply in
+PHP values: a missing key is `null`, a server error the exception of its
+code. Each call has one deadline, and a blocking command adds its block
+time to it (SPEC-001 §6.3, §8.1).
+
+```php
+// illustrative: it needs a server
+use KaririCode\Redis\Client;
+use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Deadline;
+
+$client = Client::fromDsn('rediss://cache.internal:6380/0?client_name=checkout');
+
+$client->execute(Command::of('SET', 'cart:42', 'ana', 'EX', 600)); // 'OK'
+$client->execute(Command::of('GET', 'cart:42'));                   // 'ana'
+$client->execute(Command::of('GET', 'cart:43'));                   // null
+$client->execute(Command::of('BLPOP', 'jobs', 30));                // waits up to 30 s
+$client->execute(Command::of('GET', 'cart:42'), Deadline::in(50)); // or fails within 50 ms
+```
 
 The M1 layers work without a server: encode a command, read the server's
 bytes, find the keys of a call and the slot that serves them.

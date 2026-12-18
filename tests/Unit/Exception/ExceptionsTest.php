@@ -18,6 +18,7 @@ use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\ClusterDownException;
 use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
+use KaririCode\Redis\Exception\CommandNotAllowedException;
 use KaririCode\Redis\Exception\CommandRejectedException;
 use KaririCode\Redis\Exception\ConflictingOptionsException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
@@ -82,6 +83,7 @@ use Throwable;
 #[CoversClass(ReplyLimitExceededException::class)]
 #[CoversClass(InvalidCommandNameException::class)]
 #[CoversClass(ArgumentRefusedException::class)]
+#[CoversClass(CommandNotAllowedException::class)]
 #[CoversClass(InvalidOptionException::class)]
 #[CoversClass(MalformedDsnException::class)]
 #[CoversClass(UnsupportedSchemeException::class)]
@@ -183,6 +185,30 @@ final class ExceptionsTest extends TestCase
             RedisCode::ArgumentInvalid,
             ConfigurationFailure::class,
             '[RD_4760] "INCRBYFLOAT" was not sent: one of its arguments is NaN, which Redis does not take as a number.',
+        ];
+        yield 'block without a deadline' => [
+            static fn(): Throwable => ArgumentRefusedException::blocksWithoutDeadline('BLPOP'),
+            RedisCode::ArgumentInvalid,
+            ConfigurationFailure::class,
+            '[RD_4760] "BLPOP" was not sent: a block time of 0 waits without end, which needs Deadline::none() as the deadline of the call (ADR-009).',
+        ];
+        yield 'Pub/Sub through execute()' => [
+            static fn(): Throwable => CommandNotAllowedException::subscribesOutsideTheSubscriber('SUBSCRIBE'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "SUBSCRIBE" was not sent: Pub/Sub holds a connection of its own, the subscriber\'s (ADR-018), and execute() shares one.',
+        ];
+        yield 'a command that changes the connection' => [
+            static fn(): Throwable => CommandNotAllowedException::changesTheConnection('SELECT'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "SELECT" was not sent: it changes what the client keeps for its connection (the database, the user, the protocol); set that in ClientConfig.',
+        ];
+        yield 'a command that changes the replies' => [
+            static fn(): Throwable => CommandNotAllowedException::changesTheReplies('MONITOR'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "MONITOR" was not sent: it changes how many replies the server sends, and the connection reads one reply per command.',
         ];
         yield 'option' => [
             static fn(): Throwable => InvalidOptionException::limitBelowOne('depth'),

@@ -1,0 +1,57 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Redis\Exception;
+
+use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
+
+/**
+ * RD_4762: a command the context forbids, refused before it was sent. Through
+ * `execute()`: Pub/Sub, which holds a connection of its own (ADR-018); the
+ * commands that change what the client keeps for its connection (the
+ * database, the user, the protocol), which the configuration sets and every
+ * new connection's handshake restores; and those that change how many
+ * replies the server sends, since a connection reads one reply per command
+ * (ADR-008).
+ *
+ * A mistake of the calling code, which only a change of that code fixes:
+ * the Configuration family (ADR-027).
+ *
+ * Preconditions: built only through the named constructors, at the line that
+ * refused the command. The command name in the text is the canonical name
+ * `Command` validated.
+ *
+ * Thread-safety: an exception, created per failure.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ *     $client->execute(Command::of('SELECT', 2)); // throws CommandNotAllowedException
+ *
+ * References: ADR-008; ADR-018; ADR-027; SPEC-001 §8.1, §9.1.
+ *
+ * @api
+ */
+final class CommandNotAllowedException extends ConfigurationFailure implements RedisException
+{
+    private function __construct(string $rule)
+    {
+        parent::__construct(errorCode: RedisCode::CommandNotAllowed, message: $rule);
+    }
+
+    public static function subscribesOutsideTheSubscriber(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: Pub/Sub holds a connection of its own, the subscriber\'s (ADR-018), and execute() shares one.');
+    }
+
+    public static function changesTheConnection(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it changes what the client keeps for its connection (the database, the user, the protocol); set that in ClientConfig.');
+    }
+
+    public static function changesTheReplies(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it changes how many replies the server sends, and the connection reads one reply per command.');
+    }
+}

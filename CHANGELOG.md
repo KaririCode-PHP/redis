@@ -117,6 +117,16 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     is pinned. Wrong credentials are RD_4664 and never fall back. The
     `HELLO` reply is kept as `ValueObject\ServerInfo`. Scenarios S04 and S05
     are delivered.
+  - `Client`, over one connection opened by the first call:
+    `execute(Command, ?Deadline)` returns the reply's value, a missing key
+    as `null`, and throws the exception of an error reply's code.
+    `Core\Catalog\BlockTime` reads the block time of the fourteen blocking
+    commands where the official schemas put it; it extends the reply's read
+    budget and the default deadline, and a block time of 0 needs
+    `Deadline::none()` (RD_4760). Pub/Sub, the commands that change the
+    connection's state and those that change the reply count are refused
+    before sending (`CommandNotAllowedException`, RD_4762). Scenarios S31
+    and S35 are delivered.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it.

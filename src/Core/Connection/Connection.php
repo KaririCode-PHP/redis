@@ -218,6 +218,9 @@ final class Connection
      * the connection first when it is closed.
      *
      * @param non-empty-list<Command> $commands
+     * @param array<int, int|null> $readBudgets the read budget of the reply to the command at a position, in
+     *                                          milliseconds, or null for none: a blocking command's block time
+     *                                          plus the read budget (ADR-009); the configured one elsewhere
      *
      * @return list<Frame> the replies, in the order of the commands; an error reply is a frame too
      *
@@ -225,14 +228,14 @@ final class Connection
      * @throws WriteTimedOutException|ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
      * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
      */
-    public function exchange(array $commands, Deadline $operation): array
+    public function exchange(array $commands, Deadline $operation, array $readBudgets = []): array
     {
         $this->letGoAfterFork();
         if ($this->lifecycle->state === ConnectionState::Closed) {
             $this->open($operation);
         }
 
-        return $this->roundTrip($commands, $operation);
+        return $this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets);
     }
 
     /** What the server said about itself in the handshake; null before the first one. */
@@ -308,10 +311,11 @@ final class Connection
      * the grammar or a limit poisons the connection.
      *
      * @param non-empty-list<Command> $commands
+     * @param array<int, int|null> $readBudgets as `exchange()` takes them
      *
      * @return list<Frame>
      */
-    private function roundTrip(array $commands, Deadline $operation): array
+    private function roundTrip(array $commands, Deadline $operation, array $readBudgets = []): array
     {
         $this->written = 0;
         $this->received = 0;
@@ -319,8 +323,10 @@ final class Connection
 
         try {
             $replies = [];
-            foreach ($commands as $command) {
-                $replies[] = $this->reply($command, $operation);
+            foreach ($commands as $index => $command) {
+                $budget = array_key_exists($index, $readBudgets) ? $readBudgets[$index] : $this->config->timeouts->readMs;
+                $deadline = ($budget === null ? Deadline::none() : Deadline::in($budget))->earliest($operation);
+                $replies[] = $this->reply(command: $command, deadline: $deadline, operation: $operation);
                 $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Replied);
             }
 
@@ -424,12 +430,11 @@ final class Connection
     }
 
     /**
-     * The reply to $command, within the read budget and the operation's
-     * deadline; pushes that arrive first go to the listener.
+     * The reply to $command, by $deadline, its read budget capped by the
+     * operation's deadline; pushes that arrive first go to the listener.
      */
-    private function reply(Command $command, Deadline $operation): Frame
+    private function reply(Command $command, Deadline $deadline, Deadline $operation): Frame
     {
-        $deadline = Deadline::in($this->config->timeouts->readMs)->earliest($operation);
         while (true) {
             $frame = $this->parser->next();
             if ($frame === null) {
