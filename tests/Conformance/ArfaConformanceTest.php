@@ -119,7 +119,7 @@ final class ArfaConformanceTest extends TestCase
     /** The enums no external contract reads. */
     private const array PURE_ENUMS = [
         'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/FrameKind.php', 'Enum/Idempotent.php',
-        'Enum/IoFault.php', 'Enum/ParseSignal.php', 'Enum/Phase.php', 'Enum/Protocol.php',
+        'Enum/IoFault.php', 'Enum/Overwrite.php', 'Enum/ParseSignal.php', 'Enum/Phase.php', 'Enum/Protocol.php',
     ];
 
     /** Spec 4.6.2 §17: the comment criteria C2 to C5 every type documents. */
@@ -212,7 +212,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(29, $values);
+        self::assertSame(30, $values);
     }
 
     #[Test]

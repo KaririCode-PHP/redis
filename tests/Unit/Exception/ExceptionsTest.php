@@ -208,6 +208,8 @@ final class ExceptionsTest extends TestCase
             'not finite' => [static fn(): Throwable => ArgumentRefusedException::notFinite('INCRBYFLOAT'), '"INCRBYFLOAT" was not sent: a number is infinite, which the server refuses there.'],
             'nothing to write' => [static fn(): Throwable => ArgumentRefusedException::nothingToWrite('MSET'), '"MSET" was not sent: it takes at least one key and value.'],
             'negative offset' => [static fn(): Throwable => ArgumentRefusedException::negativeOffset('SETRANGE'), '"SETRANGE" was not sent: an offset into a string is 0 or more.'],
+            'count below one' => [static fn(): Throwable => ArgumentRefusedException::countBelowOne('SCAN'), '"SCAN" was not sent: a count is 1 or more.'],
+            'database below zero' => [static fn(): Throwable => ArgumentRefusedException::databaseBelowZero('COPY'), '"COPY" was not sent: a database number is 0 or more.'],
         ];
         foreach ($arguments as $name => [$build, $text]) {
             yield 'argument: ' . $name => [$build, RedisCode::ArgumentInvalid, ConfigurationFailure::class, '[RD_4760] ' . $text];

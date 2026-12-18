@@ -92,6 +92,39 @@ final readonly class ReplyShape
         return array_values(array_map(fn(mixed $element): ?string => $this->nullableText($command, $element), $value));
     }
 
+    /**
+     * Each element as a string, in the server's order.
+     *
+     * @return list<string>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function texts(Command $command, mixed $value): array
+    {
+        if (!is_array($value)) {
+            $this->unreadable($command);
+        }
+
+        return array_values(array_map(fn(mixed $element): string => $this->text($command, $element), $value));
+    }
+
+    /**
+     * A page of a `SCAN`: the next cursor, `0` at the end, and the
+     * elements found.
+     *
+     * @return array{string, list<string>}
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function page(Command $command, mixed $value): array
+    {
+        if (!is_array($value) || count($value) !== 2) {
+            $this->unreadable($command);
+        }
+
+        return [$this->text($command, $value[0] ?? null), $this->texts($command, $value[1] ?? null)];
+    }
+
     /** @throws UnexpectedReplyException */
     public function integer(Command $command, mixed $value): int
     {

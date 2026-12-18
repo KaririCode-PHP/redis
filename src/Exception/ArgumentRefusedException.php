@@ -73,4 +73,14 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
     {
         return new self(self::quote($command) . ' was not sent: an offset into a string is 0 or more.');
     }
+
+    public static function countBelowOne(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: a count is 1 or more.');
+    }
+
+    public static function databaseBelowZero(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: a database number is 0 or more.');
+    }
 }

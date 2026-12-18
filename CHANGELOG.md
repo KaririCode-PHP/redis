@@ -178,6 +178,14 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     server would refuse are refused before sending (RD_4760), and
     `Core\Command\ReplyShape` reads each reply as one shape, the same in
     RESP2 and RESP3; another shape is RD_4652. Scenario S32 is delivered.
+  - The generic key family: `Contract\KeyCommands` through
+    `Core\Command\KeyMethods`: `del`, `unlink`, `exists`, `expire`,
+    `pexpire`, `expireAt`, `pexpireAt` (with `Command\ExpireCondition`),
+    `ttl`, `pttl`, `expireTime` and `pexpireTime` (as
+    `ValueObject\Expiration`, without the -2 and -1 sentinels, ADR-014),
+    `persist`, `type` (null for a missing key), `rename`, `renameNx`, `copy`
+    (`Enum\Overwrite` for `REPLACE`), `touch`, `scan` (a generator over every
+    page, its arguments checked at the call), `keys` and `randomKey`.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a
