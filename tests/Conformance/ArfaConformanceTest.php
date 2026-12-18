@@ -23,6 +23,8 @@ use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
+use PhpParser\NodeTraverser;
+use PhpParser\NodeVisitor\NameResolver;
 use PhpParser\ParserFactory;
 use PhpToken;
 use PHPUnit\Framework\Attributes\CoversNothing;
@@ -75,8 +77,8 @@ final class ArfaConformanceTest extends TestCase
      * specifications, built deterministically from constants (ADR-006), the
      * transports: the socket a stream transport owns, and the script and the
      * bytes written of a recorded one (ADR-003), and the connection: its
-     * state, transport, parser and owner process, and the bytes of the
-     * exchange in progress (ADR-008).
+     * state, transport, parser, owner process and server, and the bytes of
+     * the exchange in progress (ADR-008).
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
@@ -84,6 +86,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Connection\Connection::$owner',
         'KaririCode\Redis\Core\Connection\Connection::$parser',
         'KaririCode\Redis\Core\Connection\Connection::$received',
+        'KaririCode\Redis\Core\Connection\Connection::$server',
         'KaririCode\Redis\Core\Connection\Connection::$transport',
         'KaririCode\Redis\Core\Connection\Connection::$written',
         'KaririCode\Redis\Core\Connection\RecordedTransport::$incoming',
@@ -203,7 +206,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(28, $values);
+        self::assertSame(29, $values);
     }
 
     #[Test]
@@ -353,7 +356,8 @@ final class ArfaConformanceTest extends TestCase
                 continue;
             }
 
-            foreach ($finder->findInstanceOf($parser->parse($code) ?? [], Node\Expr\CallLike::class) as $call) {
+            $resolver = new NodeTraverser(new NameResolver());
+            foreach ($finder->findInstanceOf($resolver->traverse($parser->parse($code) ?? []), Node\Expr\CallLike::class) as $call) {
                 if ($call->isFirstClassCallable() || count($call->getArgs()) < 3 || self::isExempt($call)) {
                     continue;
                 }
@@ -853,14 +857,48 @@ final class ArfaConformanceTest extends TestCase
     }
 
     /** The printf family, whose arguments follow the format, and calls of a callable the caller supplies. */
+    /**
+     * Spec §30 names the arguments of a call to a function of three or more
+     * parameters. A call that passes its extra arguments into a variadic
+     * parameter (`sprintf()`, `array_push()`, `Command::of()`) has fewer
+     * than three to name, and a call through a variable cannot be resolved.
+     */
     private static function isExempt(Node\Expr\CallLike $call): bool
     {
-        if (!$call instanceof Node\Expr\FuncCall) {
+        $callee = match (true) {
+            $call instanceof Node\Expr\FuncCall && $call->name instanceof Node\Name => self::function($call->name->toString()),
+            $call instanceof Node\Expr\FuncCall => null,
+            $call instanceof Node\Expr\StaticCall && $call->class instanceof Node\Name && $call->name instanceof Node\Identifier => self::method($call->class->toString(), $call->name->toString()),
+            default => false,
+        };
+
+        if ($callee === false) {
             return false;
         }
 
-        return !$call->name instanceof Node\Name
-            || in_array(needle: $call->name->toLowerString(), haystack: ['sprintf', 'printf', 'vsprintf'], strict: true);
+        return $callee === null || $callee->isVariadic() && $callee->getNumberOfParameters() - 1 < 3;
+    }
+
+    /** The function a resolved name calls, null when it cannot be found; a namespaced call may fall back to the global function. */
+    private static function function(string $name): ?\ReflectionFunction
+    {
+        foreach ([$name, substr(string: $name, offset: (int) strrpos($name, '\\') + 1)] as $candidate) {
+            if (function_exists($candidate)) {
+                return new \ReflectionFunction($candidate);
+            }
+        }
+
+        return null;
+    }
+
+    /** The static method a resolved class name calls, false for `self`, `static` and `parent`, which the rule checks as written. */
+    private static function method(string $class, string $method): \ReflectionMethod|false
+    {
+        if (in_array(needle: strtolower($class), haystack: ['self', 'static', 'parent'], strict: true) || !method_exists($class, $method)) {
+            return false;
+        }
+
+        return new \ReflectionMethod($class, $method);
     }
 
     /**

@@ -1,0 +1,153 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Redis\Core\Connection;
+
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Enum\Protocol;
+use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Frame;
+use KaririCode\Redis\ValueObject\Reply\ErrorReply;
+
+/**
+ * The plan of a connection's first round trip (SPEC-001 §4.5, ADR-004):
+ * `HELLO 3` with the credentials and the client name, the library's name
+ * and version, and `SELECT` when the database is not 0, all in one
+ * pipeline; and the RESP2 plan, for a server that cannot switch or a
+ * configuration that pins RESP2: `AUTH`, `CLIENT SETNAME`, then the same.
+ * It only plans and reads replies; the connection exchanges them.
+ *
+ * Preconditions: none; the configuration was checked when it was built.
+ *
+ * Thread-safety: immutable.
+ *
+ * Side effects: none.
+ *
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\Handshake;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * $plan = new Handshake(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), database: 2, clientName: 'worker-1'));
+ * $names = array_map(static fn($command) => implode(' ', array_slice($command->words(), 0, 3)), $plan->commands());
+ * assert($names === ['HELLO 3 SETNAME', 'CLIENT SETINFO LIB-NAME', 'CLIENT SETINFO LIB-VER', 'SELECT 2']);
+ * ```
+ *
+ * References: redis.io "HELLO", "CLIENT SETINFO", "AUTH"; ADR-004; ADR-008;
+ * ADR-016; SPEC-001 §4.5.
+ *
+ * @internal
+ */
+final readonly class Handshake
+{
+    /** The name `CLIENT SETINFO LIB-NAME` gives the server. */
+    public const string LIBRARY_NAME = 'kariricode-redis';
+
+    /** The version `CLIENT SETINFO LIB-VER` gives the server: the next release while it is unreleased. */
+    public const string LIBRARY_VERSION = '1.0.0-dev';
+
+    public function __construct(
+        private ClientConfig $config,
+    ) {}
+
+    /** True when the first round trip asks for RESP3 with `HELLO 3`. */
+    public function asksForResp3(): bool
+    {
+        return $this->config->protocol !== Protocol::Resp2;
+    }
+
+    /**
+     * The commands of the first round trip.
+     *
+     * @return non-empty-list<Command>
+     */
+    public function commands(): array
+    {
+        return $this->asksForResp3() ? [$this->hello(), ...$this->identity()] : $this->resp2();
+    }
+
+    /**
+     * The commands of the RESP2 round trip, after `HELLO 3` failed.
+     *
+     * @return non-empty-list<Command>
+     */
+    public function fallback(): array
+    {
+        return $this->resp2();
+    }
+
+    /**
+     * True when the reply to `HELLO 3` means the server cannot switch: it
+     * answered `NOPROTO`, or does not know `HELLO` (before 6.0).
+     */
+    public function cannotSwitch(Frame $hello): bool
+    {
+        return $hello->value instanceof ErrorReply
+            && ($hello->value->is('NOPROTO') || $hello->value->is('ERR') && str_contains(strtolower($hello->value->message), 'unknown command'));
+    }
+
+    /** True for a command whose error the handshake ignores: `CLIENT SETINFO`, which servers before 7.2 lack. */
+    public function isOptional(Command $command): bool
+    {
+        return $command->name === 'CLIENT' && ($command->arguments[0] ?? null) === 'SETINFO';
+    }
+
+    private function hello(): Command
+    {
+        $arguments = [3];
+        $credentials = $this->config->credentials;
+        if ($credentials !== null) {
+            array_push($arguments, 'AUTH', $credentials->username, $credentials->secret);
+        }
+
+        if ($this->config->clientName !== '') {
+            array_push($arguments, 'SETNAME', $this->config->clientName);
+        }
+
+        return Command::of('HELLO', ...$arguments);
+    }
+
+    /**
+     * `AUTH` takes the user name only when it is not the default user, the
+     * form servers before 6.0 accept.
+     *
+     * @return non-empty-list<Command>
+     */
+    private function resp2(): array
+    {
+        $commands = [];
+        $credentials = $this->config->credentials;
+        if ($credentials !== null) {
+            $commands[] = $credentials->username === 'default'
+                ? Command::of('AUTH', $credentials->secret)
+                : Command::of('AUTH', $credentials->username, $credentials->secret);
+        }
+
+        if ($this->config->clientName !== '') {
+            $commands[] = Command::of('CLIENT', 'SETNAME', $this->config->clientName);
+        }
+
+        return [...$commands, ...$this->identity()];
+    }
+
+    /**
+     * The library's name and version, and `SELECT` when the database is
+     * not 0.
+     *
+     * @return non-empty-list<Command>
+     */
+    private function identity(): array
+    {
+        $commands = [
+            Command::of('CLIENT', 'SETINFO', 'LIB-NAME', self::LIBRARY_NAME),
+            Command::of('CLIENT', 'SETINFO', 'LIB-VER', self::LIBRARY_VERSION),
+        ];
+        if ($this->config->database !== 0) {
+            $commands[] = Command::of('SELECT', $this->config->database);
+        }
+
+        return $commands;
+    }
+}

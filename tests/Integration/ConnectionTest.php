@@ -53,21 +53,39 @@ final class ConnectionTest extends ServerTestCase
         $connection->close();
     }
 
-    /** Scenario S01: a node that never answers fails the read at its budget, and the connection is discarded. */
+    /** Scenario S01: a reply that takes longer than the read budget fails at the budget, and the connection is discarded. */
     #[Test]
-    public function failsAReadThatGetsNoReplyAtItsBudget(): void
+    public function failsAReadThatOutlastsItsBudget(): void
     {
-        $server = LocalServer::listen();
-        $connection = self::connection($server->endpoint, readMs: 150);
+        $connection = self::connection(self::endpoint(ServerFamily::Redis), readMs: 150);
+        $connection->open(Deadline::in(5_000));
         $start = hrtime(true);
 
         try {
-            $connection->exchange([Command::of('GET', 'k')], Deadline::in(5_000));
+            $connection->exchange([Command::of('DEBUG', 'SLEEP', '0.4')], Deadline::in(5_000));
             self::fail('the read did not time out');
         } catch (ReadTimedOutException $e) {
-            self::assertSame([Phase::Read, Execution::Unknown, 'GET', 150], [$e->diagnostics->phase, $e->diagnostics->execution, $e->diagnostics->command, $e->diagnostics->limitMs]);
+            self::assertSame([Phase::Read, Execution::Unknown, 'DEBUG', 150], [$e->diagnostics->phase, $e->diagnostics->execution, $e->diagnostics->command, $e->diagnostics->limitMs]);
             self::assertGreaterThanOrEqual(150, $e->diagnostics->elapsedMs);
-            self::assertLessThan(1_000, intdiv(hrtime(true) - $start, 1_000_000));
+            self::assertLessThan(400, intdiv(hrtime(true) - $start, 1_000_000), 'the budget, not the reply, ended the wait');
+        }
+
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        usleep(300_000);
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value, 'a new connection, and the late reply is never read');
+    }
+
+    #[Test]
+    public function failsAHandshakeThatGetsNoReplyWithTheCommandNotSent(): void
+    {
+        $server = LocalServer::listen();
+        $connection = self::connection($server->endpoint, readMs: 150);
+
+        try {
+            $connection->exchange([Command::of('INCR', 'k')], Deadline::in(5_000));
+            self::fail('the handshake did not time out');
+        } catch (ReadTimedOutException $e) {
+            self::assertSame([Phase::Handshake, Execution::NotSent, 'HELLO', 150], [$e->diagnostics->phase, $e->diagnostics->execution, $e->diagnostics->command, $e->diagnostics->limitMs]);
         }
 
         self::assertSame(ConnectionState::Closed, $connection->state());

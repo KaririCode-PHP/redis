@@ -10,12 +10,14 @@ use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Connection\Connection;
+use KaririCode\Redis\Core\Connection\Handshake;
 use KaririCode\Redis\Core\Connection\RecordedTransport;
 use KaririCode\Redis\Core\Protocol\Encoder;
 use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\Phase;
+use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\ClusterDownException;
 use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
@@ -43,6 +45,7 @@ use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ReadTimedOutException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\Resp3UnavailableException;
 use KaririCode\Redis\Exception\ScriptBusyException;
 use KaririCode\Redis\Exception\ScriptNotFoundException;
 use KaririCode\Redis\Exception\ServerErrorException;
@@ -55,6 +58,7 @@ use KaririCode\Redis\Exception\WriteTimedOutException;
 use KaririCode\Redis\Exception\WrongCredentialsException;
 use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Credentials;
 use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Endpoint;
@@ -76,17 +80,20 @@ use PHPUnit\Framework\TestCase;
 #[CoversClass(Connection::class)]
 final class ConnectionTest extends TestCase
 {
+    /** The replies to a default handshake: HELLO's map, then OK for the two CLIENT SETINFO. */
+    private const string HANDSHAKE = "%3\r\n+server\r\n+redis\r\n+version\r\n+8.12.2\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n";
+
     #[Test]
     public function writesTheBatchWholeAndReadsTheRepliesInOrder(): void
     {
-        $transport = new RecordedTransport(incoming: ["+PONG\r\n:1", "\r\n$3\r\nabc\r\n"]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n:1", "\r\n$3\r\nabc\r\n"]);
         $connection = self::connection($transport);
         $commands = [Command::of('PING'), Command::of('INCR', 'hits'), Command::of('GET', 'k')];
 
         $replies = $connection->exchange($commands, Deadline::in(5_000));
 
         self::assertSame(['PONG', 1, 'abc'], array_map(static fn(Frame $reply): mixed => $reply->value, $replies));
-        self::assertSame(self::bytes(...$commands), $transport->written);
+        self::assertSame(self::handshake() . self::bytes(...$commands), $transport->written);
         self::assertSame(ConnectionState::Ready, $connection->state());
         self::assertTrue($transport->isOpen());
     }
@@ -95,7 +102,7 @@ final class ConnectionTest extends TestCase
     public function opensOnTheFirstExchangeAndKeepsTheConnection(): void
     {
         $refused = new IoFailure(fault: IoFault::Refused);
-        $transport = new RecordedTransport(incoming: ["+PONG\r\n", "+PONG\r\n"], opens: [null, $refused]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n", "+PONG\r\n"], opens: [null, $refused]);
         $connection = self::connection($transport);
         self::assertSame(ConnectionState::Closed, $connection->state());
 
@@ -110,10 +117,10 @@ final class ConnectionTest extends TestCase
     {
         $push = ">2\r\n$10\r\ninvalidate\r\n*1\r\n$1\r\nk\r\n";
         $received = [];
-        $listened = self::connection(new RecordedTransport(incoming: [$push . "+OK\r\n"]), static function (Frame $frame) use (&$received): void {
+        $listened = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE . $push . "+OK\r\n"]), static function (Frame $frame) use (&$received): void {
             $received[] = $frame;
         });
-        $silent = self::connection(new RecordedTransport(incoming: [$push, "+OK\r\n"]));
+        $silent = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, $push, "+OK\r\n"]));
 
         self::assertSame('OK', $listened->exchange([Command::of('SET', 'k', 'v')], Deadline::in(5_000))[0]->value);
         self::assertSame('OK', $silent->exchange([Command::of('SET', 'k', 'v')], Deadline::in(5_000))[0]->value, 'without a listener the push is dropped');
@@ -126,7 +133,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function failsAReadThatTimesOutAndNeverReadsItsBytesAgain(): void
     {
-        $transport = new RecordedTransport(incoming: ["$5\r\nhel", new IoFailure(fault: IoFault::TimedOut), "+OK\r\n"]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "$5\r\nhel", new IoFailure(fault: IoFault::TimedOut), self::HANDSHAKE, "+OK\r\n"]);
         $connection = self::connection($transport);
         $get = Command::of('GET', 'k');
 
@@ -144,7 +151,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function failsWhenTheNodeClosesTheConnectionMidReply(): void
     {
-        $transport = new RecordedTransport(incoming: ["$10\r\nabc", new IoFailure(fault: IoFault::Closed, detail: 'end of file')]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "$10\r\nabc", new IoFailure(fault: IoFault::Closed, detail: 'end of file')]);
         $connection = self::connection($transport);
 
         $failure = self::failure(static fn() => $connection->exchange([Command::of('GET', 'k')], Deadline::in(5_000)), ClosedByPeerException::class);
@@ -172,7 +179,7 @@ final class ConnectionTest extends TestCase
     #[DataProvider('connectFailures')]
     public function failsAConnectWithNothingSent(IoFault $fault, string $class): void
     {
-        $transport = new RecordedTransport(incoming: ["+PONG\r\n"], opens: [new IoFailure(fault: $fault, detail: 'the system says why')]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n"], opens: [new IoFailure(fault: $fault, detail: 'the system says why')]);
         $connection = self::connection($transport);
 
         $failure = self::failure(static fn() => $connection->exchange([Command::of('PING')], Deadline::in(5_000)), $class);
@@ -190,8 +197,8 @@ final class ConnectionTest extends TestCase
         $operation = Deadline::in(50);
         $timeout = new IoFailure(fault: IoFault::TimedOut);
         $connecting = self::connection(new RecordedTransport(opens: [$timeout]));
-        $writing = self::connection(new RecordedTransport(sendFailure: $timeout, failAfterBytes: 0));
-        $reading = self::connection(new RecordedTransport(incoming: [$timeout]));
+        $writing = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE], sendFailure: $timeout, failAfterBytes: strlen(self::handshake())));
+        $reading = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, $timeout]));
 
         foreach ([[$connecting, Phase::Connect], [$writing, Phase::Write], [$reading, Phase::Read]] as [$connection, $phase]) {
             $failure = self::failure(static fn() => $connection->exchange([Command::of('PING')], $operation), OperationDeadlineExceededException::class);
@@ -202,7 +209,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function failsAWriteCutShortWithTheCommandNotSent(): void
     {
-        $transport = new RecordedTransport(sendFailure: new IoFailure(fault: IoFault::Reset, detail: 'Broken pipe'), failAfterBytes: 5);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE], sendFailure: new IoFailure(fault: IoFault::Reset, detail: 'Broken pipe'), failAfterBytes: strlen(self::handshake()) + 5);
         $connection = self::connection($transport);
 
         $failure = self::failure(static fn() => $connection->exchange([Command::of('PING'), Command::of('GET', 'k')], Deadline::in(5_000)), ConnectionResetException::class);
@@ -217,7 +224,7 @@ final class ConnectionTest extends TestCase
     public function failsAWriteAfterAWholeCommandWithItsExecutionUnknown(): void
     {
         $ping = Command::of('PING');
-        $transport = new RecordedTransport(sendFailure: new IoFailure(fault: IoFault::TimedOut), failAfterBytes: strlen(self::bytes($ping)));
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE], sendFailure: new IoFailure(fault: IoFault::TimedOut), failAfterBytes: strlen(self::handshake() . self::bytes($ping)));
         $connection = self::connection($transport);
 
         $failure = self::failure(static fn() => $connection->exchange([$ping, Command::of('GET', 'k')], Deadline::in(5_000)), WriteTimedOutException::class);
@@ -231,7 +238,7 @@ final class ConnectionTest extends TestCase
     {
         $ping = Command::of('PING');
         $get = Command::of('GET', 'k');
-        $transport = new RecordedTransport(sendFailure: new IoFailure(fault: IoFault::Reset), failAfterBytes: strlen(self::bytes($ping, $get)));
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE], sendFailure: new IoFailure(fault: IoFault::Reset), failAfterBytes: strlen(self::handshake() . self::bytes($ping, $get)));
         $connection = self::connection($transport);
 
         $failure = self::failure(static fn() => $connection->exchange([$ping, $get, Command::of('DEL', 'k')], Deadline::in(5_000)), ConnectionResetException::class);
@@ -242,7 +249,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function writesWhatTheSocketTakesUntilTheBatchIsWhole(): void
     {
-        $recorded = new RecordedTransport(incoming: ["+OK\r\n+OK\r\n"]);
+        $recorded = new RecordedTransport(incoming: [self::HANDSHAKE, "+OK\r\n+OK\r\n"]);
         $commands = [Command::of('SET', 'k', 'a value long enough to need several writes'), Command::of('DEL', 'k')];
         $connection = new Connection(new ClientConfig(Endpoint::tcp('127.0.0.1')), static fn(): Transport => new class ($recorded) implements Transport {
             public function __construct(private readonly RecordedTransport $recorded) {}
@@ -275,13 +282,13 @@ final class ConnectionTest extends TestCase
 
         $connection->exchange($commands, Deadline::in(5_000));
 
-        self::assertSame(self::bytes(...$commands), $recorded->written);
+        self::assertSame(self::handshake() . self::bytes(...$commands), $recorded->written);
     }
 
     #[Test]
     public function countsEveryByteReadBeforeTheFailure(): void
     {
-        $connection = self::connection(new RecordedTransport(incoming: ["$10\r\n", 'abc', new IoFailure(fault: IoFault::TimedOut)]));
+        $connection = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, "$10\r\n", 'abc', new IoFailure(fault: IoFault::TimedOut)]));
 
         $failure = self::failure(static fn() => $connection->exchange([Command::of('GET', 'k')], Deadline::in(5_000)), ReadTimedOutException::class);
 
@@ -291,7 +298,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function discardsTheConnectionWhenAReplyPassesALimit(): void
     {
-        $transport = new RecordedTransport(incoming: ["$10\r\n0123456789\r\n"]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "$10\r\n0123456789\r\n"]);
         $connection = new Connection(
             new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), limits: new ParserLimits(bulkBytes: 4)),
             static fn(): RecordedTransport => $transport,
@@ -306,7 +313,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function failsAResetWhileReading(): void
     {
-        $connection = self::connection(new RecordedTransport(incoming: [new IoFailure(fault: IoFault::Reset)]));
+        $connection = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, new IoFailure(fault: IoFault::Reset)]));
 
         $failure = self::failure(static fn() => $connection->exchange([Command::of('PING')], Deadline::in(5_000)), ConnectionResetException::class);
 
@@ -316,7 +323,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function discardsTheConnectionWhenAReplyBreaksTheGrammar(): void
     {
-        $transport = new RecordedTransport(incoming: ["?\r\n"]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "?\r\n"]);
         $connection = self::connection($transport);
 
         self::failure(static fn() => $connection->exchange([Command::of('PING')], Deadline::in(5_000)), MalformedFrameException::class);
@@ -337,7 +344,7 @@ final class ConnectionTest extends TestCase
         ];
 
         foreach ($calls as $name => $command) {
-            $connection = self::connection(new RecordedTransport(incoming: [$timeout]));
+            $connection = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, $timeout]));
             $failure = self::failure(static fn() => $connection->exchange([$command], Deadline::in(5_000)), ReadTimedOutException::class);
             self::assertSame($name, $failure->diagnostics->command);
         }
@@ -347,8 +354,8 @@ final class ConnectionTest extends TestCase
     public function letsGoOfAnInheritedSocketWithoutTouchingIt(): void
     {
         $pid = 100;
-        $parents = new RecordedTransport(incoming: ["+PONG\r\n", "+PONG\r\n"]);
-        $childs = new RecordedTransport(incoming: ["+PONG\r\n"]);
+        $parents = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n", "+PONG\r\n"]);
+        $childs = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n"]);
         $spare = new RecordedTransport();
         $transports = [$parents, $childs, $spare];
         $connection = new Connection(
@@ -368,8 +375,8 @@ final class ConnectionTest extends TestCase
 
         self::assertSame('PONG', $reply[0]->value);
         self::assertTrue($parents->isOpen(), 'the parent\'s socket is not closed by the child');
-        self::assertSame(self::bytes($ping), $parents->written, 'and nothing more is written to it');
-        self::assertSame(self::bytes($ping), $childs->written);
+        self::assertSame(self::handshake() . self::bytes($ping), $parents->written, 'and nothing more is written to it');
+        self::assertSame(self::handshake() . self::bytes($ping), $childs->written);
 
         $pid = 102;
         $connection->close();
@@ -380,7 +387,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function closesTheSocketAndOpensAnotherOnTheNextExchange(): void
     {
-        $transport = new RecordedTransport(incoming: ["+PONG\r\n", "+PONG\r\n"]);
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "+PONG\r\n", self::HANDSHAKE, "+PONG\r\n"]);
         $connection = self::connection($transport);
         $connection->exchange([Command::of('PING')], Deadline::in(5_000));
 
@@ -394,7 +401,7 @@ final class ConnectionTest extends TestCase
     #[Test]
     public function returnsTheValueOfAReplyThatIsNoError(): void
     {
-        $connection = self::connection(new RecordedTransport(incoming: ["*2\r\n-ERR inside\r\n:1\r\n"]));
+        $connection = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, "*2\r\n-ERR inside\r\n:1\r\n"]));
         $command = Command::of('EXEC');
 
         $value = $connection->valueOf($command, $connection->exchange([$command], Deadline::in(5_000))[0]);
@@ -440,7 +447,7 @@ final class ConnectionTest extends TestCase
     public function throwsTheExceptionOfTheCodeOfAWholeErrorReply(string $error, string $class): void
     {
         $command = Command::of('GET', 'k');
-        $connection = self::connection(new RecordedTransport(incoming: ['-' . $error . "\r\n"]));
+        $connection = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, '-' . $error . "\r\n"]));
         $reply = $connection->exchange([$command], Deadline::in(5_000))[0];
 
         $failure = self::failure(static fn() => $connection->valueOf($command, $reply), $class);
@@ -452,9 +459,154 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    public function keepsWhatTheServerSaidAboutItselfInTheHandshake(): void
+    {
+        $connection = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE]));
+        self::assertNull($connection->server());
+
+        $connection->open(Deadline::in(5_000));
+
+        $server = $connection->server();
+        self::assertNotNull($server);
+        self::assertSame(['redis', '8.12.2', 3], [$server->name, $server->version, $server->protocol]);
+        self::assertSame(ConnectionState::Ready, $connection->state());
+    }
+
+    /** @return iterable<string, array{string}> */
+    public static function serversThatCannotSwitch(): iterable
+    {
+        yield 'NOPROTO' => ['NOPROTO unsupported protocol version'];
+        yield 'HELLO unknown, before 6.0' => ["ERR unknown command 'HELLO', with args beginning with: '3' "];
+    }
+
+    #[Test]
+    #[DataProvider('serversThatCannotSwitch')]
+    public function fallsBackToResp2InASecondRoundTrip(string $refusal): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), credentials: new Credentials(secret: 's3cr3t'));
+        $transport = new RecordedTransport(incoming: ['-' . $refusal . "\r\n-NOAUTH Authentication required.\r\n-NOAUTH Authentication required.\r\n", "+OK\r\n+OK\r\n+OK\r\n", "+PONG\r\n"]);
+        $connection = new Connection($config, static fn(): RecordedTransport => $transport);
+        $plan = new Handshake($config);
+
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value);
+        self::assertSame(2, $connection->server()?->protocol);
+        self::assertSame(self::bytes(...$plan->commands(), ...$plan->fallback(), ...[Command::of('PING')]), $transport->written);
+    }
+
+    #[Test]
+    public function refusesAServerThatCannotSwitchWhenResp3IsRequired(): void
+    {
+        $transport = new RecordedTransport(incoming: ["-NOPROTO unsupported protocol version\r\n+OK\r\n+OK\r\n"]);
+        $connection = new Connection(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), protocol: Protocol::Resp3), static fn(): RecordedTransport => $transport);
+
+        $failure = self::failure(static fn() => $connection->open(Deadline::in(5_000)), Resp3UnavailableException::class);
+
+        self::assertDiagnostics($failure, Phase::Handshake, Execution::Rejected, 'HELLO', null);
+        self::assertSame('NOPROTO unsupported protocol version', $failure->diagnostics->serverError);
+        self::assertSame(self::handshake(), $transport->written, 'no second round trip');
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        self::assertFalse($transport->isOpen());
+    }
+
+    /** Scenario S05: wrong credentials fail the handshake with RD_4664 and never fall back to RESP2. */
+    #[Test]
+    public function failsWrongCredentialsWithoutFallingBack(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), credentials: new Credentials('app', 'wrong'));
+        $transport = new RecordedTransport(incoming: ["-WRONGPASS invalid username-password pair or user is disabled.\r\n+OK\r\n+OK\r\n"]);
+        $connection = new Connection($config, static fn(): RecordedTransport => $transport);
+
+        $failure = self::failure(static fn() => $connection->exchange([Command::of('GET', 'k')], Deadline::in(5_000)), WrongCredentialsException::class);
+
+        self::assertDiagnostics($failure, Phase::Handshake, Execution::Rejected, 'HELLO', null);
+        self::assertSame(self::bytes(...(new Handshake($config))->commands()), $transport->written, 'neither a fallback nor the command');
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        self::assertFalse($transport->isOpen());
+    }
+
+    /** Scenario S04: a server in protected mode answers DENIED, RD_4630 with the server's advice. */
+    #[Test]
+    public function failsAServerInProtectedMode(): void
+    {
+        $denied = 'DENIED Redis is running in protected mode because protected mode is enabled and no password is set for the default user.';
+        $connection = self::connection(new RecordedTransport(incoming: ['-' . $denied . "\r\n-DENIED x\r\n-DENIED x\r\n"]));
+
+        $failure = self::failure(static fn() => $connection->open(Deadline::in(5_000)), ProtectedModeException::class);
+
+        self::assertDiagnostics($failure, Phase::Handshake, Execution::Rejected, 'HELLO', null);
+        self::assertSame($denied, $failure->diagnostics->serverError);
+        self::assertStringContainsString('Set a password', $failure->getMessage());
+    }
+
+    #[Test]
+    public function ignoresTheErrorsOfClientSetinfoFromOldServers(): void
+    {
+        $unknown = "-ERR unknown subcommand 'SETINFO'. Try CLIENT HELP.\r\n";
+        $connection = self::connection(new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n" . $unknown . $unknown]));
+
+        $connection->open(Deadline::in(5_000));
+
+        self::assertSame(ConnectionState::Ready, $connection->state());
+    }
+
+    #[Test]
+    public function failsADatabaseTheServerDoesNotHave(): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE . "-ERR DB index is out of range\r\n"]);
+        $connection = new Connection(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), database: 99), static fn(): RecordedTransport => $transport);
+
+        $failure = self::failure(static fn() => $connection->open(Deadline::in(5_000)), CommandRejectedException::class);
+
+        self::assertDiagnostics($failure, Phase::Handshake, Execution::Rejected, 'SELECT', null);
+        self::assertFalse($transport->isOpen());
+    }
+
+    #[Test]
+    public function failsAnExchangeThatTheHandshakeCouldNotFinishWithTheCommandNotSent(): void
+    {
+        $reading = self::connection(new RecordedTransport(incoming: [new IoFailure(fault: IoFault::TimedOut)]));
+        $writing = self::connection(new RecordedTransport(sendFailure: new IoFailure(fault: IoFault::Reset), failAfterBytes: 5));
+
+        $read = self::failure(static fn() => $reading->exchange([Command::of('INCR', 'k')], Deadline::in(5_000)), ReadTimedOutException::class);
+        $written = self::failure(static fn() => $writing->exchange([Command::of('INCR', 'k')], Deadline::in(5_000)), ConnectionResetException::class);
+
+        self::assertDiagnostics($read, Phase::Handshake, Execution::NotSent, 'HELLO', 2_000);
+        self::assertDiagnostics($written, Phase::Handshake, Execution::NotSent, 'HELLO', 2_000);
+    }
+
+    #[Test]
+    public function speaksResp2WhenPinned(): void
+    {
+        $transport = new RecordedTransport(incoming: ["+OK\r\n+OK\r\n", "+PONG\r\n"]);
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), protocol: Protocol::Resp2);
+        $connection = new Connection($config, static fn(): RecordedTransport => $transport);
+
+        $connection->exchange([Command::of('PING')], Deadline::in(5_000));
+
+        self::assertSame(2, $connection->server()?->protocol);
+        self::assertStringNotContainsString('HELLO', $transport->written);
+    }
+
+    #[Test]
+    public function namesSubcommandsByTheCatalogOfTheServersFamily(): void
+    {
+        $valkey = "%2\r\n+server\r\n+valkey\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n";
+        $timeout = new IoFailure(fault: IoFault::TimedOut);
+        $onValkey = self::connection(new RecordedTransport(incoming: [$valkey, $timeout]));
+        $onRedis = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE, $timeout]));
+        $configInfo = Command::of('CONFIG', 'INFO', 'maxmemory');
+
+        $valkeys = self::failure(static fn() => $onValkey->exchange([$configInfo], Deadline::in(5_000)), ReadTimedOutException::class);
+        $rediss = self::failure(static fn() => $onRedis->exchange([$configInfo], Deadline::in(5_000)), ReadTimedOutException::class);
+
+        self::assertSame('CONFIG INFO', $valkeys->diagnostics->command, 'Valkey 9.2 has CONFIG INFO');
+        self::assertSame('CONFIG', $rediss->diagnostics->command, 'Redis 8.12 does not');
+    }
+
+    #[Test]
     public function refusesToOpenWhatIsAlreadyOpen(): void
     {
-        $connection = self::connection(new RecordedTransport());
+        $connection = self::connection(new RecordedTransport(incoming: [self::HANDSHAKE]));
         $connection->open(Deadline::in(1_000));
 
         $this->expectException(IllegalConnectionStateException::class);
@@ -471,6 +623,12 @@ final class ConnectionTest extends TestCase
     private static function bytes(Command ...$commands): string
     {
         return (new Encoder())->encodeAll(...$commands);
+    }
+
+    /** The bytes of a default handshake: HELLO 3 and the library's name and version. */
+    private static function handshake(): string
+    {
+        return self::bytes(...(new Handshake(new ClientConfig(Endpoint::tcp('127.0.0.1'))))->commands());
     }
 
     /**

@@ -215,7 +215,8 @@ aggregates (`*?`, `%?`, `~?` terminated by `.`), and validates:
 
 ### 4.5 Handshake
 
-A connection's first round trip is one pipeline (ADR-004, ADR-008):
+A connection's first round trip is one pipeline (ADR-004, ADR-008), planned
+by `Core\Connection\Handshake`:
 
 1. `HELLO 3 [AUTH <user> <secret>] [SETNAME <name>]` (or `RESET` first when
    reusing a connection);
@@ -227,9 +228,21 @@ A connection's first round trip is one pipeline (ADR-004, ADR-008):
 5. `READONLY` on a cluster replica connection.
 
 If `HELLO 3` fails with `NOPROTO` or an unknown-command error, the
-connection uses RESP2: `AUTH`, `CLIENT SETNAME`, then steps 2, 3 and 5 (the
-cache needs RESP3). An authentication error in step 1 is RD_4664 and never a
-fallback.
+connection uses RESP2 in a second round trip: `AUTH`, `CLIENT SETNAME`, then
+steps 2, 3 and 5 (the cache needs RESP3); a configuration that requires
+RESP3 fails instead with RD_4653, and one that pins RESP2 starts with that
+plan and never sends `HELLO`. `AUTH` names the user only when it is not
+`default`, the form servers before 6.0 accept. An authentication error in
+step 1 is RD_4664 and never a fallback. Any other error reply, except to
+`CLIENT SETINFO`, fails the handshake with the exception of its code
+(§9.2), phase `Handshake`, and poisons the connection; so does an I/O
+failure, and the caller's command, not sent yet, is `NotSent`.
+
+The `HELLO` reply is kept as `ValueObject\ServerInfo`: the server's name,
+which tells Redis from Valkey and so the catalog that names its commands,
+its version, the protocol, mode, role, the connection's ID and Valkey's
+availability zone. `LIB-VER` is the package's version, with `-dev` while it
+is unreleased.
 
 ## 5. Command catalog, keys and slots
 

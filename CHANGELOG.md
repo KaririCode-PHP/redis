@@ -110,6 +110,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     RD_4660 to RD_4682, with RD_4630 for `DENIED` and RD_4706 for a cluster
     redirect, each with the server's words cut where they start repeating
     the command.
+  - The handshake of SPEC-001 §4.5: `HELLO 3` with the credentials and the
+    client name, `CLIENT SETINFO` with the library's name and version, and
+    `SELECT`, in one round trip; RESP2 in a second one for a server that
+    cannot switch, RD_4653 when RESP3 is required, and RESP2 alone when it
+    is pinned. Wrong credentials are RD_4664 and never fall back. The
+    `HELLO` reply is kept as `ValueObject\ServerInfo`. Scenarios S04 and S05
+    are delivered.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it.

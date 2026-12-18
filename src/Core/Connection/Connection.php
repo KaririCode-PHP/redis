@@ -15,6 +15,8 @@ use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\Phase;
+use KaririCode\Redis\Enum\Protocol;
+use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\ClusterDownException;
 use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
@@ -43,6 +45,7 @@ use KaririCode\Redis\Exception\ReadTimedOutException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\Resp3UnavailableException;
 use KaririCode\Redis\Exception\ScriptBusyException;
 use KaririCode\Redis\Exception\ScriptNotFoundException;
 use KaririCode\Redis\Exception\ServerErrorException;
@@ -60,6 +63,8 @@ use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Frame;
 use KaririCode\Redis\ValueObject\IoFailure;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
+use KaririCode\Redis\ValueObject\Reply\Map;
+use KaririCode\Redis\ValueObject\ServerInfo;
 
 /**
  * One connection to one node (SPEC-001 §6, ADR-008): it opens a socket
@@ -94,11 +99,12 @@ use KaririCode\Redis\ValueObject\Reply\ErrorReply;
  * use KaririCode\Redis\ValueObject\Deadline;
  * use KaririCode\Redis\ValueObject\Endpoint;
  *
- * $transport = new RecordedTransport(incoming: ["+PONG\r\n:1\r\n"]);
+ * // the handshake's replies (HELLO's map, OK twice), then the batch's
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", "+PONG\r\n:1\r\n"]);
  * $connection = new Connection(new ClientConfig(Endpoint::tcp('127.0.0.1')), static fn() => $transport);
  *
  * [$pong, $one] = $connection->exchange([Command::of('PING'), Command::of('INCR', 'hits')], Deadline::in(5_000));
- * assert($pong->value === 'PONG' && $one->value === 1);
+ * assert($pong->value === 'PONG' && $one->value === 1 && $connection->server()?->protocol === 3);
  * ```
  *
  * References: ADR-003; ADR-005; ADR-008; ADR-009; SPEC-001 §6, §8.5, §9.1,
@@ -126,6 +132,9 @@ final class Connection
 
     /** The process that opened the socket: no other one may use it. */
     private int|false $owner = false;
+
+    /** What the server said about itself in the handshake. */
+    private ?ServerInfo $server = null;
 
     /** Bytes the exchange in progress has written, for its diagnostics. */
     private int $written = 0;
@@ -161,9 +170,14 @@ final class Connection
 
     /**
      * Opens the socket, and TLS when configured, within the connect budget
-     * and the operation's deadline.
+     * and the operation's deadline, then runs the handshake of SPEC-001
+     * §4.5: the protocol, the credentials, the client name, the library's
+     * name and version and the database, in one round trip, and a second
+     * one in RESP2 when the server cannot switch.
      *
      * @throws ConnectionRefusedException|HostUnresolvedException|ConnectTimedOutException|TlsHandshakeFailedException|OperationDeadlineExceededException
+     * @throws RedisException the exception of an error reply to the handshake, such as WrongCredentialsException
+     * @throws Resp3UnavailableException when RESP3 is required and the server cannot switch
      * @throws IllegalConnectionStateException when the connection is not closed
      */
     public function open(Deadline $operation): void
@@ -194,7 +208,9 @@ final class Connection
             };
         }
 
-        $this->lifecycle = $this->lifecycle->after(ConnectionEvent::SocketReady)->after(ConnectionEvent::HandshakeDone);
+        $this->lifecycle = $this->lifecycle->after(ConnectionEvent::SocketReady);
+        $this->handshake($operation);
+        $this->lifecycle = $this->lifecycle->after(ConnectionEvent::HandshakeDone);
     }
 
     /**
@@ -216,23 +232,13 @@ final class Connection
             $this->open($operation);
         }
 
-        $this->written = 0;
-        $this->received = 0;
-        $this->write($commands, $operation);
+        return $this->roundTrip($commands, $operation);
+    }
 
-        try {
-            $replies = [];
-            foreach ($commands as $command) {
-                $replies[] = $this->reply($command, $operation);
-                $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Replied);
-            }
-
-            return $replies;
-        } catch (MalformedFrameException|ReplyLimitExceededException $broken) {
-            $this->poison();
-
-            throw $broken;
-        }
+    /** What the server said about itself in the handshake; null before the first one. */
+    public function server(): ?ServerInfo
+    {
+        return $this->server;
     }
 
     /**
@@ -298,6 +304,83 @@ final class Connection
     }
 
     /**
+     * Writes the commands and reads a reply for each; a reply that breaks
+     * the grammar or a limit poisons the connection.
+     *
+     * @param non-empty-list<Command> $commands
+     *
+     * @return list<Frame>
+     */
+    private function roundTrip(array $commands, Deadline $operation): array
+    {
+        $this->written = 0;
+        $this->received = 0;
+        $this->write($commands, $operation);
+
+        try {
+            $replies = [];
+            foreach ($commands as $command) {
+                $replies[] = $this->reply($command, $operation);
+                $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Replied);
+            }
+
+            return $replies;
+        } catch (MalformedFrameException|ReplyLimitExceededException $broken) {
+            $this->poison();
+
+            throw $broken;
+        }
+    }
+
+    /**
+     * The first round trip (SPEC-001 §4.5): `HELLO 3` or the RESP2 plan; on
+     * a server that cannot switch, the RESP2 plan in a second round trip,
+     * unless RESP3 is required. An error reply to a command other than
+     * `CLIENT SETINFO` fails the handshake and poisons the connection; wrong
+     * credentials never fall back (ADR-004).
+     */
+    private function handshake(Deadline $operation): void
+    {
+        $plan = new Handshake($this->config);
+        $commands = $plan->commands();
+        $replies = $this->roundTrip($commands, $operation);
+
+        if ($plan->asksForResp3() && $plan->cannotSwitch($replies[0])) {
+            if ($this->config->protocol === Protocol::Resp3) {
+                $hello = $replies[0];
+                $diagnostics = new Diagnostics(
+                    node: $this->config->endpoint->label(),
+                    phase: Phase::Handshake,
+                    execution: Execution::Rejected,
+                    command: 'HELLO',
+                    serverError: $hello->value instanceof ErrorReply ? $hello->value->withoutArguments() : '',
+                );
+                $this->poison();
+
+                throw Resp3UnavailableException::byServer($diagnostics);
+            }
+
+            $commands = $plan->fallback();
+            $replies = $this->roundTrip($commands, $operation);
+        }
+
+        try {
+            foreach ($commands as $index => $command) {
+                if (!$plan->isOptional($command)) {
+                    $this->valueOf($command, $replies[$index]);
+                }
+            }
+        } catch (RedisException $refused) {
+            $this->poison();
+
+            throw $refused;
+        }
+
+        $first = $replies[0];
+        $this->server = $first->value instanceof Map ? ServerInfo::fromHello($first->value) : new ServerInfo(protocol: 2);
+    }
+
+    /**
      * Writes the commands whole, within the read budget and the operation's
      * deadline; each command written is one reply due.
      *
@@ -312,18 +395,18 @@ final class Connection
         while ($this->written < strlen($bytes)) {
             $sent = $this->transport->send(substr($bytes, $this->written), $deadline);
             if ($sent instanceof IoFailure) {
-                $this->poison();
                 $index = self::inFlight($frames, $this->written);
                 $diagnostics = new Diagnostics(
                     node: $this->config->endpoint->label(),
-                    phase: Phase::Write,
-                    execution: $index === 0 ? Execution::NotSent : Execution::Unknown,
+                    phase: $this->phase(Phase::Write),
+                    execution: $index === 0 ? Execution::NotSent : $this->execution(),
                     elapsedMs: $deadline->elapsedMs(hrtime(true)),
                     limitMs: $deadline->limitMs,
                     command: $this->name($commands[$index]),
                     bytesWritten: $this->written,
                     systemError: $sent->detail,
                 );
+                $this->poison();
 
                 throw match (true) {
                     $sent->fault !== IoFault::TimedOut => ConnectionResetException::whileExchanging($diagnostics),
@@ -370,11 +453,10 @@ final class Connection
             return;
         }
 
-        $this->poison();
         $diagnostics = new Diagnostics(
             node: $this->config->endpoint->label(),
-            phase: Phase::Read,
-            execution: Execution::Unknown,
+            phase: $this->phase(Phase::Read),
+            execution: $this->execution(),
             elapsedMs: $deadline->elapsedMs(hrtime(true)),
             limitMs: $deadline->limitMs,
             command: $this->name($command),
@@ -382,6 +464,7 @@ final class Connection
             bytesRead: $this->received,
             systemError: $bytes->detail,
         );
+        $this->poison();
 
         throw match (true) {
             $bytes->fault === IoFault::Reset => ConnectionResetException::whileExchanging($diagnostics),
@@ -389,6 +472,21 @@ final class Connection
             $deadline === $operation => OperationDeadlineExceededException::beforeItEnded($diagnostics),
             default => ReadTimedOutException::withinBudget($diagnostics),
         };
+    }
+
+    /** The phase of a failure: the handshake's while the connection shakes hands, else $step. */
+    private function phase(Phase $step): Phase
+    {
+        return $this->lifecycle->state === ConnectionState::Handshaking ? Phase::Handshake : $step;
+    }
+
+    /**
+     * Whether a command sent before an I/O failure may have run: the
+     * caller's command was not sent while the connection shook hands.
+     */
+    private function execution(): Execution
+    {
+        return $this->lifecycle->state === ConnectionState::Handshaking ? Execution::NotSent : Execution::Unknown;
     }
 
     /** Discards the connection on any doubt: its socket is closed and never read again (ADR-008). */
@@ -420,7 +518,7 @@ final class Connection
      */
     private function name(Command $command): string
     {
-        return $this->catalog->resolve($command->words())->name ?? $command->name;
+        return $this->catalog->resolve($command->words(), $this->server?->family() ?? ServerFamily::Redis)->name ?? $command->name;
     }
 
     /**
