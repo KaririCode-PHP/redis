@@ -69,6 +69,11 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
         return new self(self::quote($command) . ' was not sent: it takes at least one key and value.');
     }
 
+    public static function noFieldToWrite(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it takes at least one field and value.');
+    }
+
     public static function negativeOffset(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: an offset into a string is 0 or more.');

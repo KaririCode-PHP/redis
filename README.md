@@ -41,8 +41,8 @@ the protocol, the command catalog, key extraction, hash slots and the error
 table. Milestone M2 is in progress: the client runs any command against one
 server, over TCP, a Unix socket or TLS, with deadlines, the handshake, the
 server's errors mapped, retries, persistent connections and the key prefix.
-The typed commands cover the string and key families so far; the other
-families, pipelines, transactions and scripts follow. Do not depend on this
+The typed commands cover the string, key and hash families so far; the
+other families, pipelines, transactions and scripts follow. Do not depend on this
 package until a tagged release appears.
 
 ## Overview
@@ -136,7 +136,7 @@ composer require kariricode/redis:1.x-dev
 
 The client runs any command against one server and returns the reply in
 PHP values: a missing key is `null`, a server error the exception of its
-code. Typed methods cover the string and key commands so far, each
+code. Typed methods cover the string, key and hash commands so far, each
 reading one shape in RESP2 and RESP3; `execute()` takes any other. Each call has one deadline, and a blocking command adds its block
 time to it (SPEC-001 §6.3, §8.1). A failed call runs again when the server
 did not run it or its command only reads; `Idempotent::Yes` marks a write
@@ -161,6 +161,8 @@ $client->incrByFloat('balance:7', 2.5);                              // 2.5
 $client->expire('cart:42', 900, ExpireCondition::ifLater());         // true: 900 s is later
 $client->ttl('cart:43')->keyExists;                                  // false
 foreach ($client->scan(match: 'cart:*') as $key) { /* each key, page by page */ }
+$client->hset('user:7', ['name' => 'ana', 7 => 'seven']);            // 2
+$client->hgetAll('user:7')->names();                                 // ['name', '7']: names stay strings
 
 $client->execute(Command::of('SET', 'cart:42', 'ana', 'EX', 600)); // 'OK'
 $client->execute(Command::of('GET', 'cart:42'));                   // 'ana'
@@ -273,7 +275,7 @@ that part is not empty.
 ## Limits
 
 - The client runs one server for now: Sentinel and cluster are later
-  milestones (SPEC-001 §18). Typed methods cover the string and key
+  milestones (SPEC-001 §18). Typed methods cover the string, key and hash
   families so far; `execute()` takes any other command.
 - `EXPIRE`'s conditions (`ExpireCondition`) and `EXPIRETIME` need Redis 7.0
   or Valkey 7.2; Redis 6.2 refuses them with its own error.

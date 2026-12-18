@@ -6,11 +6,13 @@ namespace KaririCode\Redis;
 
 use Closure;
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Contract\HashCommands;
 use KaririCode\Redis\Contract\KeyCommands;
 use KaririCode\Redis\Contract\StringCommands;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Catalog\BlockTime;
 use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Command\HashMethods;
 use KaririCode\Redis\Core\Command\KeyMethods;
 use KaririCode\Redis\Core\Command\ReplyShape;
 use KaririCode\Redis\Core\Command\StringMethods;
@@ -37,7 +39,7 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * any command with `execute()` over one connection, opened by the first
  * call, and returns the reply in the model of ADR-004, a missing value as
  * null and an error as the exception of its code. The typed commands of
- * ADR-026 (`StringCommands`, `KeyCommands`, ...) check their arguments
+ * ADR-026 (`StringCommands`, `KeyCommands`, `HashCommands`, ...) check their arguments
  * before sending and read one documented shape, the same in RESP2 and
  * RESP3.
  *
@@ -85,10 +87,11 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  *
  * @api
  */
-final readonly class Client implements StringCommands, KeyCommands
+final readonly class Client implements StringCommands, KeyCommands, HashCommands
 {
     use StringMethods;
     use KeyMethods;
+    use HashMethods;
 
     /** Pub/Sub, which the subscriber of ADR-018 runs on a connection of its own. */
     private const array PUB_SUB = ['SUBSCRIBE', 'PSUBSCRIBE', 'SSUBSCRIBE', 'UNSUBSCRIBE', 'PUNSUBSCRIBE', 'SUNSUBSCRIBE'];

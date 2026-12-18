@@ -1,0 +1,172 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Redis\Contract;
+
+use Generator;
+use KaririCode\Redis\Enum\Distinct;
+use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\ValueObject\HashFields;
+
+/**
+ * The typed commands of hashes (ADR-026): reading, writing, counting and
+ * walking a hash's fields. Field names stay strings where a reply holds
+ * several (`HashFields`, `hscan()`), since PHP would keep the field `"7"` as
+ * the integer key 7 (ADR-004). Each method reads one shape in RESP2 and
+ * RESP3 (ADR-015).
+ *
+ * Preconditions: as each method states; a key prefix applies to the key,
+ * never to field names (ADR-015).
+ *
+ * Thread-safety: as the implementing client's.
+ *
+ * Side effects: network I/O.
+ *
+ * Example:
+ *     $client->hset('user:7', ['name' => 'ana', 'plan' => 'pro']); // 2
+ *     $client->hget('user:7', 'name');                             // 'ana'
+ *     foreach ($client->hgetAll('user:7') as $field => $value) { ... }
+ *
+ * References: redis.io "Hash" commands; ADR-004; ADR-014; ADR-015;
+ * ADR-026; SPEC-001 §8.1.
+ *
+ * @api
+ */
+interface HashCommands
+{
+    /**
+     * `HGET`: the field's value, null when the field or the key is missing.
+     *
+     * @throws RedisException
+     */
+    public function hget(string $key, string $field): ?string;
+
+    /**
+     * `HSET`: writes every field and value; the number of fields added, not
+     * counting those overwritten.
+     *
+     * @param array<array-key, string> $fields the values by field; a field PHP holds as an integer is sent as its decimal
+     *
+     * @throws RedisException ArgumentRefusedException when $fields is empty
+     */
+    public function hset(string $key, array $fields): int;
+
+    /**
+     * `HSETNX`: writes the field only when it does not exist; whether it was
+     * written.
+     *
+     * @throws RedisException
+     */
+    public function hsetNx(string $key, string $field, string $value): bool;
+
+    /**
+     * `HMGET`: the values of the fields in the order asked, null for each
+     * field that is missing.
+     *
+     * @return list<?string>
+     *
+     * @throws RedisException
+     */
+    public function hmget(string $key, string $field, string ...$fields): array;
+
+    /**
+     * `HGETALL`: every field and value, none when the key is missing.
+     *
+     * @throws RedisException
+     */
+    public function hgetAll(string $key): HashFields;
+
+    /**
+     * `HDEL`: the number of fields deleted.
+     *
+     * @throws RedisException
+     */
+    public function hdel(string $key, string $field, string ...$fields): int;
+
+    /**
+     * `HEXISTS`: whether the hash has the field.
+     *
+     * @throws RedisException
+     */
+    public function hexists(string $key, string $field): bool;
+
+    /**
+     * `HLEN`: the number of fields, 0 when the key is missing.
+     *
+     * @throws RedisException
+     */
+    public function hlen(string $key): int;
+
+    /**
+     * `HKEYS`: every field's name.
+     *
+     * @return list<string>
+     *
+     * @throws RedisException
+     */
+    public function hkeys(string $key): array;
+
+    /**
+     * `HVALS`: every field's value.
+     *
+     * @return list<string>
+     *
+     * @throws RedisException
+     */
+    public function hvals(string $key): array;
+
+    /**
+     * `HINCRBY`: adds to the field's integer, from 0 when missing; the new
+     * value.
+     *
+     * @throws RedisException WrongTypeException when the value is not an integer
+     */
+    public function hincrBy(string $key, string $field, int $increment): int;
+
+    /**
+     * `HINCRBYFLOAT`: adds to the field's number, from 0 when missing; the
+     * new value.
+     *
+     * @throws RedisException ArgumentRefusedException for NaN or an infinity
+     */
+    public function hincrByFloat(string $key, string $field, float $increment): float;
+
+    /**
+     * `HSTRLEN`: the length in bytes of the field's value, 0 when missing.
+     *
+     * @throws RedisException
+     */
+    public function hstrlen(string $key, string $field): int;
+
+    /**
+     * `HSCAN`, every page: each field that matches and its value, at least
+     * once (a field may come twice while the hash changes), page by page as
+     * the loop asks; each name a string.
+     *
+     * @param string|null $match a glob-style pattern on field names
+     * @param int|null $count how much work each page does, a hint; the server's default when null
+     *
+     * @return Generator<string, string>
+     *
+     * @throws RedisException ArgumentRefusedException for a count below 1, at the call
+     */
+    public function hscan(string $key, ?string $match = null, ?int $count = null): Generator;
+
+    /**
+     * `HRANDFIELD`: one field at random, null when the key is missing.
+     *
+     * @throws RedisException
+     */
+    public function hrandField(string $key): ?string;
+
+    /**
+     * `HRANDFIELD` with a count: up to $count distinct fields, or exactly
+     * $count picks that may repeat a field with `Distinct::No`.
+     *
+     * @return list<string>
+     *
+     * @throws RedisException ArgumentRefusedException for a count below 1
+     */
+    public function hrandFields(string $key, int $count, Distinct $distinct = Distinct::Yes): array;
+}

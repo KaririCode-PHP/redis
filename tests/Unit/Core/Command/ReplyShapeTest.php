@@ -38,6 +38,15 @@ final class ReplyShapeTest extends TestCase
         self::assertSame([true, false, true, false], [$shape->flag($command, 1), $shape->flag($command, 0), $shape->flag($command, true), $shape->flag($command, false)]);
         self::assertSame([true, false], [$shape->written($command, 'OK'), $shape->written($command, null)]);
         $shape->ok($command, 'OK');
+        self::assertSame(['a', 'b'], $shape->texts($command, [3 => 'a', 9 => 'b']), 'a list');
+        self::assertSame(['17', ['a']], $shape->page($command, ['17', ['a']]));
+        $fields = $shape->fields($command, Map::fromPairs(['7', 'seven', 'name', 'ana']));
+        self::assertSame([['7', 'name'], ['seven', 'ana']], [$fields->names(), $fields->values()], 'a RESP3 map');
+        $fields = $shape->fields($command, ['7', 'seven']);
+        self::assertSame([['7'], ['seven']], [$fields->names(), $fields->values()], 'RESP2\'s flat list');
+        self::assertCount(0, $shape->fields($command, Map::fromPairs([])));
+        [$cursor, $page] = $shape->fieldsPage($command, ['0', ['a', '1']]);
+        self::assertSame(['0', ['a'], ['1']], [$cursor, $page->names(), $page->values()]);
     }
 
     /** @return iterable<string, array{\Closure(ReplyShape, Command, mixed): mixed, mixed}> */
@@ -50,6 +59,10 @@ final class ReplyShapeTest extends TestCase
         $number = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->number($command, $value);
         $flag = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->flag($command, $value);
         $written = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->written($command, $value);
+        $texts = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->texts($command, $value);
+        $page = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->page($command, $value);
+        $fields = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->fields($command, $value);
+        $fieldsPage = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->fieldsPage($command, $value);
         $ok = static function (ReplyShape $shape, Command $command, mixed $value): mixed {
             $shape->ok($command, $value);
 
@@ -73,6 +86,16 @@ final class ReplyShapeTest extends TestCase
         yield 'written: true' => [$written, true];
         yield 'ok: null' => [$ok, null];
         yield 'ok: another string' => [$ok, 'QUEUED'];
+        yield 'texts: a string' => [$texts, 'a'];
+        yield 'texts: null inside' => [$texts, ['a', null]];
+        yield 'page: three elements' => [$page, ['0', ['a'], 'x']];
+        yield 'page: the cursor alone' => [$page, ['0']];
+        yield 'page: a string' => [$page, '0'];
+        yield 'page: an integer cursor' => [$page, [0, ['a']]];
+        yield 'fields: a name without its value' => [$fields, ['a', '1', 'b']];
+        yield 'fields: an integer value in a map' => [$fields, Map::fromPairs(['a', 1])];
+        yield 'fields: a string' => [$fields, 'a'];
+        yield 'fields page: a name without its value' => [$fieldsPage, ['0', ['a']]];
     }
 
     /** @param \Closure(ReplyShape, Command, mixed): mixed $read */

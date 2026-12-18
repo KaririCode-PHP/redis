@@ -186,6 +186,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `persist`, `type` (null for a missing key), `rename`, `renameNx`, `copy`
     (`Enum\Overwrite` for `REPLACE`), `touch`, `scan` (a generator over every
     page, its arguments checked at the call), `keys` and `randomKey`.
+  - The hash family: `Contract\HashCommands` through
+    `Core\Command\HashMethods`: `hget`, `hset`, `hsetNx`, `hmget`,
+    `hgetAll` (as `ValueObject\HashFields`, whose field names stay the
+    strings the server sent, `"7"` included), `hdel`, `hexists`, `hlen`,
+    `hkeys`, `hvals`, `hincrBy`, `hincrByFloat`, `hstrlen`, `hscan` (a
+    generator of field and value, names as strings), `hrandField` and
+    `hrandFields` (`Enum\Distinct` in place of a negative count).
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

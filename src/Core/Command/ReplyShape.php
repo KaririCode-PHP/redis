@@ -9,6 +9,8 @@ use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Diagnostics;
+use KaririCode\Redis\ValueObject\HashFields;
+use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
 
 /**
@@ -125,6 +127,40 @@ final readonly class ReplyShape
         return [$this->text($command, $value[0] ?? null), $this->texts($command, $value[1] ?? null)];
     }
 
+    /**
+     * A hash's fields and values: a RESP3 map, or RESP2's flat list of
+     * names and values.
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function fields(Command $command, mixed $value): HashFields
+    {
+        if ($value instanceof Map) {
+            $value = array_merge(...array_map(
+                static fn(mixed $name, mixed $field): array => [$name, $field],
+                $value->keys(),
+                $value->values(),
+            ));
+        }
+
+        return $this->paired($command, $this->texts($command, $value));
+    }
+
+    /**
+     * A page of an `HSCAN`: the next cursor, `0` at the end, and the fields
+     * and values found.
+     *
+     * @return array{string, HashFields}
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function fieldsPage(Command $command, mixed $value): array
+    {
+        [$cursor, $flat] = $this->page($command, $value);
+
+        return [$cursor, $this->paired($command, $flat)];
+    }
+
     /** @throws UnexpectedReplyException */
     public function integer(Command $command, mixed $value): int
     {
@@ -186,6 +222,19 @@ final readonly class ReplyShape
         if ($value !== 'OK') {
             $this->unreadable($command);
         }
+    }
+
+    /**
+     * Names and values from a flat list of them, which holds an even
+     * number of strings.
+     *
+     * @param list<string> $flat
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function paired(Command $command, array $flat): HashFields
+    {
+        return count($flat) % 2 === 0 ? HashFields::fromPairs($flat) : $this->unreadable($command);
     }
 
     /** @throws UnexpectedReplyException */
