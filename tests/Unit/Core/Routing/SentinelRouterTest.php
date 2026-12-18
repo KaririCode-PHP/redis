@@ -146,6 +146,26 @@ final class SentinelRouterTest extends TestCase
         self::assertSame(['10.0.0.1:26379', '10.0.0.5:6379', '10.0.0.1:26379', '10.0.0.6:6379'], $network->opened);
     }
 
+    /** The pause is a quarter of a second of the process's own time, unless a test counts it. */
+    #[Test]
+    public function pausesAQuarterOfASecondByDefault(): void
+    {
+        $network = new ScriptedNetwork([
+            '10.0.0.1:26379' => [self::sentinel(self::named('10.0.0.5')), self::sentinel(self::named('10.0.0.6'))],
+            '10.0.0.5:6379' => [self::node(self::REPLICA)],
+            '10.0.0.6:6379' => [self::node(self::MASTER)],
+        ]);
+        $service = new SentinelService(name: 'cache', sentinels: [Endpoint::tcp('10.0.0.1', 26379)]);
+        $router = new SentinelRouter(new ClientConfig(endpoint: $service, database: 2), $service, $network->transports());
+
+        $start = hrtime(true);
+        $router->primary(Deadline::in(5_000), new Attempt());
+        $elapsedMs = intdiv(hrtime(true) - $start, 1_000_000);
+
+        self::assertGreaterThanOrEqual(250, $elapsedMs);
+        self::assertLessThan(1_000, $elapsedMs);
+    }
+
     #[Test]
     public function failsWithTheRoleMismatchWhenTheDeadlineComesBeforeThePause(): void
     {
