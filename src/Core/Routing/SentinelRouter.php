@@ -15,7 +15,6 @@ use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\MasterDownException;
-use KaririCode\Redis\Exception\OperationDeadlineExceededException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\RoleMismatchException;
@@ -226,7 +225,7 @@ final class SentinelRouter implements Router
      */
     private function skip(ExchangeFailure $failure, bool $ends, Attempt $attempt): void
     {
-        if (!self::isUnanswered($failure)) {
+        if (!Unanswered::is($failure)) {
             throw $failure;
         }
 
@@ -303,16 +302,5 @@ final class SentinelRouter implements Router
             attempt: $attempt->number,
             systemError: $last->systemError,
         );
-    }
-
-    /**
-     * Whether $failure means the Sentinel did not answer: anything but an
-     * error reply, a reply of another shape, or the operation's deadline.
-     */
-    private static function isUnanswered(ExchangeFailure $failure): bool
-    {
-        $execution = $failure->diagnostics->execution;
-
-        return !$failure instanceof OperationDeadlineExceededException && $execution !== Execution::Rejected && $execution !== Execution::Executed;
     }
 }

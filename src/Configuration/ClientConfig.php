@@ -23,10 +23,11 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * requests, the key prefix and the parser limits. Built in code or from a
  * DSN; a DSN takes the default retry policy (ADR-012).
  *
- * The endpoint is one node, or a `SentinelService`: the Sentinels a client
- * asks for the primary of a service before it connects (SPEC-001 §7.2).
- * Every other option applies to the primary; the Sentinels take their own
- * credentials, from the service.
+ * The endpoint is one node; a `SentinelService`, the Sentinels a client
+ * asks for the primary of a service before it connects (SPEC-001 §7.2); or
+ * `ClusterSeeds`, nodes of a cluster that give the slot map (§7.3). Every
+ * other option applies to each node the client reaches; the Sentinels take
+ * their own credentials, from the service.
  *
  * Preconditions: the database is at least 0; a client name is 1 to 128
  * printable ASCII characters without spaces (what `CLIENT SETNAME`
@@ -42,6 +43,7 @@ use KaririCode\Redis\ValueObject\Endpoint;
  *     $config = ClientConfig::fromDsn('redis://localhost:6379/1?client_name=billing');
  *     $config = new ClientConfig(endpoint: Endpoint::tcp('localhost'), timeouts: new Timeouts(readMs: 500));
  *     $config = ClientConfig::fromDsn('redis+sentinel://10.0.0.1,10.0.0.2,10.0.0.3/cache/1');
+ *     $config = ClientConfig::fromDsn('redis+cluster://10.0.0.1:7000,10.0.0.2:7000');
  *
  * References: ADR-008; ADR-009; ADR-010; ADR-012; ADR-016; SPEC-001 §7.2,
  * §10.
@@ -62,14 +64,15 @@ final readonly class ClientConfig
     private const int SENTINEL_CONNECT_MS = 250;
 
     /**
-     * @param Endpoint|SentinelService $endpoint the node, or the service whose primary the Sentinels name
+     * @param Endpoint|SentinelService|ClusterSeeds $endpoint the node, the service whose primary the Sentinels
+     *                                                     name, or the cluster its seeds name
      *
      * @throws InvalidOptionException when an option is out of range
      * @throws InvalidPrefixException when the key prefix is refused
      * @throws ConflictingOptionsException when two options conflict
      */
     public function __construct(
-        public Endpoint|SentinelService $endpoint,
+        public Endpoint|SentinelService|ClusterSeeds $endpoint,
         public int $database = 0,
         public ?Credentials $credentials = null,
         public Protocol $protocol = Protocol::Auto,
@@ -241,12 +244,14 @@ final readonly class ClientConfig
         ];
     }
 
-    /** Whether the node, or one of the service's Sentinels, is a Unix socket. */
-    private static function hasSocket(Endpoint|SentinelService $endpoint): bool
+    /** Whether the node, one of the service's Sentinels or one of the cluster's seeds is a Unix socket. */
+    private static function hasSocket(Endpoint|SentinelService|ClusterSeeds $endpoint): bool
     {
-        return $endpoint instanceof Endpoint
-            ? $endpoint->isUnix()
-            : array_any($endpoint->sentinels, static fn(Endpoint $sentinel): bool => $sentinel->isUnix());
+        return match (true) {
+            $endpoint instanceof Endpoint => $endpoint->isUnix(),
+            $endpoint instanceof SentinelService => array_any($endpoint->sentinels, static fn(Endpoint $sentinel): bool => $sentinel->isUnix()),
+            default => array_any($endpoint->seeds, static fn(Endpoint $seed): bool => $seed->isUnix()),
+        };
     }
 
     /**

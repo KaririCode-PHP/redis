@@ -175,6 +175,9 @@ final class Connection
     /** The attempt the exchange in progress belongs to, for its diagnostics. */
     private Attempt $attempt;
 
+    /** @var list<Command> the commands written whose replies are still to read */
+    private array $pending = [];
+
     /**
      * @param Closure(): Transport $transports makes the transport of each socket the connection opens
      * @param (Closure(): (int|false))|null $processId reads the current process ID; getmypid() by default
@@ -297,6 +300,25 @@ final class Connection
      */
     public function exchange(array $commands, Deadline $operation, array $readBudgets = [], Attempt $attempt = new Attempt()): array
     {
+        $this->send(commands: $commands, operation: $operation, attempt: $attempt);
+
+        return $this->collect(operation: $operation, readBudgets: $readBudgets);
+    }
+
+    /**
+     * The first half of exchange(): writes the commands as one batch,
+     * opening the connection first when it is closed; collect() reads
+     * their replies. Between the two, the connection is busy, so a client
+     * can write to every node of a cluster before it reads any reply
+     * (SPEC-001 §8.2); one left busy is closed before its next exchange.
+     *
+     * @param non-empty-list<Command> $commands
+     *
+     * @throws ConnectionRefusedException|HostUnresolvedException|ConnectTimedOutException|TlsHandshakeFailedException when opening fails
+     * @throws WriteTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
+     */
+    public function send(array $commands, Deadline $operation, Attempt $attempt = new Attempt()): void
+    {
         $this->attempt = $attempt;
         $this->tidy();
         $this->guard?->watch($this);
@@ -304,7 +326,24 @@ final class Connection
             $this->open($operation, $attempt);
         }
 
-        $replies = $this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets);
+        $this->begin(commands: $commands, operation: $operation);
+    }
+
+    /**
+     * The second half of exchange(): reads a reply for each command send()
+     * wrote; a reply that breaks the grammar or a limit poisons the
+     * connection.
+     *
+     * @param array<int, int|null> $readBudgets as exchange() takes them
+     *
+     * @return list<Frame> the replies, in the order of the commands
+     *
+     * @throws ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
+     * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
+     */
+    public function collect(Deadline $operation, array $readBudgets = []): array
+    {
+        $replies = $this->replies(operation: $operation, readBudgets: $readBudgets);
         if (!$this->reusable) {
             $this->close();
         }
@@ -465,20 +504,44 @@ final class Connection
     }
 
     /**
-     * Writes the commands and reads a reply for each; a reply that breaks
-     * the grammar or a limit poisons the connection.
+     * Writes the commands and reads a reply for each, in the handshake.
      *
      * @param non-empty-list<Command> $commands
-     * @param array<int, int|null> $readBudgets as `exchange()` takes them
      *
      * @return list<Frame>
      */
-    private function roundTrip(array $commands, Deadline $operation, array $readBudgets = []): array
+    private function roundTrip(array $commands, Deadline $operation): array
+    {
+        $this->begin(commands: $commands, operation: $operation);
+
+        return $this->replies($operation);
+    }
+
+    /**
+     * Writes the commands as one batch and keeps them, whose replies come next.
+     *
+     * @param non-empty-list<Command> $commands
+     */
+    private function begin(array $commands, Deadline $operation): void
     {
         $this->written = 0;
         $this->received = 0;
         $this->write($commands, $operation);
+        $this->pending = $commands;
+    }
 
+    /**
+     * Reads a reply for each command written; a reply that breaks the
+     * grammar or a limit poisons the connection.
+     *
+     * @param array<int, int|null> $readBudgets as exchange() takes them
+     *
+     * @return list<Frame>
+     */
+    private function replies(Deadline $operation, array $readBudgets = []): array
+    {
+        $commands = $this->pending;
+        $this->pending = [];
         try {
             $replies = [];
             foreach ($commands as $index => $command) {

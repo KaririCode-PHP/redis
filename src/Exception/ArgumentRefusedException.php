@@ -49,6 +49,11 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
         return new self(self::quote($command) . ' was not sent: a block time of 0 waits without end, which needs Deadline::none() as the deadline of the call (ADR-009).');
     }
 
+    public static function notAClusterCursor(): self
+    {
+        return new self('"SCAN" was not sent: in a cluster, its cursor is "0" or one the client returned, such as "5461-0".');
+    }
+
     public static function blockNotPositive(): self
     {
         return new self('A block time is more than 0 seconds and finite; Block::forever() waits without end.');

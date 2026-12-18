@@ -105,6 +105,11 @@ final class InvalidOptionException extends ConfigurationFailure implements Redis
         return new self('A Sentinel service names at least one Sentinel to ask for its primary.');
     }
 
+    public static function noSeed(): self
+    {
+        return new self('A cluster is named by at least one of its nodes, a seed.');
+    }
+
     public static function endpointNotANode(): self
     {
         return new self('A connection reaches one node: the client asks the Sentinels for the node of a Sentinel service before it connects.');

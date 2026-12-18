@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0; amended 2026-12-18 (milestone M3)
+Accepted — design baseline for 1.0.0; amended 2026-12-18 (milestones M3 and M4)
 
 ## Date
 
@@ -84,6 +84,13 @@ anything is sent, so a write is not lost to it. The look costs one
 non-blocking `select` per exchange and leaves waiting bytes unread. It
 cannot see a half-open connection; the `PING` above remains the answer to
 that and arrives with the failover suite (M8, SPEC-001 §6.6).
+
+Amended 2026-12-18 (milestone M4): an exchange is two steps a cluster
+batch calls apart, `send()`, which writes the commands, and `collect()`,
+which reads their replies, so a batch writes to every node before it reads
+any reply (ADR-011). Between the two the connection is `Busy`; one left
+there, because another node's write failed, is closed before its next
+exchange, as any connection left in the middle of an exchange is.
 
 ## Consequences
 

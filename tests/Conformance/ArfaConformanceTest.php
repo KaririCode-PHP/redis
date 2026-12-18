@@ -60,14 +60,14 @@ final class ArfaConformanceTest extends TestCase
         'CommandNotAllowedException', 'CommandRejectedException', 'ConflictingOptionsException', 'ConnectTimedOutException',
         'ConnectionRefusedException', 'ConnectionResetException', 'CrossSlotException', 'GroupExistsException',
         'GroupNotFoundException', 'HostUnresolvedException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
-        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysUnknownException', 'MalformedDsnException',
+        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysSpanSlotsException', 'KeysUnknownException', 'MalformedDsnException',
         'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
         'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
         'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
-        'ReadTimedOutException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
+        'ReadTimedOutException', 'RedirectLimitExceededException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
         'ScriptBusyException', 'ScriptNotFoundException', 'SentinelMasterUnknownException', 'SentinelUnreachableException',
-        'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException',
-        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
+        'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException', 'SlotUnassignedException',
+        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TopologyUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
         'UnexpectedReplyException', 'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException',
         'WrongCredentialsException', 'WrongTypeException',
     ];
@@ -80,7 +80,10 @@ final class ArfaConformanceTest extends TestCase
      * transports: the socket a stream transport owns, and the script and the
      * bytes written of a recorded one (ADR-003), and the connection: its
      * state, transport, parser, owner process and server, and the bytes of
-     * the exchange in progress (ADR-008).
+     * the exchange in progress (ADR-008), and the routers: the primary and
+     * the Sentinels the Sentinel router found, and the slot map of the
+     * cluster router, its connection to each node, when it read the map and
+     * the redirects of the attempt in progress (ADR-010, ADR-011).
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
@@ -89,6 +92,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Connection\Connection::$opens',
         'KaririCode\Redis\Core\Connection\Connection::$owner',
         'KaririCode\Redis\Core\Connection\Connection::$parser',
+        'KaririCode\Redis\Core\Connection\Connection::$pending',
         'KaririCode\Redis\Core\Connection\Connection::$received',
         'KaririCode\Redis\Core\Connection\Connection::$reusable',
         'KaririCode\Redis\Core\Connection\Connection::$role',
@@ -112,6 +116,12 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Protocol\Parser::$lineEnd',
         'KaririCode\Redis\Core\Protocol\Parser::$offset',
         'KaririCode\Redis\Core\Protocol\Parser::$stack',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$connections',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$endpoints',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$map',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$moved',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$readAt',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$stale',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$sentinels',
     ];
@@ -225,7 +235,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(37, $values);
+        self::assertSame(38, $values);
     }
 
     /**
@@ -906,6 +916,7 @@ final class ArfaConformanceTest extends TestCase
         return match ($name) {
             'int' => 1,
             'string' => 'GET',
+            'array' => [1, 2],
             Diagnostics::class => new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Read, execution: Execution::Unknown),
             default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
         };

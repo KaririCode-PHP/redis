@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Tests\Unit\Configuration;
 
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Configuration\Dsn;
 use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Enum\Protocol;
@@ -105,6 +106,19 @@ final class DsnTest extends TestCase
         self::assertSame('s1:26379/cache', self::serviceOf($plain)->label());
     }
 
+    #[Test]
+    public function readsTheSeedsOfAClusterDsn(): void
+    {
+        $dsn = Dsn::parse('rediss+cluster://app:' . rawurlencode(self::SECRET) . '@10.0.0.1:7000,cache-2.internal,[::1]:7002?read_timeout=500');
+        $seeds = $dsn->endpoint;
+
+        self::assertInstanceOf(ClusterSeeds::class, $seeds);
+        self::assertSame(['10.0.0.1:7000', 'cache-2.internal:6379', '[::1]:7002'], array_map(static fn(Endpoint $seed): string => $seed->label(), $seeds->seeds));
+        self::assertSame(['app', self::SECRET], [$dsn->credentials?->username, $dsn->credentials?->secret]);
+        self::assertSame([0, true, ['read_timeout' => '500']], [$dsn->database, $dsn->tls, $dsn->parameters]);
+        self::assertFalse(Dsn::parse('redis+cluster://h')->tls);
+    }
+
     /** The Sentinels' credentials come from their own parameters, which the parameters then leave out. */
     #[Test]
     public function takesTheSentinelsCredentialsFromTheirParameters(): void
@@ -134,7 +148,11 @@ final class DsnTest extends TestCase
         yield 'a fragment' => ['redis://h#x', RedisCode::DsnMalformed];
         yield 'upper-case scheme' => ['REDIS://h', RedisCode::DsnSchemeUnsupported];
         yield 'another scheme' => ['http://h', RedisCode::DsnSchemeUnsupported];
-        yield 'cluster, later' => ['redis+cluster://a,b', RedisCode::DsnSchemeUnsupported];
+        yield 'a cluster DSN with a path' => ['redis+cluster://a,b/0', RedisCode::DsnMalformed];
+        yield 'a cluster DSN with an empty seed' => ['redis+cluster://a,,b', RedisCode::DsnMalformed];
+        yield 'db on a cluster DSN' => ['redis+cluster://a?db=1', RedisCode::DsnMalformed];
+        yield 'a seed port out of range' => ['redis+cluster://a:70000', RedisCode::OptionInvalid];
+        yield 'Sentinel credentials on a cluster' => ['redis+cluster://a?sentinel_username=w', RedisCode::DsnMalformed];
         yield 'a Sentinel DSN without a service' => ['redis+sentinel://s1,s2', RedisCode::DsnMalformed];
         yield 'a Sentinel DSN with an empty service' => ['redis+sentinel://s1//1', RedisCode::DsnMalformed];
         yield 'a Sentinel DSN with an empty Sentinel' => ['redis+sentinel://s1,,s2/cache', RedisCode::DsnMalformed];
@@ -181,7 +199,7 @@ final class DsnTest extends TestCase
             self::refusal('redis://h?zone=1'),
         );
         self::assertSame(
-            '[RD_4601] A DSN scheme is "redis", "rediss", "redis+sentinel", "rediss+sentinel" or "unix"; the cluster forms arrive with their milestone (SPEC-001 §18).',
+            '[RD_4601] A DSN scheme is "redis", "rediss", "redis+sentinel", "rediss+sentinel", "redis+cluster", "rediss+cluster" or "unix".',
             self::refusal('mongodb://h'),
         );
 

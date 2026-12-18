@@ -58,6 +58,11 @@ final class MalformedDsnException extends ConfigurationFailure implements RedisE
         return new self('A Sentinel DSN names its Sentinels, separated by commas, then the service and an optional database number as its path.');
     }
 
+    public static function clusterAddress(): self
+    {
+        return new self('A cluster DSN names its seeds, separated by commas, and no path: a cluster serves database 0.');
+    }
+
     public static function sentinelCredentialsOutsideSentinel(): self
     {
         return new self('The "sentinel_username" and "sentinel_password" parameters belong to a Sentinel DSN.');
