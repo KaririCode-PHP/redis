@@ -17,24 +17,50 @@ use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\ClosedByPeerException;
+use KaririCode\Redis\Exception\ClusterDownException;
+use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
+use KaririCode\Redis\Exception\CommandRejectedException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\ConnectTimedOutException;
+use KaririCode\Redis\Exception\CrossSlotException;
+use KaririCode\Redis\Exception\GroupExistsException;
+use KaririCode\Redis\Exception\GroupNotFoundException;
 use KaririCode\Redis\Exception\HostUnresolvedException;
 use KaririCode\Redis\Exception\IllegalConnectionStateException;
+use KaririCode\Redis\Exception\KeyExistsException;
 use KaririCode\Redis\Exception\MalformedFrameException;
+use KaririCode\Redis\Exception\MasterDownException;
+use KaririCode\Redis\Exception\MaxClientsReachedException;
+use KaririCode\Redis\Exception\NoPermissionException;
+use KaririCode\Redis\Exception\NotAuthenticatedException;
+use KaririCode\Redis\Exception\NotEnoughReplicasException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
+use KaririCode\Redis\Exception\PersistenceFailedException;
+use KaririCode\Redis\Exception\ProtectedModeException;
+use KaririCode\Redis\Exception\ProtocolUnsupportedException;
+use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ReadTimedOutException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\ScriptBusyException;
+use KaririCode\Redis\Exception\ScriptNotFoundException;
+use KaririCode\Redis\Exception\ServerErrorException;
+use KaririCode\Redis\Exception\ServerLoadingException;
+use KaririCode\Redis\Exception\ServerOutOfMemoryException;
 use KaririCode\Redis\Exception\TlsHandshakeFailedException;
+use KaririCode\Redis\Exception\TransactionDiscardedException;
+use KaririCode\Redis\Exception\TryAgainException;
 use KaririCode\Redis\Exception\WriteTimedOutException;
+use KaririCode\Redis\Exception\WrongCredentialsException;
+use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\Frame;
 use KaririCode\Redis\ValueObject\IoFailure;
+use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Reply\Push;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -366,6 +392,66 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    public function returnsTheValueOfAReplyThatIsNoError(): void
+    {
+        $connection = self::connection(new RecordedTransport(incoming: ["*2\r\n-ERR inside\r\n:1\r\n"]));
+        $command = Command::of('EXEC');
+
+        $value = $connection->valueOf($command, $connection->exchange([$command], Deadline::in(5_000))[0]);
+
+        self::assertIsArray($value);
+        self::assertInstanceOf(ErrorReply::class, $value[0], 'an error inside an aggregate stays a value');
+        self::assertSame(1, $value[1]);
+    }
+
+    /** @return iterable<string, array{string, class-string<RedisException>}> */
+    public static function errorReplies(): iterable
+    {
+        yield 'ServerError' => ['WHATEVER something new', ServerErrorException::class];
+        yield 'CommandRejected' => ['ERR unknown command \'X\', with args beginning with: \'secret\'', CommandRejectedException::class];
+        yield 'WrongType' => ['WRONGTYPE Operation against a key holding the wrong kind of value', WrongTypeException::class];
+        yield 'NotAuthenticated' => ['NOAUTH Authentication required.', NotAuthenticatedException::class];
+        yield 'WrongCredentials' => ['WRONGPASS invalid username-password pair or user is disabled.', WrongCredentialsException::class];
+        yield 'PermissionDenied' => ['NOPERM User default has no permissions to run the \'get\' command', NoPermissionException::class];
+        yield 'OutOfMemory' => ['OOM command not allowed when used memory > \'maxmemory\'.', ServerOutOfMemoryException::class];
+        yield 'MaxClientsReached' => ['ERR max number of clients reached', MaxClientsReachedException::class];
+        yield 'ServerLoading' => ['LOADING Redis is loading the dataset in memory', ServerLoadingException::class];
+        yield 'ScriptBusy' => ['BUSY Redis is busy running a script.', ScriptBusyException::class];
+        yield 'ReadOnlyReplica' => ['READONLY You can\'t write against a read only replica.', ReadOnlyReplicaException::class];
+        yield 'MasterDown' => ['MASTERDOWN Link with MASTER is down and replica-serve-stale-data is set to no.', MasterDownException::class];
+        yield 'ClusterDown' => ['CLUSTERDOWN The cluster is down', ClusterDownException::class];
+        yield 'TryAgain' => ['TRYAGAIN Multiple keys request during rehashing of slot', TryAgainException::class];
+        yield 'CrossSlot' => ['CROSSSLOT Keys in request don\'t hash to the same slot', CrossSlotException::class];
+        yield 'PersistenceFailed' => ['MISCONF Redis is configured to save RDB snapshots, but it is currently not able to persist on disk.', PersistenceFailedException::class];
+        yield 'NotEnoughReplicas' => ['NOREPLICAS Not enough good replicas to write.', NotEnoughReplicasException::class];
+        yield 'ScriptNotFound' => ['NOSCRIPT No matching script. Please use EVAL.', ScriptNotFoundException::class];
+        yield 'TransactionDiscarded' => ['EXECABORT Transaction discarded because of previous errors.', TransactionDiscardedException::class];
+        yield 'GroupExists' => ['BUSYGROUP Consumer Group name already exists', GroupExistsException::class];
+        yield 'GroupNotFound' => ['NOGROUP No such key \'mystream\' or consumer group \'mygroup\'', GroupNotFoundException::class];
+        yield 'KeyExists' => ['BUSYKEY Target key name already exists.', KeyExistsException::class];
+        yield 'ProtocolUnsupported' => ['NOPROTO unsupported protocol version', ProtocolUnsupportedException::class];
+        yield 'ProtectedMode' => ['DENIED Redis is running in protected mode because protected mode is enabled', ProtectedModeException::class];
+        yield 'ClusterRedirectUnexpected' => ['MOVED 3999 127.0.0.1:6381', ClusterRedirectUnexpectedException::class];
+    }
+
+    /** @param class-string<RedisException> $class */
+    #[Test]
+    #[DataProvider('errorReplies')]
+    public function throwsTheExceptionOfTheCodeOfAWholeErrorReply(string $error, string $class): void
+    {
+        $command = Command::of('GET', 'k');
+        $connection = self::connection(new RecordedTransport(incoming: ['-' . $error . "\r\n"]));
+        $reply = $connection->exchange([$command], Deadline::in(5_000))[0];
+
+        $failure = self::failure(static fn() => $connection->valueOf($command, $reply), $class);
+
+        self::assertDiagnostics($failure, Phase::Read, Execution::Rejected, 'GET', null);
+        self::assertSame(ErrorReply::parse($error)->withoutArguments(), self::diagnostics($failure)->serverError);
+        self::assertStringNotContainsString('secret', self::diagnostics($failure)->serverError);
+        self::assertSame(ConnectionState::Ready, $connection->state(), 'an error reply leaves the connection in step');
+    }
+
+    #[Test]
     public function refusesToOpenWhatIsAlreadyOpen(): void
     {
         $connection = self::connection(new RecordedTransport());
@@ -410,7 +496,7 @@ final class ConnectionTest extends TestCase
         self::fail('the exchange did not fail with ' . $class);
     }
 
-    private static function assertDiagnostics(\Throwable $failure, Phase $phase, Execution $execution, string $command, int $limitMs): void
+    private static function assertDiagnostics(\Throwable $failure, Phase $phase, Execution $execution, string $command, ?int $limitMs): void
     {
         $diagnostics = self::diagnostics($failure);
         self::assertSame('127.0.0.1:6379', $diagnostics->node);

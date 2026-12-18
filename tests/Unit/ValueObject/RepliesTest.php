@@ -4,12 +4,14 @@ declare(strict_types=1);
 
 namespace KaririCode\Redis\Tests\Unit\ValueObject;
 
+use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\ValueObject\Reply\BigNumber;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\Push;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -119,6 +121,57 @@ final class RepliesTest extends TestCase
         self::assertSame($text, $error->message);
         self::assertTrue($error->is($prefix));
         self::assertFalse($error->is(strtolower($prefix) . 'X'));
+    }
+
+    /** @return iterable<string, array{string, RedisCode}> */
+    public static function errors(): iterable
+    {
+        $prefixes = [
+            'WRONGTYPE' => RedisCode::WrongType, 'NOAUTH' => RedisCode::NotAuthenticated, 'WRONGPASS' => RedisCode::WrongCredentials,
+            'NOPERM' => RedisCode::PermissionDenied, 'OOM' => RedisCode::OutOfMemory, 'LOADING' => RedisCode::ServerLoading,
+            'BUSY' => RedisCode::ScriptBusy, 'READONLY' => RedisCode::ReadOnlyReplica, 'MASTERDOWN' => RedisCode::MasterDown,
+            'CLUSTERDOWN' => RedisCode::ClusterDown, 'TRYAGAIN' => RedisCode::TryAgain, 'CROSSSLOT' => RedisCode::CrossSlot,
+            'MISCONF' => RedisCode::PersistenceFailed, 'NOREPLICAS' => RedisCode::NotEnoughReplicas, 'NOSCRIPT' => RedisCode::ScriptNotFound,
+            'EXECABORT' => RedisCode::TransactionDiscarded, 'BUSYGROUP' => RedisCode::GroupExists, 'NOGROUP' => RedisCode::GroupNotFound,
+            'BUSYKEY' => RedisCode::KeyExists, 'NOPROTO' => RedisCode::ProtocolUnsupported, 'DENIED' => RedisCode::ProtectedMode,
+            'MOVED' => RedisCode::ClusterRedirectUnexpected, 'ASK' => RedisCode::ClusterRedirectUnexpected,
+        ];
+        foreach ($prefixes as $prefix => $code) {
+            yield $prefix => [$prefix . ' the server explains', $code];
+        }
+
+        yield 'an unknown prefix' => ['WHATEVER something new', RedisCode::ServerError];
+        yield 'a prefix in lower case' => ['wrongtype not the convention', RedisCode::ServerError];
+        yield 'ERR unknown command' => ["ERR unknown command 'X', with args beginning with: ", RedisCode::CommandRejected];
+        yield 'ERR unknown subcommand' => ["ERR unknown subcommand 'X'. Try CLIENT HELP.", RedisCode::CommandRejected];
+        yield 'ERR arity' => ["ERR wrong number of arguments for 'get' command", RedisCode::CommandRejected];
+        yield 'ERR syntax' => ['ERR syntax error', RedisCode::CommandRejected];
+        yield 'ERR not an integer' => ['ERR value is not an integer or out of range', RedisCode::CommandRejected];
+        yield 'ERR database' => ['ERR DB index is out of range', RedisCode::CommandRejected];
+        yield 'ERR SELECT in a cluster' => ['ERR SELECT is not allowed in cluster mode', RedisCode::CommandRejected];
+        yield 'ERR max clients' => ['ERR max number of clients reached', RedisCode::MaxClientsReached];
+        yield 'ERR invalid password' => ['ERR invalid password', RedisCode::WrongCredentials];
+        yield 'ERR no password set' => ['ERR Client sent AUTH, but no password is set', RedisCode::WrongCredentials];
+        yield 'ERR AUTH without a password configured' => ['ERR AUTH <password> called without any password configured for the default user.', RedisCode::WrongCredentials];
+        yield 'ERR anything else' => ['ERR Error running script, something failed', RedisCode::ServerError];
+    }
+
+    #[Test]
+    #[DataProvider('errors')]
+    public function mapsEachErrorToItsCode(string $text, RedisCode $code): void
+    {
+        self::assertSame($code, ErrorReply::parse($text)->code());
+    }
+
+    #[Test]
+    #[TestWith(["ERR unknown command 'FLUSHALLL', with args beginning with: 'secret' ", 'ERR unknown command …'])]
+    #[TestWith(['ERR unknown subcommand "x". Try CLIENT HELP.', 'ERR unknown subcommand …'])]
+    #[TestWith(['WRONGTYPE Operation against a key holding the wrong kind of value', 'WRONGTYPE Operation against a key holding the wrong kind of value'])]
+    #[TestWith(["'", ' …'])]
+    #[TestWith(['', ''])]
+    public function cutsWhatTheServerRepeatsOfTheCommand(string $text, string $cut): void
+    {
+        self::assertSame($cut, ErrorReply::parse($text)->withoutArguments());
     }
 
     #[Test]

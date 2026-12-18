@@ -16,22 +16,50 @@ use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\ClosedByPeerException;
+use KaririCode\Redis\Exception\ClusterDownException;
+use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
+use KaririCode\Redis\Exception\CommandRejectedException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\ConnectTimedOutException;
+use KaririCode\Redis\Exception\CrossSlotException;
+use KaririCode\Redis\Exception\GroupExistsException;
+use KaririCode\Redis\Exception\GroupNotFoundException;
 use KaririCode\Redis\Exception\HostUnresolvedException;
 use KaririCode\Redis\Exception\IllegalConnectionStateException;
+use KaririCode\Redis\Exception\KeyExistsException;
 use KaririCode\Redis\Exception\MalformedFrameException;
+use KaririCode\Redis\Exception\MasterDownException;
+use KaririCode\Redis\Exception\MaxClientsReachedException;
+use KaririCode\Redis\Exception\NoPermissionException;
+use KaririCode\Redis\Exception\NotAuthenticatedException;
+use KaririCode\Redis\Exception\NotEnoughReplicasException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
+use KaririCode\Redis\Exception\PersistenceFailedException;
+use KaririCode\Redis\Exception\ProtectedModeException;
+use KaririCode\Redis\Exception\ProtocolUnsupportedException;
+use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ReadTimedOutException;
+use KaririCode\Redis\Exception\RedisCode;
+use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\ScriptBusyException;
+use KaririCode\Redis\Exception\ScriptNotFoundException;
+use KaririCode\Redis\Exception\ServerErrorException;
+use KaririCode\Redis\Exception\ServerLoadingException;
+use KaririCode\Redis\Exception\ServerOutOfMemoryException;
 use KaririCode\Redis\Exception\TlsHandshakeFailedException;
+use KaririCode\Redis\Exception\TransactionDiscardedException;
+use KaririCode\Redis\Exception\TryAgainException;
 use KaririCode\Redis\Exception\WriteTimedOutException;
+use KaririCode\Redis\Exception\WrongCredentialsException;
+use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Frame;
 use KaririCode\Redis\ValueObject\IoFailure;
+use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 
 /**
  * One connection to one node (SPEC-001 §6, ADR-008): it opens a socket
@@ -205,6 +233,60 @@ final class Connection
 
             throw $broken;
         }
+    }
+
+    /**
+     * The value of a reply to $command, or the exception of its code when
+     * the whole reply is an error (SPEC-001 §9.2); an error inside an
+     * aggregate stays a value at its position (ADR-004). The exception
+     * carries the server's words with any repeated argument cut.
+     *
+     * @throws RedisException the exception of the error's code
+     */
+    public function valueOf(Command $command, Frame $reply): mixed
+    {
+        $error = $reply->value;
+        if (!$error instanceof ErrorReply) {
+            return $error;
+        }
+
+        $diagnostics = new Diagnostics(
+            node: $this->config->endpoint->label(),
+            phase: $this->lifecycle->state === ConnectionState::Handshaking ? Phase::Handshake : Phase::Read,
+            execution: Execution::Rejected,
+            command: $this->name($command),
+            bytesWritten: $this->written,
+            bytesRead: $this->received,
+            serverError: $error->withoutArguments(),
+        );
+
+        throw match ($error->code()) {
+            RedisCode::CommandRejected => CommandRejectedException::byServer($diagnostics),
+            RedisCode::WrongType => WrongTypeException::byServer($diagnostics),
+            RedisCode::NotAuthenticated => NotAuthenticatedException::byServer($diagnostics),
+            RedisCode::WrongCredentials => WrongCredentialsException::byServer($diagnostics),
+            RedisCode::PermissionDenied => NoPermissionException::byServer($diagnostics),
+            RedisCode::OutOfMemory => ServerOutOfMemoryException::byServer($diagnostics),
+            RedisCode::MaxClientsReached => MaxClientsReachedException::byServer($diagnostics),
+            RedisCode::ServerLoading => ServerLoadingException::byServer($diagnostics),
+            RedisCode::ScriptBusy => ScriptBusyException::byServer($diagnostics),
+            RedisCode::ReadOnlyReplica => ReadOnlyReplicaException::byServer($diagnostics),
+            RedisCode::MasterDown => MasterDownException::byServer($diagnostics),
+            RedisCode::ClusterDown => ClusterDownException::byServer($diagnostics),
+            RedisCode::TryAgain => TryAgainException::byServer($diagnostics),
+            RedisCode::CrossSlot => CrossSlotException::byServer($diagnostics),
+            RedisCode::PersistenceFailed => PersistenceFailedException::byServer($diagnostics),
+            RedisCode::NotEnoughReplicas => NotEnoughReplicasException::byServer($diagnostics),
+            RedisCode::ScriptNotFound => ScriptNotFoundException::byServer($diagnostics),
+            RedisCode::TransactionDiscarded => TransactionDiscardedException::byServer($diagnostics),
+            RedisCode::GroupExists => GroupExistsException::byServer($diagnostics),
+            RedisCode::GroupNotFound => GroupNotFoundException::byServer($diagnostics),
+            RedisCode::KeyExists => KeyExistsException::byServer($diagnostics),
+            RedisCode::ProtocolUnsupported => ProtocolUnsupportedException::byServer($diagnostics),
+            RedisCode::ProtectedMode => ProtectedModeException::byServer($diagnostics),
+            RedisCode::ClusterRedirectUnexpected => ClusterRedirectUnexpectedException::byServer($diagnostics),
+            default => ServerErrorException::byServer($diagnostics),
+        };
     }
 
     /** Closes the socket; the next exchange opens a new one. */

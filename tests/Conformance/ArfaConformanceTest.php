@@ -54,11 +54,18 @@ final class ArfaConformanceTest extends TestCase
 
     /** The concrete exceptions of the package, each built by named constructors only. */
     private const array EXCEPTIONS = [
-        'ArgumentRefusedException', 'ClosedByPeerException', 'ConflictingOptionsException', 'ConnectTimedOutException',
-        'ConnectionRefusedException', 'ConnectionResetException', 'HostUnresolvedException', 'IllegalConnectionStateException',
-        'InvalidCommandNameException', 'InvalidOptionException', 'InvalidPrefixException', 'MalformedDsnException', 'MalformedFrameException',
-        'OperationDeadlineExceededException', 'ReadTimedOutException', 'ReplyLimitExceededException', 'TlsHandshakeFailedException',
-        'TlsUnavailableException', 'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException',
+        'ArgumentRefusedException', 'ClosedByPeerException', 'ClusterDownException', 'ClusterRedirectUnexpectedException',
+        'CommandRejectedException', 'ConflictingOptionsException', 'ConnectTimedOutException', 'ConnectionRefusedException',
+        'ConnectionResetException', 'CrossSlotException', 'GroupExistsException', 'GroupNotFoundException', 'HostUnresolvedException',
+        'IllegalConnectionStateException', 'InvalidCommandNameException', 'InvalidOptionException', 'InvalidPrefixException',
+        'KeyExistsException', 'MalformedDsnException', 'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException',
+        'NoPermissionException', 'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
+        'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
+        'ReadTimedOutException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'ScriptBusyException',
+        'ScriptNotFoundException', 'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException',
+        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
+        'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException', 'WrongCredentialsException',
+        'WrongTypeException',
     ];
 
     /**

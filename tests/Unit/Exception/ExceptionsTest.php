@@ -16,27 +16,53 @@ use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\ClosedByPeerException;
+use KaririCode\Redis\Exception\ClusterDownException;
+use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
+use KaririCode\Redis\Exception\CommandRejectedException;
 use KaririCode\Redis\Exception\ConflictingOptionsException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\ConnectTimedOutException;
+use KaririCode\Redis\Exception\CrossSlotException;
+use KaririCode\Redis\Exception\GroupExistsException;
+use KaririCode\Redis\Exception\GroupNotFoundException;
 use KaririCode\Redis\Exception\HostUnresolvedException;
 use KaririCode\Redis\Exception\IllegalConnectionStateException;
 use KaririCode\Redis\Exception\InvalidCommandNameException;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\InvalidPrefixException;
+use KaririCode\Redis\Exception\KeyExistsException;
 use KaririCode\Redis\Exception\MalformedDsnException;
 use KaririCode\Redis\Exception\MalformedFrameException;
+use KaririCode\Redis\Exception\MasterDownException;
+use KaririCode\Redis\Exception\MaxClientsReachedException;
+use KaririCode\Redis\Exception\NoPermissionException;
+use KaririCode\Redis\Exception\NotAuthenticatedException;
+use KaririCode\Redis\Exception\NotEnoughReplicasException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
+use KaririCode\Redis\Exception\PersistenceFailedException;
+use KaririCode\Redis\Exception\ProtectedModeException;
+use KaririCode\Redis\Exception\ProtocolUnsupportedException;
+use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ReadTimedOutException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\Resp3UnavailableException;
+use KaririCode\Redis\Exception\ScriptBusyException;
+use KaririCode\Redis\Exception\ScriptNotFoundException;
+use KaririCode\Redis\Exception\ServerErrorException;
+use KaririCode\Redis\Exception\ServerLoadingException;
+use KaririCode\Redis\Exception\ServerOutOfMemoryException;
 use KaririCode\Redis\Exception\TlsHandshakeFailedException;
 use KaririCode\Redis\Exception\TlsUnavailableException;
+use KaririCode\Redis\Exception\TransactionDiscardedException;
+use KaririCode\Redis\Exception\TryAgainException;
 use KaririCode\Redis\Exception\UnknownParameterException;
 use KaririCode\Redis\Exception\UnsupportedSchemeException;
 use KaririCode\Redis\Exception\WriteTimedOutException;
+use KaririCode\Redis\Exception\WrongCredentialsException;
+use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -73,6 +99,32 @@ use Throwable;
 #[CoversClass(ReadTimedOutException::class)]
 #[CoversClass(TlsHandshakeFailedException::class)]
 #[CoversClass(WriteTimedOutException::class)]
+#[CoversClass(ServerErrorException::class)]
+#[CoversClass(CommandRejectedException::class)]
+#[CoversClass(WrongTypeException::class)]
+#[CoversClass(NotAuthenticatedException::class)]
+#[CoversClass(WrongCredentialsException::class)]
+#[CoversClass(NoPermissionException::class)]
+#[CoversClass(ServerOutOfMemoryException::class)]
+#[CoversClass(MaxClientsReachedException::class)]
+#[CoversClass(ServerLoadingException::class)]
+#[CoversClass(ScriptBusyException::class)]
+#[CoversClass(ReadOnlyReplicaException::class)]
+#[CoversClass(MasterDownException::class)]
+#[CoversClass(ClusterDownException::class)]
+#[CoversClass(TryAgainException::class)]
+#[CoversClass(CrossSlotException::class)]
+#[CoversClass(PersistenceFailedException::class)]
+#[CoversClass(NotEnoughReplicasException::class)]
+#[CoversClass(ScriptNotFoundException::class)]
+#[CoversClass(TransactionDiscardedException::class)]
+#[CoversClass(GroupExistsException::class)]
+#[CoversClass(GroupNotFoundException::class)]
+#[CoversClass(KeyExistsException::class)]
+#[CoversClass(ProtocolUnsupportedException::class)]
+#[CoversClass(ProtectedModeException::class)]
+#[CoversClass(Resp3UnavailableException::class)]
+#[CoversClass(ClusterRedirectUnexpectedException::class)]
 #[CoversClass(RedisCode::class)]
 #[CoversClass(ParserLimits::class)]
 #[CoversClass(ServerFamily::class)]
@@ -189,6 +241,38 @@ final class ExceptionsTest extends TestCase
         foreach ($exchange as $name => [$build, $code, $family, $text]) {
             yield 'exchange: ' . $name => [$build, $code, $family, '[RD_' . $code->value . '] ' . $text];
         }
+
+        $server = [
+            'ServerError' => [static fn(): Throwable => ServerErrorException::byServer($diagnostics), RedisCode::ServerError, RuntimeFailure::class, 'The server answered with an error that SPEC-001 §9.2 does not map; its words are in the diagnostics.'],
+            'CommandRejected' => [static fn(): Throwable => CommandRejectedException::byServer($diagnostics), RedisCode::CommandRejected, ConfigurationFailure::class, 'The server would not run the command as written: unknown, with the wrong number of arguments, a syntax error, or a value out of its range.'],
+            'WrongType' => [static fn(): Throwable => WrongTypeException::byServer($diagnostics), RedisCode::WrongType, ConfigurationFailure::class, 'The key holds a value of another type than the command works on.'],
+            'NotAuthenticated' => [static fn(): Throwable => NotAuthenticatedException::byServer($diagnostics), RedisCode::NotAuthenticated, ConfigurationFailure::class, 'The server requires authentication before this command: configure the credentials.'],
+            'WrongCredentials' => [static fn(): Throwable => WrongCredentialsException::byServer($diagnostics), RedisCode::WrongCredentials, ConfigurationFailure::class, 'The server refused the user name and password, or the user is disabled.'],
+            'PermissionDenied' => [static fn(): Throwable => NoPermissionException::byServer($diagnostics), RedisCode::PermissionDenied, ConfigurationFailure::class, 'The user may not run this command or touch these keys or channels (ACL).'],
+            'OutOfMemory' => [static fn(): Throwable => ServerOutOfMemoryException::byServer($diagnostics), RedisCode::OutOfMemory, RuntimeFailure::class, 'The server is out of memory under its maxmemory policy and refused a write.'],
+            'MaxClientsReached' => [static fn(): Throwable => MaxClientsReachedException::byServer($diagnostics), RedisCode::MaxClientsReached, RuntimeFailure::class, 'The server has as many clients as its maxclients setting allows.'],
+            'ServerLoading' => [static fn(): Throwable => ServerLoadingException::byServer($diagnostics), RedisCode::ServerLoading, RuntimeFailure::class, 'The server is still loading its dataset into memory.'],
+            'ScriptBusy' => [static fn(): Throwable => ScriptBusyException::byServer($diagnostics), RedisCode::ScriptBusy, RuntimeFailure::class, 'The server is busy running a script or a function and answers no other command.'],
+            'ReadOnlyReplica' => [static fn(): Throwable => ReadOnlyReplicaException::byServer($diagnostics), RedisCode::ReadOnlyReplica, RuntimeFailure::class, 'The node is a read-only replica and refused a write.'],
+            'MasterDown' => [static fn(): Throwable => MasterDownException::byServer($diagnostics), RedisCode::MasterDown, RuntimeFailure::class, 'The replica lost its link with the primary and does not serve stale data.'],
+            'ClusterDown' => [static fn(): Throwable => ClusterDownException::byServer($diagnostics), RedisCode::ClusterDown, RuntimeFailure::class, 'The cluster is down: not every hash slot is served.'],
+            'TryAgain' => [static fn(): Throwable => TryAgainException::byServer($diagnostics), RedisCode::TryAgain, RuntimeFailure::class, 'A multi-key command met keys in the middle of a resharding; try again.'],
+            'CrossSlot' => [static fn(): Throwable => CrossSlotException::byServer($diagnostics), RedisCode::CrossSlot, ConfigurationFailure::class, 'The keys of the command hash to different slots, which a cluster does not allow in one command.'],
+            'PersistenceFailed' => [static fn(): Throwable => PersistenceFailedException::byServer($diagnostics), RedisCode::PersistenceFailed, RuntimeFailure::class, 'The server refuses writes because it could not save its snapshot to disk.'],
+            'NotEnoughReplicas' => [static fn(): Throwable => NotEnoughReplicasException::byServer($diagnostics), RedisCode::NotEnoughReplicas, RuntimeFailure::class, 'The server refuses writes: fewer replicas acknowledge than min-replicas-to-write asks.'],
+            'ScriptNotFound' => [static fn(): Throwable => ScriptNotFoundException::byServer($diagnostics), RedisCode::ScriptNotFound, ConfigurationFailure::class, 'The server has no script with this SHA1; run it through Script, which loads it.'],
+            'TransactionDiscarded' => [static fn(): Throwable => TransactionDiscardedException::byServer($diagnostics), RedisCode::TransactionDiscarded, ConfigurationFailure::class, 'The server discarded the transaction because a queued command was refused.'],
+            'GroupExists' => [static fn(): Throwable => GroupExistsException::byServer($diagnostics), RedisCode::GroupExists, ConfigurationFailure::class, 'A consumer group of this name already exists on the stream.'],
+            'GroupNotFound' => [static fn(): Throwable => GroupNotFoundException::byServer($diagnostics), RedisCode::GroupNotFound, ConfigurationFailure::class, 'The stream or its consumer group does not exist.'],
+            'KeyExists' => [static fn(): Throwable => KeyExistsException::byServer($diagnostics), RedisCode::KeyExists, ConfigurationFailure::class, 'The target key already exists and the command does not replace it.'],
+            'ProtocolUnsupported' => [static fn(): Throwable => ProtocolUnsupportedException::byServer($diagnostics), RedisCode::ProtocolUnsupported, ConfigurationFailure::class, 'The server does not speak the protocol version asked for.'],
+            'ProtectedMode' => [static fn(): Throwable => ProtectedModeException::byServer($diagnostics), RedisCode::ProtectedMode, ConfigurationFailure::class, 'The server is in protected mode: it takes connections only from its loopback interface until the default user has a password. Set a password, or open the server to this client\'s network on purpose.'],
+            'Resp3Unavailable' => [static fn(): Throwable => Resp3UnavailableException::byServer($diagnostics), RedisCode::Resp3Unavailable, ConfigurationFailure::class, 'RESP3 is required, and the server cannot switch to it.'],
+            'ClusterRedirectUnexpected' => [static fn(): Throwable => ClusterRedirectUnexpectedException::byServer($diagnostics), RedisCode::ClusterRedirectUnexpected, ConfigurationFailure::class, 'The server redirected the command to another cluster node, and this client is not configured for a cluster.'],
+        ];
+        foreach ($server as $name => [$build, $code, $family, $text]) {
+            yield 'server: ' . $name => [$build, $code, $family, '[RD_' . $code->value . '] ' . $text];
+        }
     }
 
     #[Test]
@@ -205,6 +289,32 @@ final class ExceptionsTest extends TestCase
             ClosedByPeerException::whileReplyDue($diagnostics)->diagnostics,
             ConnectionResetException::whileExchanging($diagnostics)->diagnostics,
             OperationDeadlineExceededException::beforeItEnded($diagnostics)->diagnostics,
+            ServerErrorException::byServer($diagnostics)->diagnostics,
+            CommandRejectedException::byServer($diagnostics)->diagnostics,
+            WrongTypeException::byServer($diagnostics)->diagnostics,
+            NotAuthenticatedException::byServer($diagnostics)->diagnostics,
+            WrongCredentialsException::byServer($diagnostics)->diagnostics,
+            NoPermissionException::byServer($diagnostics)->diagnostics,
+            ServerOutOfMemoryException::byServer($diagnostics)->diagnostics,
+            MaxClientsReachedException::byServer($diagnostics)->diagnostics,
+            ServerLoadingException::byServer($diagnostics)->diagnostics,
+            ScriptBusyException::byServer($diagnostics)->diagnostics,
+            ReadOnlyReplicaException::byServer($diagnostics)->diagnostics,
+            MasterDownException::byServer($diagnostics)->diagnostics,
+            ClusterDownException::byServer($diagnostics)->diagnostics,
+            TryAgainException::byServer($diagnostics)->diagnostics,
+            CrossSlotException::byServer($diagnostics)->diagnostics,
+            PersistenceFailedException::byServer($diagnostics)->diagnostics,
+            NotEnoughReplicasException::byServer($diagnostics)->diagnostics,
+            ScriptNotFoundException::byServer($diagnostics)->diagnostics,
+            TransactionDiscardedException::byServer($diagnostics)->diagnostics,
+            GroupExistsException::byServer($diagnostics)->diagnostics,
+            GroupNotFoundException::byServer($diagnostics)->diagnostics,
+            KeyExistsException::byServer($diagnostics)->diagnostics,
+            ProtocolUnsupportedException::byServer($diagnostics)->diagnostics,
+            ProtectedModeException::byServer($diagnostics)->diagnostics,
+            Resp3UnavailableException::byServer($diagnostics)->diagnostics,
+            ClusterRedirectUnexpectedException::byServer($diagnostics)->diagnostics,
         ];
 
         foreach ($failures as $carried) {

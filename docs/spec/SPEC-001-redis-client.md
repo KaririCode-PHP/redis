@@ -657,10 +657,22 @@ The first word of an error reply selects the code: `WRONGTYPE`, `NOAUTH`,
 `WRONGPASS`, `NOPERM`, `OOM`, `LOADING`, `BUSY`, `READONLY`, `MASTERDOWN`,
 `CLUSTERDOWN`, `TRYAGAIN`, `CROSSSLOT`, `MISCONF`, `NOREPLICAS`, `NOSCRIPT`,
 `EXECABORT`, `BUSYGROUP`, `NOGROUP`, `BUSYKEY`, `NOPROTO`, `DENIED`; `MOVED`
-and `ASK` are handled by routing. For `ERR`, the message selects
-`CommandRejected` (`unknown command`, `wrong number of arguments`, `syntax
-error`, `value is not an integer or out of range`), `MaxClientsReached` or
-`WrongCredentials` (`invalid password`); any other `ERR` is `ServerError`.
+and `ASK` are handled by routing, and on a client not configured for a
+cluster they are RD_4706. For `ERR`, the message selects `CommandRejected`
+(`unknown command`, `unknown subcommand`, `wrong number of arguments`,
+`syntax error`, `value is not an integer or out of range`, and `SELECT`'s
+`DB index is out of range` and `not allowed in cluster mode`),
+`MaxClientsReached`, or `WrongCredentials` (`invalid password`, and `AUTH`
+to a server without a password); any other `ERR`, and any other first word,
+is `ServerError`.
+
+`ErrorReply::code()` is this mapping. `Connection::valueOf()` turns a whole
+reply that is an error into the exception of its code, with the execution
+`Rejected`, and is the one place that does; an error inside an aggregate
+stays an `ErrorReply` at its position. The diagnostics keep the server's
+words cut at their first quotation mark, where the server starts repeating
+the command (`unknown command 'X', with args beginning with: 'Y'`), since an
+argument may be a secret (E-047); a cut ends with an ellipsis.
 
 ### 9.3 Diagnostics
 

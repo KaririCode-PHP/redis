@@ -104,6 +104,12 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     poisoned and the next exchange opens a new socket; after `fork()` the
     inherited socket is left to the parent. Scenarios S01, S02, S03 and
     S08 are delivered.
+  - The mapping of SPEC-001 §9.2: `ErrorReply::code()` reads the code of an
+    error reply, and `Connection::valueOf()` throws the exception of that
+    code for a whole reply that is an error, one final class per code from
+    RD_4660 to RD_4682, with RD_4630 for `DENIED` and RD_4706 for a cluster
+    redirect, each with the server's words cut where they start repeating
+    the command.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it.
