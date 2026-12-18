@@ -92,6 +92,18 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     deadline, and PHP's warnings become the failure's words instead of
     reaching the application's handler. `Core\Connection\RecordedTransport`
     replays scripted traffic for tests (ADR-003).
+  - `Core\Connection\Connection`: a batch of commands written whole and
+    answered in order, every wait bounded by its own budget and the
+    operation's deadline, pushes handed to a listener. Its failures are
+    `ConnectionRefusedException`, `HostUnresolvedException`,
+    `ConnectTimedOutException`, `TlsHandshakeFailedException`,
+    `WriteTimedOutException`, `ReadTimedOutException`,
+    `ClosedByPeerException`, `ConnectionResetException` and
+    `OperationDeadlineExceededException` (RD_4620 to RD_4629), each with
+    the diagnostics of SPEC-001 §9.3. On any doubt the connection is
+    poisoned and the next exchange opens a new socket; after `fork()` the
+    inherited socket is left to the parent. Scenarios S01, S02, S03 and
+    S08 are delivered.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it.

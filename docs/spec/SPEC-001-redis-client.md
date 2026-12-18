@@ -402,7 +402,35 @@ and the budget only it knows.
   bytes or a failure, and an exhausted script times out; opens and a write
   failure after a number of bytes are scripted too.
 
-### 6.5 Health
+### 6.5 Exchanges
+
+`Core\Connection\Connection` writes a batch of commands whole and reads one
+reply for each, opening the socket first when it is closed; RESP3 pushes
+that arrive between replies go to a listener (ADR-018). A failure is the
+exception of its fault and of the step it struck:
+
+| Fault | Connecting | Writing | Reading |
+| --- | --- | --- | --- |
+| `Refused`, `Closed` | RD_4620 | RD_4627 | RD_4626 |
+| `Unresolved` | RD_4621 | RD_4627 | RD_4626 |
+| `TlsFailed` | RD_4623 | RD_4627 | RD_4626 |
+| `Reset` | RD_4620 | RD_4627 | RD_4627 |
+| `TimedOut` | RD_4622 | RD_4624 | RD_4625 |
+| `TimedOut`, the operation's deadline first | RD_4629 | RD_4629 | RD_4629 |
+
+Each carries `Diagnostics`: the command in flight, by name and subcommand;
+the bytes the exchange wrote and read; the time and the limit of the
+deadline that applied; the system's words. A connect failure is `NotSent`;
+a write failure is `NotSent` while no command of the batch was written
+whole, `Unknown` after; a read failure is `Unknown`. After any failure once
+connected, and after a reply that breaks the grammar or a limit (whose
+exception passes through), the connection is poisoned: its socket is closed,
+its unread bytes dropped, and the next exchange opens a new socket. A
+process ID other than the one that opened the socket means `fork()`: the
+socket is dropped without a byte written or read, and a new transport opens
+the next one (ADR-008).
+
+### 6.6 Health
 
 An idle connection (default 30 s since its last reply) is pinged in the same
 round trip as its next command; a failed `PING` replaces the connection
@@ -542,8 +570,9 @@ explicitly.
 
 ## 9. Errors
 
-Every message starts with `[RD_<code>]`. Every exception carries
-`Diagnostics` (§9.3). Families from kariricode/exception, chosen by the
+Every message starts with `[RD_<code>]`. The failures of a connection,
+RD_4620 to RD_4629, carry `Diagnostics` (§9.3); those of the protocol carry
+the offset or the limit, and those of the configuration name the option. Families from kariricode/exception, chosen by the
 answer an edge gives (Specification ADR-001): no code is a fault of the
 application's caller. Runtime when a later call may succeed,
 DeadlineExceeded when a time budget ran out, Configuration when only a

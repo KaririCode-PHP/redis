@@ -16,8 +16,11 @@ use KaririCode\Contract\Exception\Runtime;
 use KaririCode\Contract\Exception\Unauthenticated;
 use KaririCode\Contract\Exception\Validation;
 use KaririCode\Exception\Category;
+use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\ValueObject\Diagnostics;
 use PhpParser\Node;
 use PhpParser\NodeFinder;
 use PhpParser\ParserFactory;
@@ -51,21 +54,31 @@ final class ArfaConformanceTest extends TestCase
 
     /** The concrete exceptions of the package, each built by named constructors only. */
     private const array EXCEPTIONS = [
-        'ArgumentRefusedException', 'ConflictingOptionsException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
-        'InvalidOptionException', 'InvalidPrefixException', 'MalformedDsnException', 'MalformedFrameException', 'ReplyLimitExceededException',
-        'TlsUnavailableException', 'UnknownParameterException', 'UnsupportedSchemeException',
+        'ArgumentRefusedException', 'ClosedByPeerException', 'ConflictingOptionsException', 'ConnectTimedOutException',
+        'ConnectionRefusedException', 'ConnectionResetException', 'HostUnresolvedException', 'IllegalConnectionStateException',
+        'InvalidCommandNameException', 'InvalidOptionException', 'InvalidPrefixException', 'MalformedDsnException', 'MalformedFrameException',
+        'OperationDeadlineExceededException', 'ReadTimedOutException', 'ReplyLimitExceededException', 'TlsHandshakeFailedException',
+        'TlsUnavailableException', 'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException',
     ];
 
     /**
      * Spec 4.6.2 §12: values and services keep no mutable state, except the
      * parser, which holds the unread bytes of the one connection that owns
      * it, its open aggregates (ADR-005, ADR-008), the catalog's memo of
-     * specifications, built deterministically from constants (ADR-006), and
-     * the transports: the socket a stream transport owns, and the script and
-     * the bytes written of a recorded one (ADR-003).
+     * specifications, built deterministically from constants (ADR-006), the
+     * transports: the socket a stream transport owns, and the script and the
+     * bytes written of a recorded one (ADR-003), and the connection: its
+     * state, transport, parser and owner process, and the bytes of the
+     * exchange in progress (ADR-008).
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
+        'KaririCode\Redis\Core\Connection\Connection::$lifecycle',
+        'KaririCode\Redis\Core\Connection\Connection::$owner',
+        'KaririCode\Redis\Core\Connection\Connection::$parser',
+        'KaririCode\Redis\Core\Connection\Connection::$received',
+        'KaririCode\Redis\Core\Connection\Connection::$transport',
+        'KaririCode\Redis\Core\Connection\Connection::$written',
         'KaririCode\Redis\Core\Connection\RecordedTransport::$incoming',
         'KaririCode\Redis\Core\Connection\RecordedTransport::$open',
         'KaririCode\Redis\Core\Connection\RecordedTransport::$opens',
@@ -809,6 +822,7 @@ final class ArfaConformanceTest extends TestCase
         return match ($name) {
             'int' => 1,
             'string' => 'GET',
+            Diagnostics::class => new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Read, execution: Execution::Unknown),
             default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
         };
     }

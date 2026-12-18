@@ -6,25 +6,38 @@ namespace KaririCode\Redis\Tests\Unit\Exception;
 
 use Closure;
 use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
+use KaririCode\Exception\DeadlineExceededException as DeadlineFailure;
 use KaririCode\Exception\RuntimeException as RuntimeFailure;
 use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Enum\ConnectionEvent;
 use KaririCode\Redis\Enum\ConnectionState;
+use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
+use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\ConflictingOptionsException;
+use KaririCode\Redis\Exception\ConnectionRefusedException;
+use KaririCode\Redis\Exception\ConnectionResetException;
+use KaririCode\Redis\Exception\ConnectTimedOutException;
+use KaririCode\Redis\Exception\HostUnresolvedException;
 use KaririCode\Redis\Exception\IllegalConnectionStateException;
 use KaririCode\Redis\Exception\InvalidCommandNameException;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\InvalidPrefixException;
 use KaririCode\Redis\Exception\MalformedDsnException;
 use KaririCode\Redis\Exception\MalformedFrameException;
-use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\OperationDeadlineExceededException;
+use KaririCode\Redis\Exception\ReadTimedOutException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\Exception\ReplyLimitExceededException;
+use KaririCode\Redis\Exception\TlsHandshakeFailedException;
 use KaririCode\Redis\Exception\TlsUnavailableException;
 use KaririCode\Redis\Exception\UnknownParameterException;
 use KaririCode\Redis\Exception\UnsupportedSchemeException;
+use KaririCode\Redis\Exception\WriteTimedOutException;
+use KaririCode\Redis\ValueObject\Diagnostics;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
@@ -51,6 +64,15 @@ use Throwable;
 #[CoversClass(TlsUnavailableException::class)]
 #[CoversClass(InvalidPrefixException::class)]
 #[CoversClass(IllegalConnectionStateException::class)]
+#[CoversClass(ClosedByPeerException::class)]
+#[CoversClass(ConnectTimedOutException::class)]
+#[CoversClass(ConnectionRefusedException::class)]
+#[CoversClass(ConnectionResetException::class)]
+#[CoversClass(HostUnresolvedException::class)]
+#[CoversClass(OperationDeadlineExceededException::class)]
+#[CoversClass(ReadTimedOutException::class)]
+#[CoversClass(TlsHandshakeFailedException::class)]
+#[CoversClass(WriteTimedOutException::class)]
 #[CoversClass(RedisCode::class)]
 #[CoversClass(ParserLimits::class)]
 #[CoversClass(ServerFamily::class)]
@@ -151,6 +173,48 @@ final class ExceptionsTest extends TestCase
         foreach ($configuration as $name => [$build, $code, $text]) {
             yield 'configuration: ' . $name => [$build, $code, ConfigurationFailure::class, '[RD_' . $code->value . '] ' . $text];
         }
+
+        $diagnostics = self::diagnostics();
+        $exchange = [
+            'refused' => [static fn(): Throwable => ConnectionRefusedException::byNode($diagnostics), RedisCode::ConnectionRefused, RuntimeFailure::class, 'The node refused the connection, or no socket exists at its path; nothing was sent.'],
+            'unresolved' => [static fn(): Throwable => HostUnresolvedException::byResolver($diagnostics), RedisCode::HostUnresolved, RuntimeFailure::class, 'The node\'s host name did not resolve to an address; nothing was sent.'],
+            'connect timed out' => [static fn(): Throwable => ConnectTimedOutException::withinBudget($diagnostics), RedisCode::ConnectTimedOut, DeadlineFailure::class, 'The connection was not established within the connect budget; nothing was sent.'],
+            'TLS handshake' => [static fn(): Throwable => TlsHandshakeFailedException::withNode($diagnostics), RedisCode::TlsHandshakeFailed, RuntimeFailure::class, 'The TLS handshake with the node failed: its certificate, its name or the protocol version was refused; nothing was sent.'],
+            'write timed out' => [static fn(): Throwable => WriteTimedOutException::withinBudget($diagnostics), RedisCode::WriteTimedOut, DeadlineFailure::class, 'The node did not take the commands\' bytes within the read budget; the connection is discarded.'],
+            'read timed out' => [static fn(): Throwable => ReadTimedOutException::withinBudget($diagnostics), RedisCode::ReadTimedOut, DeadlineFailure::class, 'No complete reply arrived within the read budget; the connection is discarded.'],
+            'closed by peer' => [static fn(): Throwable => ClosedByPeerException::whileReplyDue($diagnostics), RedisCode::ClosedByPeer, RuntimeFailure::class, 'The node closed the connection while a reply was due; the connection is discarded.'],
+            'reset' => [static fn(): Throwable => ConnectionResetException::whileExchanging($diagnostics), RedisCode::ConnectionReset, RuntimeFailure::class, 'The connection was reset or broken during the exchange; the connection is discarded.'],
+            'operation deadline' => [static fn(): Throwable => OperationDeadlineExceededException::beforeItEnded($diagnostics), RedisCode::OperationDeadlineExceeded, DeadlineFailure::class, 'The operation did not finish within its deadline; the connection is discarded.'],
+        ];
+        foreach ($exchange as $name => [$build, $code, $family, $text]) {
+            yield 'exchange: ' . $name => [$build, $code, $family, '[RD_' . $code->value . '] ' . $text];
+        }
+    }
+
+    #[Test]
+    public function everyFailureOfAnExchangeCarriesItsDiagnostics(): void
+    {
+        $diagnostics = self::diagnostics();
+        $failures = [
+            ConnectionRefusedException::byNode($diagnostics)->diagnostics,
+            HostUnresolvedException::byResolver($diagnostics)->diagnostics,
+            ConnectTimedOutException::withinBudget($diagnostics)->diagnostics,
+            TlsHandshakeFailedException::withNode($diagnostics)->diagnostics,
+            WriteTimedOutException::withinBudget($diagnostics)->diagnostics,
+            ReadTimedOutException::withinBudget($diagnostics)->diagnostics,
+            ClosedByPeerException::whileReplyDue($diagnostics)->diagnostics,
+            ConnectionResetException::whileExchanging($diagnostics)->diagnostics,
+            OperationDeadlineExceededException::beforeItEnded($diagnostics)->diagnostics,
+        ];
+
+        foreach ($failures as $carried) {
+            self::assertSame($diagnostics, $carried);
+        }
+    }
+
+    private static function diagnostics(): Diagnostics
+    {
+        return new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Read, execution: Execution::Unknown, command: 'GET');
     }
 
     /**

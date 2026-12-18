@@ -1,0 +1,131 @@
+<?php
+
+declare(strict_types=1);
+
+namespace KaririCode\Redis\Tests\Integration;
+
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\Timeouts;
+use KaririCode\Redis\Core\Connection\Connection;
+use KaririCode\Redis\Core\Connection\StreamTransport;
+use KaririCode\Redis\Enum\ConnectionState;
+use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Phase;
+use KaririCode\Redis\Enum\ServerFamily;
+use KaririCode\Redis\Exception\ConnectionRefusedException;
+use KaririCode\Redis\Exception\HostUnresolvedException;
+use KaririCode\Redis\Exception\ReadTimedOutException;
+use KaririCode\Redis\Tests\Support\Fork;
+use KaririCode\Redis\Tests\Support\LocalServer;
+use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Deadline;
+use KaririCode\Redis\ValueObject\Endpoint;
+use KaririCode\Redis\ValueObject\Frame;
+use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
+
+/**
+ * The connection over the stream transport, against the real servers and a
+ * local listener (ADR-008, SPEC-001 §6): batches answered in order, the
+ * failures of §15 with their codes and diagnostics, and a socket inherited
+ * across `fork()` left to the process that opened it.
+ */
+#[CoversClass(Connection::class)]
+final class ConnectionTest extends ServerTestCase
+{
+    #[Test]
+    #[TestWith([ServerFamily::Redis])]
+    #[TestWith([ServerFamily::Valkey])]
+    public function answersABatchInOrder(ServerFamily $family): void
+    {
+        $connection = self::connection(self::endpoint($family));
+        $key = 'kariricode:connection:' . bin2hex(random_bytes(6));
+
+        $replies = $connection->exchange([
+            Command::of('SET', $key, "a\r\nb"),
+            Command::of('GET', $key),
+            Command::of('DEL', $key),
+        ], Deadline::in(5_000));
+
+        self::assertSame(['OK', "a\r\nb", 1], array_map(static fn(Frame $reply): mixed => $reply->value, $replies));
+        self::assertSame(ConnectionState::Ready, $connection->state());
+        $connection->close();
+    }
+
+    /** Scenario S01: a node that never answers fails the read at its budget, and the connection is discarded. */
+    #[Test]
+    public function failsAReadThatGetsNoReplyAtItsBudget(): void
+    {
+        $server = LocalServer::listen();
+        $connection = self::connection($server->endpoint, readMs: 150);
+        $start = hrtime(true);
+
+        try {
+            $connection->exchange([Command::of('GET', 'k')], Deadline::in(5_000));
+            self::fail('the read did not time out');
+        } catch (ReadTimedOutException $e) {
+            self::assertSame([Phase::Read, Execution::Unknown, 'GET', 150], [$e->diagnostics->phase, $e->diagnostics->execution, $e->diagnostics->command, $e->diagnostics->limitMs]);
+            self::assertGreaterThanOrEqual(150, $e->diagnostics->elapsedMs);
+            self::assertLessThan(1_000, intdiv(hrtime(true) - $start, 1_000_000));
+        }
+
+        self::assertSame(ConnectionState::Closed, $connection->state());
+        $server->close();
+    }
+
+    /** Scenario S03: a refused connection and a host that does not resolve fail with nothing sent. */
+    #[Test]
+    public function failsARefusedOrUnresolvedConnectWithNothingSent(): void
+    {
+        $refused = self::connection(LocalServer::closedPort());
+        $unresolved = self::connection(Endpoint::tcp('kariricode-redis.invalid'));
+
+        try {
+            $refused->exchange([Command::of('PING')], Deadline::in(5_000));
+            self::fail('the connect was not refused');
+        } catch (ConnectionRefusedException $e) {
+            self::assertSame([Phase::Connect, Execution::NotSent], [$e->diagnostics->phase, $e->diagnostics->execution]);
+            self::assertStringContainsString('Connection refused', $e->diagnostics->systemError);
+        }
+
+        try {
+            $unresolved->exchange([Command::of('PING')], Deadline::in(5_000));
+            self::fail('the host resolved');
+        } catch (HostUnresolvedException $e) {
+            self::assertSame([Phase::Connect, Execution::NotSent], [$e->diagnostics->phase, $e->diagnostics->execution]);
+        }
+    }
+
+    /** Scenario S08: after fork(), the child opens a connection of its own and the parent's keeps working. */
+    #[Test]
+    public function leavesTheSocketToTheProcessThatOpenedIt(): void
+    {
+        Fork::requireExtensions();
+        $connection = self::connection(self::endpoint(ServerFamily::Redis));
+        $id = self::clientId($connection);
+
+        $childs = Fork::run(static fn(): string => (string) self::clientId($connection));
+
+        self::assertMatchesRegularExpression('/\A\d+\z/', $childs, $childs);
+        self::assertNotSame((string) $id, $childs, 'the child spoke on a connection of its own');
+        self::assertSame($id, self::clientId($connection), 'the parent kept its connection');
+        $connection->close();
+    }
+
+    private static function connection(Endpoint $endpoint, int $readMs = 2_000): Connection
+    {
+        return new Connection(
+            new ClientConfig(endpoint: $endpoint, timeouts: new Timeouts(readMs: $readMs)),
+            static fn(): StreamTransport => new StreamTransport(),
+        );
+    }
+
+    private static function clientId(Connection $connection): int
+    {
+        $id = $connection->exchange([Command::of('CLIENT', 'ID')], Deadline::in(5_000))[0]->value;
+        self::assertIsInt($id);
+
+        return $id;
+    }
+}

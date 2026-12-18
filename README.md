@@ -203,10 +203,11 @@ that part is not empty.
 
 ## Limits
 
-- No client yet: the connection, the router and the typed commands are
+- No client yet: the handshake, the router and the typed commands are
   milestones M2 to M7 (SPEC-001 §18). M2 has delivered the configuration,
-  the state machine, the deadlines and the transport so far, so the package
-  cannot run a command yet.
+  the deadlines, the transport and the connection so far: an internal
+  connection exchanges commands, without the handshake, so no credentials,
+  database or RESP3 yet.
 - A name lookup runs in the system resolver, whose own timeouts apply: the
   connect budget counts its time but cannot cut it short.
 - A process created by `fork()` that inherits a TLS connection sends the TLS
