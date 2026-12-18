@@ -69,7 +69,6 @@ final class ClusterRouterTest extends TestCase
         self::assertStringEndsWith(self::bytes('CLUSTER', 'SHARDS'), $seed->written);
         self::assertSame(1, substr_count($seed->written, 'SHARDS'), 'the map is read once');
         self::assertSame('redis', $router->server()?->name);
-        self::assertTrue($router->routesBySlot());
         self::assertTrue($router->canFindAnotherPrimary());
 
         $router->close();

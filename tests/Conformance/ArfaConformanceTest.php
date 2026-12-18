@@ -92,6 +92,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Connection\Connection::$opens',
         'KaririCode\Redis\Core\Connection\Connection::$owner',
         'KaririCode\Redis\Core\Connection\Connection::$parser',
+        'KaririCode\Redis\Core\Connection\Connection::$pending',
         'KaririCode\Redis\Core\Connection\Connection::$received',
         'KaririCode\Redis\Core\Connection\Connection::$reusable',
         'KaririCode\Redis\Core\Connection\Connection::$role',

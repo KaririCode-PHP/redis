@@ -11,7 +11,6 @@ use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\ValueObject\Deadline;
-use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\ServerInfo;
 
 /**
@@ -55,27 +54,13 @@ final readonly class StandaloneRouter implements Router
     }
 
     #[\Override]
-    public function primary(Deadline $operation, Attempt $attempt, ?int $slot = null): Connection
+    public function primary(Deadline $operation, Attempt $attempt): Connection
     {
         return $this->connection;
     }
 
     #[\Override]
     public function failed(ExchangeFailure $failure): void {}
-
-    /** Never: one primary serves every key. */
-    #[\Override]
-    public function routesBySlot(): bool
-    {
-        return false;
-    }
-
-    /** Never: outside a cluster, a redirect is the error RD_4706. */
-    #[\Override]
-    public function redirected(ErrorReply $error, Connection $from, Deadline $operation, Attempt $attempt): ?array
-    {
-        return null;
-    }
 
     #[\Override]
     public function canFindAnotherPrimary(): bool

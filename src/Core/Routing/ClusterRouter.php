@@ -135,10 +135,7 @@ final class ClusterRouter implements Router
     public function primary(Deadline $operation, Attempt $attempt, ?int $slot = null): Connection
     {
         $this->moved = 0;
-        if ($this->stale) {
-            $this->refresh($operation, $attempt);
-        }
-
+        $this->freshen($operation, $attempt);
         if ($slot === null) {
             $primaries = $this->map->primaries();
 
@@ -160,19 +157,16 @@ final class ClusterRouter implements Router
         return $this->connectionTo($range->primary);
     }
 
-    /** Always: every command goes to the primary of its keys' slot. */
-    #[\Override]
-    public function routesBySlot(): bool
-    {
-        return true;
-    }
-
     /**
      * The node a `MOVED` or `ASK` names; for `MOVED`, the slot is that
      * node's from now on, and a fourth one in an attempt reads the map
-     * first, so the command goes to the slot's owner by the new map.
+     * first, so the command goes to the slot's owner by the new map. Null
+     * for an error that is no redirect.
+     *
+     * @return array{Connection, bool}|null the connection, and whether `ASKING` goes first
+     *
+     * @throws RedisException when the map read again fails
      */
-    #[\Override]
     public function redirected(ErrorReply $error, Connection $from, Deadline $operation, Attempt $attempt): ?array
     {
         $sender = $this->endpoints[$from->node()] ?? null;
@@ -194,6 +188,37 @@ final class ClusterRouter implements Router
         $range = $this->map->rangeOf($redirect->slot);
 
         return [$this->connectionTo($range === null ? $redirect->node : $range->primary), false];
+    }
+
+    /**
+     * A connection to every primary, and to every replica too with
+     * $replicas: where a command of the policy `all_shards` or `all_nodes`
+     * goes (SPEC-001 §8.4).
+     *
+     * @return list<Connection>
+     *
+     * @throws TopologyUnavailableException|RedisException when the map must be read and cannot be
+     */
+    public function shards(Deadline $operation, Attempt $attempt, bool $replicas = false): array
+    {
+        $this->freshen($operation, $attempt);
+
+        return array_map($this->connectionTo(...), $replicas ? $this->map->nodes() : $this->map->primaries());
+    }
+
+    /**
+     * The first slot of each primary, in order: a scan of the cluster
+     * walks the primaries in this order (SPEC-001 §8.4).
+     *
+     * @return list<int>
+     *
+     * @throws TopologyUnavailableException|RedisException when the map must be read and cannot be
+     */
+    public function firstSlots(Deadline $operation, Attempt $attempt): array
+    {
+        $this->freshen($operation, $attempt);
+
+        return $this->map->firstSlots();
     }
 
     /** Reads the map again before the next attempt after a signal of §7.4: a reply above, or a failed connection. */
@@ -232,6 +257,19 @@ final class ClusterRouter implements Router
     {
         foreach ($this->connections as $connection) {
             $connection->close();
+        }
+    }
+
+    /**
+     * Reads the map when it must be: before the first call, and after a
+     * signal that it changed.
+     *
+     * @throws TopologyUnavailableException|RedisException
+     */
+    private function freshen(Deadline $operation, Attempt $attempt): void
+    {
+        if ($this->stale) {
+            $this->refresh($operation, $attempt);
         }
     }
 

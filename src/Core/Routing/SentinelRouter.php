@@ -23,7 +23,6 @@ use KaririCode\Redis\Exception\SentinelUnreachableException;
 use KaririCode\Redis\Exception\ServerLoadingException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
-use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\ServerInfo;
@@ -132,7 +131,7 @@ final class SentinelRouter implements Router
      * @throws RedisException a Sentinel's error reply, or a failure to open the node they named
      */
     #[\Override]
-    public function primary(Deadline $operation, Attempt $attempt, ?int $slot = null): Connection
+    public function primary(Deadline $operation, Attempt $attempt): Connection
     {
         $current = $this->primary;
         if ($current !== null && $current->tidy() === ConnectionState::Ready) {
@@ -158,20 +157,6 @@ final class SentinelRouter implements Router
         if (in_array(needle: $failure::class, haystack: self::DEMOTED, strict: true)) {
             $this->primary?->close();
         }
-    }
-
-    /** Never: one primary serves every key. */
-    #[\Override]
-    public function routesBySlot(): bool
-    {
-        return false;
-    }
-
-    /** Never: outside a cluster, a redirect is the error RD_4706. */
-    #[\Override]
-    public function redirected(ErrorReply $error, Connection $from, Deadline $operation, Attempt $attempt): ?array
-    {
-        return null;
     }
 
     /** Always: after a failover the Sentinels name another node (ADR-010). */

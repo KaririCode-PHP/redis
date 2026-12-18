@@ -66,6 +66,11 @@ final class CommandNotAllowedException extends ConfigurationFailure implements R
         return new self(self::quote($command) . ' was not sent: transaction() sends WATCH, MULTI and EXEC itself, around the commands it queues.');
     }
 
+    public static function talksToOneNode(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: in a cluster, it speaks to one node and the client has no rule for which; send it to a node with a standalone client.');
+    }
+
     public static function reachesBeyondThePrefix(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it reaches every key of the database, beyond the key prefix (ADR-015).');

@@ -136,4 +136,20 @@ final readonly class SlotMap
 
         return array_values($primaries);
     }
+
+    /**
+     * The first slot of each primary, in order: what names a primary in
+     * the cursor of a scan across the cluster.
+     *
+     * @return list<int>
+     */
+    public function firstSlots(): array
+    {
+        $firsts = [];
+        foreach ($this->ranges as $range) {
+            $firsts[$range->primary->label()] ??= $range->start;
+        }
+
+        return array_values($firsts);
+    }
 }
