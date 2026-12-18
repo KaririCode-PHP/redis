@@ -205,6 +205,16 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     as missing for each field.
   - `Expiration::$keyExists` is now `$exists`: it also describes a hash
     field.
+  - The list family: `Contract\ListCommands` through
+    `Core\Command\ListMethods`: `lpush`, `rpush`, `lpushX`, `rpushX`,
+    `lpop`, `rpop`, `lpopCount`, `rpopCount`, `llen`, `lrange`, `lindex`,
+    `lset`, `linsert` (`Enum\Placement`; null when the pivot is missing),
+    `lrem` (`Enum\ListEnd` in place of a negative count), `ltrim`, `lpos`,
+    `lposAll`, `lmove` and `blmove` (`Command\ListMove`), `lmpop`,
+    `blmpop`, `blpop` and `brpop` (as `ValueObject\ListPop`).
+    `Command\Block` says how long a blocking method waits: some seconds,
+    added to the call's default deadline, or `Block::forever()`, which runs
+    the call with `Deadline::none()`.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

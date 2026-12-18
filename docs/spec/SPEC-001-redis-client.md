@@ -131,17 +131,17 @@ the milestone of §18 that brings each part is in brackets:
 | Namespace | Holds |
 | --- | --- |
 | `KaririCode\Redis` | `Client` [M2] |
-| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, ...) [M2–M7] |
-| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome` [M2]; `ReadPreference` [M3–M4] |
-| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration` and `HashFields` [M2–M6] |
+| `…\Contract` | key search ports `BeginSearch`, `FindKeys` [M1]; `Transport`, `Router`, `CredentialsProvider`, `Codec`, `PushListener`, `AttributeListener`, typed command interfaces (`StringCommands`, `KeyCommands`, `HashCommands`, `ListCommands`, ...) [M2–M7] |
+| `…\Enum` | `ServerFamily`, `CommandFlag`, `KeyFlag`, `RequestPolicy`, `ResponsePolicy`, `FrameKind`, `ParseSignal` [M1]; `Protocol`, `ConnectionState`, `ConnectionEvent`, `Phase`, `Execution`, `IoFault`, `Idempotent`, `Overwrite`, `Distinct`, `ExpiryOutcome`, `PersistOutcome`, `ListEnd`, `Placement` [M2]; `ReadPreference` [M3–M4] |
+| `…\ValueObject` | `Command`, `Key`, `Frame`, `CommandSpec`, `KeySpec`, the key searches and spans, `KeyPositions`, `Reply\*` [M1]; `Endpoint`, `Credentials`, `Deadline`, `Diagnostics`, `IoFailure`, `ServerInfo`, results such as `Expiration`, `HashFields` and `ListPop` [M2–M6] |
 | `…\Configuration` | `ParserLimits` [M1]; `ClientConfig`, `Dsn`, `Timeouts`, `TlsOptions` [M2], `Profile` [M7] |
 | `…\Core\Protocol` | `Encoder`, `Parser` and its `OpenAggregate` [M1] |
 | `…\Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `NativeKeyExtractor`, `HashSlot`, `Generated\CommandTable` [M1]; `Capability` [M2] |
 | `…\Core\Connection` | `Connection`, `Attempt`, `Handshake`, `Lifecycle`, `ShutdownGuard`, `StreamTransport`, `RecordedTransport` [M2] |
 | `…\Core\Routing` | `StandaloneRouter`, `SentinelRouter`, `ClusterRouter`, `SlotMap`, decisions [M2–M4] |
 | `…\Core\Execution` | `Pipeline`, `Transaction`, `Script`, `DefaultRetryPolicy`, `KeyPrefix` [M2] |
-| `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
-| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, ...) [M2] |
+| `…\Command` | options value objects (`Expiry`, `SetCondition`, `ExpireCondition`, `FieldCondition`, `ListMove`, `Block`, ...) [M2]; the `Generated\*` builders of ADR-026 [after 1.0] |
+| `…\Core\Command` | `ReplyShape`, the reader of each typed method's one shape, and one trait per family of typed methods that `Client` uses (`StringMethods`, `KeyMethods`, `HashMethods`, `ListMethods`, ...) [M2] |
 | `…\Exception` | `RedisCode`, `RedisException`, `ExchangeFailure` (the failures that carry `Diagnostics`), and one final class per failure, whose named constructors state the rule, in the family of whoever must act (§9, ADR-027, kariricode/exception SPEC-001 §4) [M1 and on] |
 | `…\Event` | PSR-14 events (§12) [M7] |
 | `…\Integration` | codec adapters [M2]; `RedisSessionHandler` [M6] |
@@ -568,6 +568,10 @@ reply with one integer code per hash field reads as one result per field
 in the order asked (`ExpiryOutcome`, `PersistOutcome`, `Expiration`); an
 empty reply, which Redis's schema of those commands gives for a missing
 key, reads as missing for each field, and any other count is RD_4652.
+A typed blocking method takes a `Command\Block`: some seconds, which
+`execute()` adds to the call's default deadline as for any blocking
+command, or `Block::forever()`, block time 0, which runs the call with
+`Deadline::none()` (ADR-009).
 
 `execute(Command $command, ?Deadline $deadline = null, Idempotent
 $idempotent = Idempotent::No): mixed` returns the value of the reply

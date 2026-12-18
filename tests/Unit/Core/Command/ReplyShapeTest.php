@@ -42,6 +42,9 @@ final class ReplyShapeTest extends TestCase
         self::assertSame([true, false], [$shape->written($command, 'OK'), $shape->written($command, null)]);
         $shape->ok($command, 'OK');
         self::assertSame(['a', 'b'], $shape->texts($command, [3 => 'a', 9 => 'b']), 'a list');
+        self::assertSame([3, -1], $shape->integers($command, [4 => 3, 9 => -1]), 'a list');
+        self::assertSame([null, 7], [$shape->nullableInteger($command, null), $shape->nullableInteger($command, 7)]);
+        self::assertSame([[], ['a']], [$shape->textsOrNone($command, null), $shape->textsOrNone($command, ['a'])]);
         self::assertSame(['17', ['a']], $shape->page($command, ['17', ['a']]));
         $fields = $shape->fields($command, Map::fromPairs(['7', 'seven', 'name', 'ana']));
         self::assertSame([['7', 'name'], ['seven', 'ana']], [$fields->names(), $fields->values()], 'a RESP3 map');
@@ -70,6 +73,8 @@ final class ReplyShapeTest extends TestCase
         $page = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->page($command, $value);
         $fields = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->fields($command, $value);
         $fieldsPage = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->fieldsPage($command, $value);
+        $integers = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->integers($command, $value);
+        $nullableInteger = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->nullableInteger($command, $value);
         $ok = static function (ReplyShape $shape, Command $command, mixed $value): mixed {
             $shape->ok($command, $value);
 
@@ -103,6 +108,9 @@ final class ReplyShapeTest extends TestCase
         yield 'fields: an integer value in a map' => [$fields, Map::fromPairs(['a', 1])];
         yield 'fields: a string' => [$fields, 'a'];
         yield 'fields page: a name without its value' => [$fieldsPage, ['0', ['a']]];
+        yield 'integers: a string inside' => [$integers, [1, '2']];
+        yield 'integers: an integer' => [$integers, 1];
+        yield 'nullable integer: a string' => [$nullableInteger, '1'];
     }
 
     /** @param \Closure(ReplyShape, Command, mixed): mixed $read */

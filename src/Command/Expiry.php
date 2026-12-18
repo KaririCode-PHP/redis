@@ -8,12 +8,12 @@ use DateTimeInterface;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 
 /**
- * When a key expires, as `SET` and `GETEX` take it (ADR-026): after a
- * number of seconds (`EX`) or milliseconds (`PX`), at a Unix time in
- * seconds (`EXAT`) or milliseconds (`PXAT`), or at an instant, sent in
- * milliseconds. Two forms belong to one command each: `keepTtl()`, the
- * time to live the key already has, to `SET`; `persist()`, none at all, to
- * `GETEX`.
+ * When a key or hash field expires, as `SET`, `GETEX`, `HSETEX` and
+ * `HGETEX` take it (ADR-026): after a number of seconds (`EX`) or
+ * milliseconds (`PX`), at a Unix time in seconds (`EXAT`) or milliseconds
+ * (`PXAT`), or at an instant, sent in milliseconds. Two forms belong to
+ * some commands only: `keepTtl()`, the time to live already there, to
+ * `SET` and `HSETEX`; `persist()`, none at all, to `GETEX` and `HGETEX`.
  *
  * Preconditions: durations and Unix times are positive, as the server
  * requires (RD_4760 otherwise); an instant is after 1970.
@@ -32,7 +32,7 @@ use KaririCode\Redis\Exception\ArgumentRefusedException;
  * ```
  *
  * References: redis.io "SET" (EX, PX, EXAT, PXAT, KEEPTTL), "GETEX"
- * (PERSIST); ADR-026; SPEC-001 §8.1.
+ * (PERSIST), "HSETEX", "HGETEX"; ADR-026; SPEC-001 §8.1.
  *
  * @api
  */

@@ -49,6 +49,11 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
         return new self(self::quote($command) . ' was not sent: a block time of 0 waits without end, which needs Deadline::none() as the deadline of the call (ADR-009).');
     }
 
+    public static function blockNotPositive(): self
+    {
+        return new self('A block time is more than 0 seconds and finite; Block::forever() waits without end.');
+    }
+
     public static function expiryNotPositive(): self
     {
         return new self('An expiry is a positive number of seconds or milliseconds, or a Unix time after 1970.');
@@ -67,6 +72,16 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
     public static function nothingToWrite(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it takes at least one key and value.');
+    }
+
+    public static function noKey(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it takes at least one key.');
+    }
+
+    public static function rankZero(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: a rank is not 0; 1 is the first match and -1 the last.');
     }
 
     public static function noField(string $command): self

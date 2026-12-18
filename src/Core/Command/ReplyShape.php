@@ -13,6 +13,7 @@ use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Expiration;
 use KaririCode\Redis\ValueObject\HashFields;
+use KaririCode\Redis\ValueObject\ListPop;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
 
@@ -215,6 +216,62 @@ final readonly class ReplyShape
             static fn(int $reply): Expiration => Expiration::fromReply($reply),
             $this->perField(command: $command, value: $value, asked: $asked),
         );
+    }
+
+    /**
+     * What a pop from one of several lists took, null when it took none:
+     * the key, then one element (`BLPOP`) or a list of them (`LMPOP`).
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function listPop(Command $command, mixed $value): ?ListPop
+    {
+        if ($value === null) {
+            return null;
+        }
+
+        if (!is_array($value) || count($value) !== 2) {
+            $this->unreadable($command);
+        }
+
+        $elements = is_array($value[1] ?? null) ? $this->texts($command, $value[1]) : [$this->text($command, $value[1] ?? null)];
+
+        return $elements === [] ? $this->unreadable($command) : new ListPop(key: $this->text($command, $value[0] ?? null), elements: $elements);
+    }
+
+    /**
+     * Each element as a string, none for a missing value: a pop with a
+     * count from a missing list.
+     *
+     * @return list<string>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function textsOrNone(Command $command, mixed $value): array
+    {
+        return $value === null ? [] : $this->texts($command, $value);
+    }
+
+    /** @throws UnexpectedReplyException */
+    public function nullableInteger(Command $command, mixed $value): ?int
+    {
+        return $value === null ? null : $this->integer($command, $value);
+    }
+
+    /**
+     * Each element as an integer, in the server's order.
+     *
+     * @return list<int>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function integers(Command $command, mixed $value): array
+    {
+        if (!is_array($value)) {
+            $this->unreadable($command);
+        }
+
+        return array_values(array_map(fn(mixed $element): int => $this->integer($command, $element), $value));
     }
 
     /** @throws UnexpectedReplyException */
