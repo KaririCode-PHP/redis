@@ -193,6 +193,18 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
     `hkeys`, `hvals`, `hincrBy`, `hincrByFloat`, `hstrlen`, `hscan` (a
     generator of field and value, names as strings), `hrandField` and
     `hrandFields` (`Enum\Distinct` in place of a negative count).
+  - Each hash field's own expiry, in the same family: `hexpire`,
+    `hpexpire`, `hexpireAt` and `hpexpireAt` (with `ExpireCondition`, one
+    `Enum\ExpiryOutcome` per field), `httl`, `hpttl`, `hexpireTime` and
+    `hpexpireTime` (one `Expiration` per field), `hpersist` (one
+    `Enum\PersistOutcome` per field), `hgetDel`, `hgetEx` (with `Expiry`)
+    and `hsetEx` (with `Expiry` and `Command\FieldCondition` for `FNX` and
+    `FXX`), on Redis 7.4 and 8.0 and Valkey 9.0 and 9.1 as each states.
+    Every per-field reply gives one result per field in the order asked;
+    an empty one, which Redis's schema documents for a missing key, reads
+    as missing for each field.
+  - `Expiration::$keyExists` is now `$exists`: it also describes a hash
+    field.
 - The integration suite also runs against a TLS port: CI builds Redis with
   TLS and `tools/tls/certificates.sh` writes a throwaway certificate
   authority for it. Each test server keeps its data in a folder of its own, since a

@@ -82,9 +82,9 @@ final class StringMethodsTest extends TestCase
     /** @return iterable<string, array{Closure(Client): mixed, string}> */
     public static function refusals(): iterable
     {
-        yield 'SET with PERSIST' => [static fn(Client $c): mixed => $c->set('k', 'v', Expiry::persist()), '"SET" was not sent: the expiry belongs to another command, KEEPTTL to SET and PERSIST to GETEX.'];
+        yield 'SET with PERSIST' => [static fn(Client $c): mixed => $c->set('k', 'v', Expiry::persist()), '"SET" was not sent: the expiry belongs to other commands: KEEPTTL to SET and HSETEX, PERSIST to GETEX and HGETEX.'];
         yield 'SET ... GET with PERSIST' => [static fn(Client $c): mixed => $c->swap('k', 'v', Expiry::persist()), '"SET" was not sent'];
-        yield 'GETEX with KEEPTTL' => [static fn(Client $c): mixed => $c->getEx('k', Expiry::keepTtl()), '"GETEX" was not sent: the expiry belongs to another command'];
+        yield 'GETEX with KEEPTTL' => [static fn(Client $c): mixed => $c->getEx('k', Expiry::keepTtl()), '"GETEX" was not sent: the expiry belongs to other commands'];
         yield 'SETRANGE before the start' => [static fn(Client $c): mixed => $c->setRange('k', -1, 'x'), '"SETRANGE" was not sent: an offset into a string is 0 or more.'];
         yield 'INCRBYFLOAT by infinity' => [static fn(Client $c): mixed => $c->incrByFloat('k', -INF), '"INCRBYFLOAT" was not sent: a number is infinite, which the server refuses there.'];
         yield 'INCRBYFLOAT by NaN' => [static fn(Client $c): mixed => $c->incrByFloat('k', NAN), '"INCRBYFLOAT" was not sent: one of its arguments is NaN'];

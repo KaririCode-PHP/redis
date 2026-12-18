@@ -159,10 +159,11 @@ $client->set('lock:7', 'w3', Expiry::seconds(30), SetCondition::ifAbsent()); // 
 $client->mget('cart:42', 'cart:43');                                 // ['ana', null]
 $client->incrByFloat('balance:7', 2.5);                              // 2.5
 $client->expire('cart:42', 900, ExpireCondition::ifLater());         // true: 900 s is later
-$client->ttl('cart:43')->keyExists;                                  // false
+$client->ttl('cart:43')->exists;                                  // false
 foreach ($client->scan(match: 'cart:*') as $key) { /* each key, page by page */ }
 $client->hset('user:7', ['name' => 'ana', 7 => 'seven']);            // 2
 $client->hgetAll('user:7')->names();                                 // ['name', '7']: names stay strings
+$client->hexpire('user:7', 60, ['7']);                               // [ExpiryOutcome::Set]: that field alone expires
 
 $client->execute(Command::of('SET', 'cart:42', 'ana', 'EX', 600)); // 'OK'
 $client->execute(Command::of('GET', 'cart:42'));                   // 'ana'
@@ -278,7 +279,11 @@ that part is not empty.
   milestones (SPEC-001 §18). Typed methods cover the string, key and hash
   families so far; `execute()` takes any other command.
 - `EXPIRE`'s conditions (`ExpireCondition`) and `EXPIRETIME` need Redis 7.0
-  or Valkey 7.2; Redis 6.2 refuses them with its own error.
+  or Valkey 7.2; Redis 6.2 refuses them with its own error. A hash field's
+  own expiry needs Redis 7.4 or Valkey 9.0, and `HGETEX` and `HSETEX` Redis
+  8.0 or Valkey 9.0, `HGETDEL` Redis 8.0 or Valkey 9.1. `HSETEX`'s key
+  condition (`NX`, `XX`), which only Valkey takes, goes through
+  `execute()`.
 - A name lookup runs in the system resolver, whose own timeouts apply: the
   connect budget counts its time but cannot cut it short.
 - Two clients of the same configuration in one process share its persistent

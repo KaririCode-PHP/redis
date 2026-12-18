@@ -5,15 +5,24 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Contract;
 
 use Generator;
+use KaririCode\Redis\Command\ExpireCondition;
+use KaririCode\Redis\Command\Expiry;
+use KaririCode\Redis\Command\FieldCondition;
 use KaririCode\Redis\Enum\Distinct;
+use KaririCode\Redis\Enum\ExpiryOutcome;
+use KaririCode\Redis\Enum\PersistOutcome;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\ValueObject\Expiration;
 use KaririCode\Redis\ValueObject\HashFields;
 
 /**
  * The typed commands of hashes (ADR-026): reading, writing, counting and
- * walking a hash's fields. Field names stay strings where a reply holds
- * several (`HashFields`, `hscan()`), since PHP would keep the field `"7"` as
- * the integer key 7 (ADR-004). Each method reads one shape in RESP2 and
+ * walking a hash's fields, and expiring each field on its own (Redis 7.4
+ * and 8.0, Valkey 9.0 and 9.1, as each method states). Field names stay
+ * strings where a reply holds several (`HashFields`, `hscan()`), since PHP
+ * would keep the field `"7"` as the integer key 7 (ADR-004); per-field
+ * replies come back one result per field, in the order asked, without
+ * their integer codes (ADR-014). Each method reads one shape in RESP2 and
  * RESP3 (ADR-015).
  *
  * Preconditions: as each method states; a key prefix applies to the key,
@@ -169,4 +178,130 @@ interface HashCommands
      * @throws RedisException ArgumentRefusedException for a count below 1
      */
     public function hrandFields(string $key, int $count, Distinct $distinct = Distinct::Yes): array;
+
+    /**
+     * `HEXPIRE`: sets each field's expiry, $seconds from now; what it did
+     * to each, in the order asked. 0 or less deletes the fields (Redis 7.4,
+     * Valkey 9.0).
+     *
+     * @param array<array-key, string> $fields the fields' names, in order; the array's keys are not read
+     *
+     * @return list<ExpiryOutcome>
+     *
+     * @throws RedisException ArgumentRefusedException when $fields is empty
+     */
+    public function hexpire(string $key, int $seconds, array $fields, ?ExpireCondition $condition = null): array;
+
+    /**
+     * `HPEXPIRE`: as `hexpire()`, in milliseconds.
+     *
+     * @param array<array-key, string> $fields the fields' names, in order; the array's keys are not read
+     *
+     * @return list<ExpiryOutcome>
+     *
+     * @throws RedisException ArgumentRefusedException when $fields is empty
+     */
+    public function hpexpire(string $key, int $milliseconds, array $fields, ?ExpireCondition $condition = null): array;
+
+    /**
+     * `HEXPIREAT`: as `hexpire()`, until a Unix time in seconds.
+     *
+     * @param array<array-key, string> $fields the fields' names, in order; the array's keys are not read
+     *
+     * @return list<ExpiryOutcome>
+     *
+     * @throws RedisException ArgumentRefusedException when $fields is empty
+     */
+    public function hexpireAt(string $key, int $unixSeconds, array $fields, ?ExpireCondition $condition = null): array;
+
+    /**
+     * `HPEXPIREAT`: as `hexpire()`, until a Unix time in milliseconds.
+     *
+     * @param array<array-key, string> $fields the fields' names, in order; the array's keys are not read
+     *
+     * @return list<ExpiryOutcome>
+     *
+     * @throws RedisException ArgumentRefusedException when $fields is empty
+     */
+    public function hpexpireAt(string $key, int $unixMilliseconds, array $fields, ?ExpireCondition $condition = null): array;
+
+    /**
+     * `HTTL`: the seconds each field has left, in the order asked (Redis
+     * 7.4, Valkey 9.0).
+     *
+     * @return list<Expiration>
+     *
+     * @throws RedisException
+     */
+    public function httl(string $key, string $field, string ...$fields): array;
+
+    /**
+     * `HPTTL`: the milliseconds each field has left.
+     *
+     * @return list<Expiration>
+     *
+     * @throws RedisException
+     */
+    public function hpttl(string $key, string $field, string ...$fields): array;
+
+    /**
+     * `HEXPIRETIME`: the Unix time in seconds at which each field expires.
+     *
+     * @return list<Expiration>
+     *
+     * @throws RedisException
+     */
+    public function hexpireTime(string $key, string $field, string ...$fields): array;
+
+    /**
+     * `HPEXPIRETIME`: the Unix time in milliseconds at which each field
+     * expires.
+     *
+     * @return list<Expiration>
+     *
+     * @throws RedisException
+     */
+    public function hpexpireTime(string $key, string $field, string ...$fields): array;
+
+    /**
+     * `HPERSIST`: removes each field's expiry; what it did to each, in the
+     * order asked (Redis 7.4, Valkey 9.0).
+     *
+     * @return list<PersistOutcome>
+     *
+     * @throws RedisException
+     */
+    public function hpersist(string $key, string $field, string ...$fields): array;
+
+    /**
+     * `HGETDEL`: the values of the fields, null for each missing one, and
+     * deletes them (Redis 8.0, Valkey 9.1).
+     *
+     * @return list<?string>
+     *
+     * @throws RedisException
+     */
+    public function hgetDel(string $key, string $field, string ...$fields): array;
+
+    /**
+     * `HGETEX`: the values of the fields, null for each missing one, and
+     * sets or removes (`Expiry::persist()`) their expiry (Redis 8.0, Valkey
+     * 9.0).
+     *
+     * @return list<?string>
+     *
+     * @throws RedisException ArgumentRefusedException for `Expiry::keepTtl()`, which `HGETEX` does not take
+     */
+    public function hgetEx(string $key, Expiry $expiry, string $field, string ...$fields): array;
+
+    /**
+     * `HSETEX`: writes every field and value with one expiry, or keeps each
+     * field's (`Expiry::keepTtl()`); whether it wrote them, false when the
+     * condition was not met (Redis 8.0, Valkey 9.0).
+     *
+     * @param array<array-key, string> $fields the values by field, as `hset()` takes them
+     *
+     * @throws RedisException ArgumentRefusedException when $fields is empty, or for `Expiry::persist()`, which `HSETEX` does not take
+     */
+    public function hsetEx(string $key, array $fields, ?Expiry $expiry = null, ?FieldCondition $condition = null): bool;
 }

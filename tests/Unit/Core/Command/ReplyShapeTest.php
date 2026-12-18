@@ -6,9 +6,12 @@ namespace KaririCode\Redis\Tests\Unit\Core\Command;
 
 use KaririCode\Redis\Core\Command\ReplyShape;
 use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\ExpiryOutcome;
+use KaririCode\Redis\Enum\PersistOutcome;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Expiration;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
 use PHPUnit\Framework\Attributes\CoversClass;
@@ -45,6 +48,10 @@ final class ReplyShapeTest extends TestCase
         $fields = $shape->fields($command, ['7', 'seven']);
         self::assertSame([['7'], ['seven']], [$fields->names(), $fields->values()], 'RESP2\'s flat list');
         self::assertCount(0, $shape->fields($command, Map::fromPairs([])));
+        self::assertSame([ExpiryOutcome::Set, ExpiryOutcome::Missing], $shape->expiryOutcomes(command: $command, value: [5 => 1, 9 => -2], asked: 2), 'a list');
+        self::assertSame([PersistOutcome::NoExpiry], $shape->persistOutcomes(command: $command, value: [3 => -1], asked: 1), 'a list');
+        self::assertSame([[true, 7]], array_map(static fn(Expiration $e): array => [$e->exists, $e->value], $shape->expirations(command: $command, value: [4 => 7], asked: 1)), 'a list');
+        self::assertSame([ExpiryOutcome::Missing, ExpiryOutcome::Missing], $shape->expiryOutcomes(command: $command, value: [], asked: 2), 'an empty reply: a missing key');
         [$cursor, $page] = $shape->fieldsPage($command, ['0', ['a', '1']]);
         self::assertSame(['0', ['a'], ['1']], [$cursor, $page->names(), $page->values()]);
     }

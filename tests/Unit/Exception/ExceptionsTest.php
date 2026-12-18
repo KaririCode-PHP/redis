@@ -204,10 +204,11 @@ final class ExceptionsTest extends TestCase
         ];
         $arguments = [
             'expiry not positive' => [static fn(): Throwable => ArgumentRefusedException::expiryNotPositive(), 'An expiry is a positive number of seconds or milliseconds, or a Unix time after 1970.'],
-            'expiry of another command' => [static fn(): Throwable => ArgumentRefusedException::expiryOfAnotherCommand('SET'), '"SET" was not sent: the expiry belongs to another command, KEEPTTL to SET and PERSIST to GETEX.'],
+            'expiry of another command' => [static fn(): Throwable => ArgumentRefusedException::expiryOfAnotherCommand('SET'), '"SET" was not sent: the expiry belongs to other commands: KEEPTTL to SET and HSETEX, PERSIST to GETEX and HGETEX.'],
             'not finite' => [static fn(): Throwable => ArgumentRefusedException::notFinite('INCRBYFLOAT'), '"INCRBYFLOAT" was not sent: a number is infinite, which the server refuses there.'],
             'nothing to write' => [static fn(): Throwable => ArgumentRefusedException::nothingToWrite('MSET'), '"MSET" was not sent: it takes at least one key and value.'],
             'negative offset' => [static fn(): Throwable => ArgumentRefusedException::negativeOffset('SETRANGE'), '"SETRANGE" was not sent: an offset into a string is 0 or more.'],
+            'no field' => [static fn(): Throwable => ArgumentRefusedException::noField('HTTL'), '"HTTL" was not sent: it takes at least one field.'],
             'no field to write' => [static fn(): Throwable => ArgumentRefusedException::noFieldToWrite('HSET'), '"HSET" was not sent: it takes at least one field and value.'],
             'count below one' => [static fn(): Throwable => ArgumentRefusedException::countBelowOne('SCAN'), '"SCAN" was not sent: a count is 1 or more.'],
             'database below zero' => [static fn(): Throwable => ArgumentRefusedException::databaseBelowZero('COPY'), '"COPY" was not sent: a database number is 0 or more.'],

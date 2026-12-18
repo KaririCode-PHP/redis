@@ -76,8 +76,8 @@ final class KeyCommandsTest extends ServerTestCase
             'EXPIRETIME' => ($client->expireTime($k . 'a')->value ?? 0) > time(),
             'PEXPIRETIME' => ($client->pexpireTime($k . 'a')->value ?? 0) > time() * 1_000,
             'PERSIST' => $client->persist($k . 'a'),
-            'PTTL without an expiry' => [$client->pttl($k . 'a')->keyExists, $client->pttl($k . 'a')->expires()],
-            'TTL of a missing key' => $client->ttl($k . 'missing')->keyExists,
+            'PTTL without an expiry' => [$client->pttl($k . 'a')->exists, $client->pttl($k . 'a')->expires()],
+            'TTL of a missing key' => $client->ttl($k . 'missing')->exists,
             'TYPE' => $client->type($k . 'a'),
             'TYPE of a missing key' => $client->type($k . 'missing'),
         ];

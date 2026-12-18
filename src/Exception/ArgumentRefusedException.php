@@ -56,7 +56,7 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
 
     public static function expiryOfAnotherCommand(string $command): self
     {
-        return new self(self::quote($command) . ' was not sent: the expiry belongs to another command, KEEPTTL to SET and PERSIST to GETEX.');
+        return new self(self::quote($command) . ' was not sent: the expiry belongs to other commands: KEEPTTL to SET and HSETEX, PERSIST to GETEX and HGETEX.');
     }
 
     public static function notFinite(string $command): self
@@ -67,6 +67,11 @@ final class ArgumentRefusedException extends ConfigurationFailure implements Red
     public static function nothingToWrite(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it takes at least one key and value.');
+    }
+
+    public static function noField(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it takes at least one field.');
     }
 
     public static function noFieldToWrite(string $command): self

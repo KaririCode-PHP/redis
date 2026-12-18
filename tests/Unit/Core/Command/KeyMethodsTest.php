@@ -47,8 +47,8 @@ final class KeyMethodsTest extends TestCase
         yield 'EXPIREAT' => [static fn(Client $c): mixed => $c->expireAt('a', 1_767_225_600), ['EXPIREAT', 'a', '1767225600'], ":1\r\n", true];
         yield 'PEXPIREAT' => [static fn(Client $c): mixed => $c->pexpireAt('a', 1_767_225_600_000), ['PEXPIREAT', 'a', '1767225600000'], ":1\r\n", true];
         yield 'TTL' => [static fn(Client $c): mixed => $c->ttl('a')->value, ['TTL', 'a'], ":42\r\n", 42];
-        yield 'PTTL without an expiry' => [static fn(Client $c): mixed => [$c->pttl('a')->keyExists, $c->pttl('a')->expires()], ['PTTL', 'a'], ":-1\r\n", [true, false]];
-        yield 'EXPIRETIME of a missing key' => [static fn(Client $c): mixed => $c->expireTime('a')->keyExists, ['EXPIRETIME', 'a'], ":-2\r\n", false];
+        yield 'PTTL without an expiry' => [static fn(Client $c): mixed => [$c->pttl('a')->exists, $c->pttl('a')->expires()], ['PTTL', 'a'], ":-1\r\n", [true, false]];
+        yield 'EXPIRETIME of a missing key' => [static fn(Client $c): mixed => $c->expireTime('a')->exists, ['EXPIRETIME', 'a'], ":-2\r\n", false];
         yield 'PEXPIRETIME' => [static fn(Client $c): mixed => $c->pexpireTime('a')->value, ['PEXPIRETIME', 'a'], ":1767225600000\r\n", 1_767_225_600_000];
         yield 'PERSIST' => [static fn(Client $c): mixed => $c->persist('a'), ['PERSIST', 'a'], ":1\r\n", true];
         yield 'TYPE' => [static fn(Client $c): mixed => $c->type('a'), ['TYPE', 'a'], "+zset\r\n", 'zset'];
@@ -144,9 +144,9 @@ final class KeyMethodsTest extends TestCase
         $persistent = Expiration::fromReply(-1);
         $left = Expiration::fromReply(0);
 
-        self::assertSame([false, null, false], [$missing->keyExists, $missing->value, $missing->expires()]);
-        self::assertSame([true, null, false], [$persistent->keyExists, $persistent->value, $persistent->expires()]);
-        self::assertSame([true, 0, true], [$left->keyExists, $left->value, $left->expires()], 'the last second still expires');
+        self::assertSame([false, null, false], [$missing->exists, $missing->value, $missing->expires()]);
+        self::assertSame([true, null, false], [$persistent->exists, $persistent->value, $persistent->expires()]);
+        self::assertSame([true, 0, true], [$left->exists, $left->value, $left->expires()], 'the last second still expires');
     }
 
     #[Test]

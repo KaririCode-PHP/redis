@@ -5,10 +5,13 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Core\Command;
 
 use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\ExpiryOutcome;
+use KaririCode\Redis\Enum\PersistOutcome;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Diagnostics;
+use KaririCode\Redis\ValueObject\Expiration;
 use KaririCode\Redis\ValueObject\HashFields;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
@@ -48,6 +51,9 @@ final readonly class ReplyShape
 {
     /** How the server writes the infinities of a score in RESP2. */
     private const array INFINITIES = ['inf' => INF, '+inf' => INF, '-inf' => -INF];
+
+    /** The code of a field, or a key, that does not exist. */
+    private const int MISSING_FIELD = -2;
 
     /** @param string $node the node that replies, as `Endpoint::label()` writes it, for the diagnostics */
     public function __construct(
@@ -161,6 +167,56 @@ final readonly class ReplyShape
         return [$cursor, $this->paired($command, $flat)];
     }
 
+    /**
+     * What an `HEXPIRE` of any form did to each field asked, in their order.
+     *
+     * @return list<ExpiryOutcome>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function expiryOutcomes(Command $command, mixed $value, int $asked): array
+    {
+        return array_map(fn(int $code): ExpiryOutcome => match ($code) {
+            -2 => ExpiryOutcome::Missing,
+            0 => ExpiryOutcome::ConditionNotMet,
+            1 => ExpiryOutcome::Set,
+            2 => ExpiryOutcome::Deleted,
+            default => $this->unreadable($command),
+        }, $this->perField(command: $command, value: $value, asked: $asked));
+    }
+
+    /**
+     * What `HPERSIST` did to each field asked, in their order.
+     *
+     * @return list<PersistOutcome>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function persistOutcomes(Command $command, mixed $value, int $asked): array
+    {
+        return array_map(fn(int $code): PersistOutcome => match ($code) {
+            -2 => PersistOutcome::Missing,
+            -1 => PersistOutcome::NoExpiry,
+            1 => PersistOutcome::Removed,
+            default => $this->unreadable($command),
+        }, $this->perField(command: $command, value: $value, asked: $asked));
+    }
+
+    /**
+     * What an `HTTL` of any form says of each field asked, in their order.
+     *
+     * @return list<Expiration>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function expirations(Command $command, mixed $value, int $asked): array
+    {
+        return array_map(
+            static fn(int $reply): Expiration => Expiration::fromReply($reply),
+            $this->perField(command: $command, value: $value, asked: $asked),
+        );
+    }
+
     /** @throws UnexpectedReplyException */
     public function integer(Command $command, mixed $value): int
     {
@@ -235,6 +291,28 @@ final readonly class ReplyShape
     private function paired(Command $command, array $flat): HashFields
     {
         return count($flat) % 2 === 0 ? HashFields::fromPairs($flat) : $this->unreadable($command);
+    }
+
+    /**
+     * One integer per field asked. An empty list means a missing key, as
+     * Redis's schema of the field expiry commands describes, and reads as
+     * -2 for each field.
+     *
+     * @return list<int>
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function perField(Command $command, mixed $value, int $asked): array
+    {
+        if ($value === []) {
+            return array_fill(start_index: 0, count: $asked, value: self::MISSING_FIELD);
+        }
+
+        if (!is_array($value) || count($value) !== $asked) {
+            $this->unreadable($command);
+        }
+
+        return array_values(array_map(fn(mixed $code): int => $this->integer($command, $code), $value));
     }
 
     /** @throws UnexpectedReplyException */

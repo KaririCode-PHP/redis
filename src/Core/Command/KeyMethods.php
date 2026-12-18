@@ -27,7 +27,7 @@ use KaririCode\Redis\ValueObject\Expiration;
  *
  * Example:
  *     $client->del('a', 'b');    // 2
- *     $client->ttl('a')->keyExists; // false
+ *     $client->ttl('a')->exists; // false
  *
  * References: ADR-014; ADR-015; ADR-026; SPEC-001 §8.1; KeyCommands.
  *
