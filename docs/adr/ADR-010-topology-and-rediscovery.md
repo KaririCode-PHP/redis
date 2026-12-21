@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0; amended 2026-12-18 (milestone M3)
+Accepted — design baseline for 1.0.0; amended 2026-12-18 (milestones M3 and M4)
 
 ## Date
 
@@ -112,6 +112,21 @@ Amended 2026-12-18 (milestone M3), as built for Sentinel:
   topologies get them; the `+switch-master` listener to the subscriber
   (M5). The failover test forces a failover (`SENTINEL FAILOVER`) on a live
   group; killing a node belongs to the failover suite of M8.
+
+Amended 2026-12-18 (milestone M4), as built for cluster:
+
+- The cluster router answers `primary()` for the slot of a command's keys,
+  or with a primary at random for a command without keys, and beside the
+  shared interface `redirected()` for `MOVED` and `ASK`, `shards()` for the
+  fan-outs and `firstSlots()` for the scan. A dispatcher in front of it
+  applies the policies of ADR-011, so the standalone and Sentinel paths
+  are unchanged.
+- The signals of SPEC-001 §7.4 mark the map to read again before the next
+  attempt, at most once per 100 ms; `MOVED` gives its slot to the node it
+  names at once, and a fourth in one attempt reads the map before the next
+  hop. A map that cannot be read again stays in use.
+- The seeds come from the configuration (`ClusterSeeds`), whose endpoint is
+  now `Endpoint|SentinelService|ClusterSeeds`.
 
 ## Consequences
 

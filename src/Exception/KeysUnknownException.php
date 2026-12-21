@@ -39,6 +39,11 @@ final class KeysUnknownException extends ConfigurationFailure implements RedisEx
         parent::__construct(errorCode: RedisCode::KeysUnknown, message: $rule);
     }
 
+    public static function inACluster(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: the catalog does not know its keys and no argument is marked as one; mark them with Key, so the cluster can route it.');
+    }
+
     public static function withoutMarks(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: the catalog does not know its keys and no argument is marked as one; mark them with Key, so the key prefix reaches them.');

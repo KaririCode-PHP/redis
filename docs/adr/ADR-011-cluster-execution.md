@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — design baseline for 1.0.0
+Accepted — design baseline for 1.0.0; amended 2026-12-18 (milestone M4)
 
 ## Date
 
@@ -51,8 +51,8 @@ client uses them.
   `CLUSTERSCAN`) have dedicated implementations, for example a `ClusterScan`
   cursor that walks each primary in turn.
 - **Pipelines** group commands by node, write every group before reading any
-  reply, read the groups with `stream_select()` across sockets, and return
-  replies in submission order. A `MOVED` or `ASK` inside a pipeline re-sends
+  reply, read the groups node after node, and return replies in submission
+  order. A `MOVED` or `ASK` inside a pipeline re-sends
   only that command; an error in one command is a `Reply\ErrorReply` at its
   position.
 - **Transactions and scripts** are validated locally before sending: all keys
@@ -64,6 +64,34 @@ client uses them.
 - **Multiple databases in cluster** (Valkey 9.0 and later) are allowed when
   the server reports support; elsewhere `SELECT` with a non-zero database in
   cluster mode is a configuration error (RD_4604).
+
+Amended 2026-12-18 (milestone M4), as built:
+
+- The groups of a batch are read node after node once every group is
+  written, not with `stream_select()`: the call waits for every reply, so
+  the order of the reads changes no total time, and readiness across
+  sockets would add a method to the transport port (ADR-003) for nothing.
+  The connection writes (`send()`) and reads (`collect()`) in two steps for
+  this (ADR-008).
+- A `multi_shard` command splits by its first key specification: each part
+  keeps the words before the first key, the key count where the command
+  has one (`MSETEX`), its keys with the words that go with each and the
+  words after the last key. Keys in one slot are one command, unsplit.
+- `SCAN` is the `ClusterScan`: the primaries in the order of their first
+  slots, the cursor `<first slot>-<cursor>`, which survives a failover,
+  since the slot finds the primary that holds the keys now. The
+  `response_policy:special` fan-outs (`INFO`, `MEMORY STATS`, `LATENCY …`)
+  return each node's reply by node, and `RANDOMKEY` a non-nil reply at
+  random. Other `request_policy:special` commands (`CLUSTERSCAN`,
+  `HOTKEYS`) are refused (RD_4762) until they have an implementation.
+- An error from any node is the call's error under every response policy
+  but `one_succeeded`, carried by the connection that read it, so the
+  exception names that node.
+- A transaction goes to the primary of its one slot: `WATCH` by the watched
+  keys, checked before it is sent; the queued keys after `$build`, before
+  `MULTI`, with `UNWATCH` sent before RD_4703.
+- Deferred: databases other than 0 in cluster mode (Valkey 9.0+), and
+  sharded Pub/Sub, which comes with the subscriber (M5, ADR-018).
 
 ## Consequences
 

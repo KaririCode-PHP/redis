@@ -533,18 +533,28 @@ to the primary. In workers, an optional listener subscribing to
 
 ### 7.3 Cluster
 
-- Seeds: one or more endpoints; tried in random order.
+- Seeds: one or more endpoints (`ClusterSeeds`, or a cluster DSN, §10.2);
+  tried in random order, after the nodes of the map.
 - Map: `CLUSTER SHARDS` (7.0+; with node health, role, endpoint, hostname,
   and on Valkey 9.1+ availability zone), else `CLUSTER SLOTS`. Stored as
   sorted slot ranges per primary with replicas; lookups by binary search.
+  A replica counts only while its health is `online`; under TLS a node's
+  port is its `tls-port`; a node without an address is the host of the node
+  that answered. Each node's connection takes the client's options.
 - `MOVED <slot> <endpoint>:<port>`: set the slot's owner, follow, schedule a
   refresh. Empty endpoint: same host, given port.
 - `ASK <slot> <endpoint>:<port>`: send `ASKING` and the command to that node
   once, in one round trip; do not change the map.
-- More than 5 redirects in one operation: RD_4700.
+- More than 5 redirects of one command: RD_4700; in a batch, each command
+  counts its own.
 - Unassigned slot: refresh once; still unassigned: RD_4701.
-- Refresh: single-flight, at most one per 100 ms, keeps the old map on
-  failure; seeds and known nodes both serve as sources.
+- Refresh: single-flight (it runs inside the call that needs it), at most
+  one per 100 ms; a refresh no node answers keeps the old map and leaves it
+  to read again, and with no map at all the call ends with RD_4702. The
+  nodes of the map serve as sources first, then the seeds.
+- A cluster serves database 0: the cluster DSN takes no path and no `db`
+  (RD_4600). Valkey's databases in cluster mode (ADR-011) come later
+  (§19).
 
 ### 7.4 Rediscovery triggers
 
@@ -620,8 +630,8 @@ per command; and `MULTI`, `EXEC`, `DISCARD`, `WATCH` and `UNWATCH`, which
 
 `$client->pipeline(Command ...$commands): PipelineResult`. Commands are
 grouped by node, every group is written before any reply is read, replies
-are read with `stream_select()` across nodes, and results are returned in
-submission order. A redirect re-sends only the redirected command. An error
+are read node after node once every group is written, and results are
+returned in submission order. A redirect re-sends only the redirected command. An error
 is a `Reply\ErrorReply` at its position; `PipelineResult::throwFirstError()`
 throws what `execute()` would have thrown for it. Commands `execute()`
 refuses are refused here too, and so are blocking commands (RD_4762), unless
@@ -631,7 +641,9 @@ read budget and, with no deadline given, to the batch's default deadline; a
 block time of 0 needs `Deadline::none()`. A batch runs again by the rules of
 §8.5 when the server ran none of it, or when every command only reads. An
 empty batch sends nothing. In M2, one server: the whole batch is one write
-and one read in order.
+and one read in order. In a cluster (M4), each command goes where §8.4
+sends it; one split by slot or sent to several nodes keeps one position,
+its replies merged as §8.4 says.
 
 ### 8.3 Transactions
 
@@ -640,7 +652,10 @@ TransactionResult`, where `$build` returns the commands to queue. In a
 cluster, every key (watched and used) must share a slot, checked before
 sending (RD_4703). The client sends `WATCH` (if any), runs `$build`, whose
 reads through the client see the watched values, and sends `MULTI`, the
-commands and `EXEC` in one round trip. `EXEC` nil is
+commands and `EXEC` in one round trip. In a cluster, `WATCH` goes to the
+primary of the watched keys' slot; the queued keys are checked against it
+after `$build`, before `MULTI`, and a mismatch sends `UNWATCH` before
+RD_4703. A transaction without keys goes to a primary at random. `EXEC` nil is
 `TransactionResult::aborted()`; `EXECABORT` throws RD_4678 naming the
 queued command the server refused, with its words; an error inside `EXEC`
 is an `ErrorReply` at its position (the other commands ran, as Redis
@@ -659,17 +674,17 @@ queued commands follow the batch rules of §8.2, blocking ones refused, and
 | --- | --- |
 | none, keyless | a random primary (or replica per read preference) |
 | none, keyed | the node of the keys' slot; all keys must share one slot |
-| `request_policy:multi_shard` | split by slot; send in parallel; merge |
+| `request_policy:multi_shard` | split by slot: each part keeps the words before the first key, a key count where the command has one (`MSETEX`), its keys with the words that go with each (`MSET`'s values) and the words after the last key; parts written together; merged |
 | `request_policy:all_shards` | every primary |
 | `request_policy:all_nodes` | every primary and replica |
-| `request_policy:special` | a dedicated implementation (`SCAN` → `ClusterScan`; `INFO` → per-node map; `RANDOMKEY`; Valkey's `CLUSTERSCAN`) |
+| `request_policy:special` | a dedicated implementation: `SCAN` walks the primaries in the order of their first slots, its cursor `<first slot>-<cursor>`, `0` to start and at the end (`ClusterScan`); any other command of the policy (Valkey's `CLUSTERSCAN`, `HOTKEYS`) is refused (RD_4762) until it has one |
 | `response_policy:one_succeeded` | first non-error reply; all errors → first error |
 | `response_policy:all_succeeded` | any error → that error; else one reply |
-| `response_policy:agg_logical_and` / `agg_logical_or` | logical AND / OR of integer replies, element-wise for arrays |
-| `response_policy:agg_min` / `agg_max` / `agg_sum` | numeric aggregate |
-| `response_policy:special` | per command |
+| `response_policy:agg_logical_and` / `agg_logical_or` | logical AND / OR of integer replies, element-wise for arrays; any error → that error |
+| `response_policy:agg_min` / `agg_max` / `agg_sum` | numeric aggregate, element-wise for arrays; any error → that error |
+| `response_policy:special` | per command: `RANDOMKEY` a key of a node that has one, at random; the others (`INFO`, `MEMORY STATS`, `LATENCY …`, `FUNCTION STATS`) each node's reply by node; any error → that error |
 | none, keyed, multi-slot reply | replies in the order of the input keys |
-| none, keyless, aggregate reply | concatenation in node order |
+| none, keyless, aggregate reply | concatenation in node order; a reply that is no array: the first node's |
 
 ### 8.5 Retries
 
@@ -880,8 +895,9 @@ Schemes are lower case. A `userinfo` without `:` is a username (redis.io's
 portable form writes the username before the password). In a Sentinel DSN
 the `userinfo` is the primary's, the service name is percent-encoded, and
 `sentinel_username` and `sentinel_password` are the Sentinels' credentials,
-which no other form takes (RD_4600). Until the cluster milestone (M4) the
-parser refuses the cluster schemes (RD_4601).
+which no other form takes (RD_4600). A cluster DSN names its seeds,
+separated by commas, and no path: a cluster serves database 0 (§7.3), and
+a path or `db` is RD_4600.
 
 ### 10.3 Query parameters (closed list)
 
@@ -1120,7 +1136,7 @@ per the header table.
 | M1 | protocol, catalog generator and key extraction, hash slots, error table | done (#2) |
 | M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | done (#4) |
 | M3 | Sentinel: the primary of a service (§7.2), the idle-socket look (§6.6); replicas and read preference move to M4 | done (#6) |
-| M4 | cluster: map, redirects, policies, cross-node pipelines; replicas and read preference (ADR-013) for Sentinel and cluster | planned |
+| M4 | cluster: map, redirects, policies, cross-node pipelines; replicas and read preference (ADR-013) for Sentinel and cluster | in progress (#7) |
 | M5 | Subscriber, client-side cache | planned |
 | M6 | locks and conditional writes, streams, session handler | planned |
 | M7 | credentials providers, profiles, events, multi-endpoint failover | planned |
@@ -1160,8 +1176,13 @@ The README's *Limits* section mirrors this list for each release:
 - under a key prefix, a command the catalog does not know (a module's, or a
   newer server's) needs its keys marked with `Key` until the run-time
   completion of ADR-006 (`COMMAND INFO`) arrives;
-- under Sentinel, every command goes to the primary: replicas and read
-  preference arrive with M4;
+- under Sentinel and in a cluster, every command goes to a primary:
+  replicas and read preference arrive later in M4;
+- in a cluster: database 0 only, until Valkey's databases in cluster mode
+  (9.0+) are supported; `CLUSTERSCAN` and `HOTKEYS` are refused; a scan
+  keeps `SCAN`'s guarantees on each primary, so a key that moves to another
+  primary during the scan may be returned twice or not at all; a split
+  `MSET` or `DEL` is not atomic across slots, as in the server;
 - under Sentinel, a client finds a new primary when its connection fails or
   the server closes it, or on `READONLY`, `LOADING` or `MASTERDOWN`; the
   `+switch-master` listener that tells it sooner arrives with the
