@@ -42,8 +42,8 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * connection (§7.4), at most once per 100 ms, and a read that fails keeps
  * the map it had.
  *
- * Preconditions: the client gives primary() the slot of each command with
- * keys (routesBySlot()), and each failure to failed() (Router).
+ * Preconditions: ClusterDispatcher gives primary() the slot of each command
+ * with keys, and the client gives each failure to failed() (Router).
  *
  * Thread-safety: holds a connection per node and the map; one per process
  * and caller, as its client.
@@ -65,7 +65,6 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * $router = new ClusterRouter(new ClientConfig($seeds), static fn() => new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", $shards]));
  *
  * assert($router->primary(Deadline::in(1_000), new Attempt(), slot: 42)->node() === '10.0.0.1:7000');
- * assert($router->routesBySlot());
  * ```
  *
  * References: ADR-010; ADR-011; SPEC-001 §7.3, §7.4, §8.4, §9.1 (RD_4700
