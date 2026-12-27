@@ -22,9 +22,20 @@ The first API documentation increment replaces 25 short-form examples in
 value objects, RESP3 replies and configuration with executable behavior
 assertions. A second increment adds 56 exception examples, distinguishing
 observed diagnostics, real local configuration/protocol rejection and stable
-error codes from a genuine network failure. 34 public types still need
-runnable examples. Both increments
-changes docblocks only and does not revise runtime code or toolchain locks.
+error codes from a genuine network failure. A third increment adds the
+remaining 34 examples for enums, command contracts, the client and its
+transport. Every one of the 143 API type docblocks now has the C2–C5
+labels and a runnable fenced example. The reviewed documentation suite
+with DevKit 1.14.2 executed 154 examples successfully and skipped three
+explicitly illustrative service-dependent fragments. The README quickstart
+was separately executed against a disposable Redis 8.0.2 loopback server,
+and StreamTransport demonstrates a private local socket exchange. Recorded
+transport examples verify emitted bytes and interpreted results without
+claiming to be server integration tests. All three increments change
+docblocks only and do not revise runtime code or toolchain locks. The
+source examples were checked against the actual APIs; an independent
+review of the remaining normative criteria and fresh admission evidence
+are still necessary.
 
 ## Outstanding admission evidence
 

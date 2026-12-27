@@ -25,10 +25,23 @@ use KaririCode\Redis\Exception\RedisException;
  * Side effects: network I/O.
  *
  * Example:
- *     $client->set('session:42', $payload, Expiry::seconds(1_800));
- *     $client->set('lock:job-7', 'worker-3', Expiry::seconds(30), SetCondition::ifAbsent()); // false when held
- *     $client->incrBy('visits', 5);
- *     [$a, $b] = $client->mget('a', 'b'); // null for a missing key
+ * ```php
+ * use KaririCode\Redis\Contract\StringCommands;
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", "$3\r\nana\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client instanceof StringCommands && $client->get('cart:42') === 'ana');
+ * $expected = new Encoder()->encode(Command::of('GET', 'cart:42'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: redis.io "Strings" commands; ADR-014; ADR-015; ADR-026;
  * SPEC-001 §8.1.

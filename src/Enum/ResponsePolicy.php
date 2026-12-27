@@ -17,7 +17,13 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `ResponsePolicy::from('agg_sum') === ResponsePolicy::AggregateSum`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\ResponsePolicy;
+ *
+ * assert(ResponsePolicy::from('agg_sum') === ResponsePolicy::AggregateSum);
+ * assert(ResponsePolicy::tryFrom('unknown') === null);
+ * ```
  *
  * References: redis.io "Command tips" (response_policy); ADR-011.
  *

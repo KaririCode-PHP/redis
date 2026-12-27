@@ -26,9 +26,23 @@ use KaririCode\Redis\ValueObject\Expiration;
  * Side effects: network I/O.
  *
  * Example:
- *     $client->expire('session:42', 1_800, ExpireCondition::ifNoExpiry());
- *     $client->ttl('session:42')->value; // seconds left, null without an expiry
- *     foreach ($client->scan(match: 'session:*') as $key) { ... }
+ * ```php
+ * use KaririCode\Redis\Contract\KeyCommands;
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", ":1\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client instanceof KeyCommands && $client->exists('cart:42') === 1);
+ * $expected = new Encoder()->encode(Command::of('EXISTS', 'cart:42'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: redis.io "Generic" commands; ADR-014; ADR-015; ADR-026;
  * SPEC-001 §8.1, §13.6.

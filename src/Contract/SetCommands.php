@@ -23,9 +23,23 @@ use KaririCode\Redis\Exception\RedisException;
  * Side effects: network I/O.
  *
  * Example:
- *     $client->sadd('tags:7', 'php', 'redis'); // 2
- *     $client->sismember('tags:7', 'php');     // true
- *     $client->sinter('tags:7', 'tags:8');     // the members both have
+ * ```php
+ * use KaririCode\Redis\Contract\SetCommands;
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", ":1\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client instanceof SetCommands && $client->sismember('members', 'ana'));
+ * $expected = new Encoder()->encode(Command::of('SISMEMBER', 'members', 'ana'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: redis.io "Set" commands; ADR-004; ADR-015; ADR-026;
  * SPEC-001 §8.1.

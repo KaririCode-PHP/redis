@@ -16,7 +16,13 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `ServerFamily::fromHello('valkey') === ServerFamily::Valkey`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\ServerFamily;
+ *
+ * assert(ServerFamily::fromHello('valkey') === ServerFamily::Valkey);
+ * assert(ServerFamily::fromHello('redis') === ServerFamily::Redis);
+ * ```
  *
  * References: ADR-001; ADR-006; SPEC-001 §5.2.
  *

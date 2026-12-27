@@ -109,11 +109,22 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  * Side effects: network I/O.
  *
  * Example:
- *     $client = Client::fromDsn('redis://cache.internal:6379/0');
- *     $client->execute(Command::of('SET', 'greeting', 'hello'));      // 'OK'
- *     $client->execute(Command::of('GET', 'greeting'));               // 'hello'
- *     $client->execute(Command::of('GET', 'missing'));                // null
- *     $client->execute(Command::of('BLPOP', 'jobs', 0), Deadline::none()); // waits for a job
+ * ```php
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", "$3\r\nana\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client->get('cart:42') === 'ana');
+ * $expected = new Encoder()->encode(Command::of('GET', 'cart:42'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: ADR-004; ADR-007; ADR-008; ADR-009; ADR-010; ADR-012;
  * ADR-014; ADR-015; ADR-018; ADR-026; SPEC-001 §6.3, §7.1, §7.2, §8.1,

@@ -27,9 +27,23 @@ use KaririCode\Redis\ValueObject\ListPop;
  * Side effects: network I/O.
  *
  * Example:
- *     $client->rpush('jobs', 'job:7', 'job:8');               // 2
- *     $client->blpop(Block::seconds(5), 'jobs')?->elements;  // ['job:7']
- *     $client->lrange('jobs', 0, -1);                         // ['job:8']
+ * ```php
+ * use KaririCode\Redis\Contract\ListCommands;
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", ":1\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client instanceof ListCommands && $client->rpush('jobs', 'job:7') === 1);
+ * $expected = new Encoder()->encode(Command::of('RPUSH', 'jobs', 'job:7'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: redis.io "List" commands; ADR-009; ADR-014; ADR-015;
  * ADR-026; SPEC-001 §6.3, §8.1.

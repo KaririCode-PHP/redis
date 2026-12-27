@@ -16,7 +16,15 @@ namespace KaririCode\Redis\Contract;
  *
  * Side effects: none.
  *
- * Example: `(new IndexSearch(1))->start(['GET', 'k']) === 1`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Contract\BeginSearch;
+ * use KaririCode\Redis\ValueObject\IndexSearch;
+ *
+ * $search = new IndexSearch(1);
+ * assert($search instanceof BeginSearch && $search->start(['GET', 'k']) === 1);
+ * assert($search->start(['GET']) === null);
+ * ```
  *
  * References: redis.io "Command key specifications" (begin_search); ADR-006.
  *

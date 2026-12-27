@@ -16,7 +16,16 @@ use KaririCode\Redis\ValueObject\Reply\Push;
  *
  * Side effects: none.
  *
- * Example: `$frame->kind === FrameKind::Push`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\FrameKind;
+ * use KaririCode\Redis\Core\Protocol\Parser;
+ *
+ * $parser = new Parser();
+ * $parser->feed("+PONG\r\n>2\r\n+invalidate\r\n*0\r\n");
+ * assert($parser->next()?->kind === FrameKind::Reply);
+ * assert($parser->next()?->kind === FrameKind::Push);
+ * ```
  *
  * References: RESP3 specification ("Push type"); ADR-004.
  *

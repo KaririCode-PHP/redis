@@ -17,7 +17,15 @@ use KaririCode\Redis\ValueObject\KeyBounds;
  *
  * Side effects: none.
  *
- * Example: `(new RangeKeys(-1, 1, 0))->bounds(['MGET', 'a', 'b'], 1)?->last === 2`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Contract\FindKeys;
+ * use KaririCode\Redis\ValueObject\RangeKeys;
+ *
+ * $rule = new RangeKeys(-1, 1, 0);
+ * assert($rule instanceof FindKeys && $rule->isKnown());
+ * assert($rule->bounds(['MGET', 'a', 'b'], 1)?->positions() === [1, 2]);
+ * ```
  *
  * References: redis.io "Command key specifications" (find_keys); ADR-006.
  *
