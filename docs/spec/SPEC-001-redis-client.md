@@ -643,7 +643,9 @@ block time of 0 needs `Deadline::none()`. A batch runs again by the rules of
 empty batch sends nothing. In M2, one server: the whole batch is one write
 and one read in order. In a cluster (M4), each command goes where §8.4
 sends it; one split by slot or sent to several nodes keeps one position,
-its replies merged as §8.4 says.
+its replies merged as §8.4 says. A partial cluster operation whose aggregate
+outcome cannot be proved rejected or not sent raises RD_4707 rather than
+returning a misleading per-node rejection.
 
 ### 8.3 Transactions
 
@@ -696,6 +698,7 @@ queued commands follow the batch rules of §8.2, blocking ones refused, and
 | `TRYAGAIN`, `CLUSTERDOWN`, `LOADING`, `MASTERDOWN` | rejected | yes, with back-off |
 | `READONLY` | rejected | yes, after rediscovery; a standalone client surfaces it (ADR-010) |
 | read timeout, reset or EOF after sending | unknown | only read-only commands, or calls marked `Idempotent::Yes` |
+| cluster sibling dispatched before a node-local rejection or not-sent failure | aggregate unknown (RD_4707) | only when the entire call is independently idempotent |
 | `NOAUTH`, `WRONGPASS` | rejected | once, after re-authentication with fresh credentials from a provider (ADR-016, M7); never with fixed credentials |
 | `BUSY`, `OOM`, `NOPERM`, validation and conflict errors | rejected | no |
 
@@ -715,6 +718,13 @@ delay that would reach the operation's deadline, and, standalone, surfaces
 discarded the old one (§6.1), on the same one after an error reply. The
 exception that ends a call is the last attempt's, its `attempt` counting
 the attempts made.
+
+A node-local rejection or not-sent diagnostic never proves that a sibling
+part of a cluster operation did not execute. After any sibling dispatch,
+RD_4707 retains the original failure as its cause and classifies the aggregate
+execution as unknown. A failing merge with a successful sibling has the same
+classification. Pending connections are discarded, and a non-idempotent
+aggregate is never replayed, regardless of a configured retry policy.
 
 ### 8.6 Scripts and functions
 
@@ -798,6 +808,7 @@ change of configuration or of the calling code fixes it (ADR-027).
 | 4704 | `KeysUnknown` | Configuration | a command whose keys cannot be found where they are needed: under a key prefix, and in a cluster; marking them with `Key` fixes it |
 | 4705 | `NoReplicaAvailable` | Runtime | read preference `Replica` and none is healthy |
 | 4706 | `ClusterRedirectUnexpected` | Configuration | `MOVED` or `ASK` on a client not configured for cluster |
+| 4707 | `PartialClusterExchange` | Runtime | sibling dispatch precludes a rejected or not-sent aggregate outcome |
 | 4730 | `SentinelUnreachable` | Runtime | no Sentinel answered |
 | 4731 | `SentinelMasterUnknown` | Configuration | every Sentinel that answered said `null` for the service |
 | 4732 | `RoleMismatch` | Runtime | the address never answered the expected `ROLE` |
@@ -809,7 +820,7 @@ change of configuration or of the calling code fixes it (ADR-027).
 | 4780 | `SubscriptionsLost` | Runtime | resubscription did not complete within its deadline |
 | 4790 | `SessionLockTimedOut` | DeadlineExceeded | the session lock was required and not acquired in time |
 
-4683–4699, 4707–4729, 4733–4749, 4752–4759, 4763–4779, 4781–4789 and
+4683–4699, 4708–4729, 4733–4749, 4752–4759, 4763–4779, 4781–4789 and
 4791–4799 are reserved.
 
 ### 9.2 Mapping server errors

@@ -251,6 +251,14 @@ final class ClusterRouter implements Router
         return null;
     }
 
+    /** Discard in-progress exchanges without closing unrelated idle connections. */
+    public function discardPending(): void
+    {
+        foreach ($this->connections as $connection) {
+            $connection->closeUnlessIdle();
+        }
+    }
+
     #[\Override]
     public function close(): void
     {

@@ -16,6 +16,8 @@ use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
 use KaririCode\Redis\Exception\KeysSpanSlotsException;
 use KaririCode\Redis\Exception\KeysUnknownException;
+use KaririCode\Redis\Exception\ExchangeFailure;
+use KaririCode\Redis\Exception\PartialClusterExchangeException;
 use KaririCode\Redis\Exception\RedirectLimitExceededException;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Command;
@@ -23,6 +25,7 @@ use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Frame;
 use KaririCode\Redis\ValueObject\Reply\ErrorReply;
+use Throwable;
 
 /**
  * Sends commands to the nodes of a cluster by the policies of SPEC-001
@@ -111,12 +114,34 @@ final readonly class ClusterDispatcher
         $replies = $this->exchanged(parts: $parts, operation: $operation, attempt: $attempt);
         $results = [];
         $offset = 0;
-        foreach ($plans as [$sent, $merge]) {
-            $results[] = $merge->of(array_slice(array: $replies, offset: $offset, length: count($sent)));
+        foreach ($plans as $index => [$sent, $merge]) {
+            $partReplies = array_slice(array: $replies, offset: $offset, length: count($sent));
+            $results[] = self::merged(command: $commands[$index], merge: $merge, replies: $partReplies);
             $offset += count($sent);
         }
 
         return $results;
+    }
+
+    /**
+     * A failed aggregate with a successful sibling is not a rejected call.
+     *
+     * @param list<array{Connection, Frame}> $replies
+     * @return array{Connection, Frame}
+     * @throws ExchangeFailure
+     */
+    private static function merged(Command $command, Merge $merge, array $replies): array
+    {
+        $result = $merge->of($replies);
+        if ($result[1]->value instanceof ErrorReply && array_any($replies, static fn(array $reply): bool => !$reply[1]->value instanceof ErrorReply)) {
+            try {
+                $result[0]->valueOf($command, $result[1]);
+            } catch (ExchangeFailure $failure) {
+                throw PartialClusterExchangeException::afterDispatch($failure);
+            }
+        }
+
+        return $result;
     }
 
     /**
@@ -270,10 +295,39 @@ final readonly class ClusterDispatcher
             $groups[$connection->node()][] = $index;
         }
 
-        foreach ($groups as $indexes) {
-            $parts[$indexes[0]][1]->send(commands: array_map(static fn(int $index): Command => $parts[$index][0], $indexes), operation: $operation, attempt: $attempt);
-        }
+        $dispatched = false;
+        try {
+            foreach ($groups as $indexes) {
+                $parts[$indexes[0]][1]->send(commands: array_map(static fn(int $index): Command => $parts[$index][0], $indexes), operation: $operation, attempt: $attempt);
+                $dispatched = true;
+            }
 
+            $replies = $this->collected(parts: $parts, groups: $groups, operation: $operation);
+
+            return array_map(fn(array $part, array $reply): array => $this->followed(part: $part, reply: $reply, operation: $operation, attempt: $attempt), $parts, $replies);
+        } catch (Throwable $failure) {
+            $this->router->discardPending();
+            if ($dispatched && count($parts) > 1 && $failure instanceof ExchangeFailure && self::locallyUnexecuted($failure)) {
+                throw PartialClusterExchangeException::afterDispatch($failure);
+            }
+
+            throw $failure;
+        }
+    }
+
+    /** A failure can be safe to retry at one node without describing the other dispatched parts. */
+    private static function locallyUnexecuted(ExchangeFailure $failure): bool
+    {
+        return $failure->diagnostics->execution === Execution::NotSent || $failure->diagnostics->execution === Execution::Rejected;
+    }
+
+    /**
+     * @param list<array{Command, Connection, array<int, int|null>}> $parts
+     * @param array<string, non-empty-list<int>> $groups
+     * @return list<array{Connection, Frame}>
+     */
+    private function collected(array $parts, array $groups, Deadline $operation): array
+    {
         $replies = [];
         foreach ($groups as $indexes) {
             $connection = $parts[$indexes[0]][1];
@@ -289,7 +343,7 @@ final readonly class ClusterDispatcher
 
         ksort($replies);
 
-        return array_map(fn(array $part, array $reply): array => $this->followed(part: $part, reply: $reply, operation: $operation, attempt: $attempt), $parts, $replies);
+        return array_values($replies);
     }
 
     /**

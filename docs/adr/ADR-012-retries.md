@@ -87,3 +87,12 @@ exception alone (SPEC-001 §8.5, §9.3).
   specification" (`TRYAGAIN`); kariricode/contract
   `KaririCode\Contract\Resilience\RetryPolicy`; ADR-007; ADR-009; ADR-010;
   ADR-016; ADR-022; ADR-023.
+
+## Aggregate execution boundary (maintainer-approved amendment)
+
+A node-local rejection or not-sent failure cannot describe the aggregate
+when a sibling request was dispatched. Such a failure, and a failed merge
+with a successful sibling, is RD_4707 with aggregate execution Unknown and
+the original failure retained as cause. Pending connections are discarded.
+The whole operation is never replayed unless independently idempotent,
+regardless of the configured retry policy (SPEC-001 §8.2, §8.5, §9.1).

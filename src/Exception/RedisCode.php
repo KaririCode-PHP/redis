@@ -90,6 +90,7 @@ enum RedisCode: int implements ErrorCode
     case KeysUnknown = 4704;
     case NoReplicaAvailable = 4705;
     case ClusterRedirectUnexpected = 4706;
+    case PartialClusterExchange = 4707;
 
     case SentinelUnreachable = 4730;
     case SentinelMasterUnknown = 4731;

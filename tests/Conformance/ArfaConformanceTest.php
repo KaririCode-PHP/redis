@@ -63,7 +63,7 @@ final class ArfaConformanceTest extends TestCase
         'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysSpanSlotsException', 'KeysUnknownException', 'MalformedDsnException',
         'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
         'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
-        'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
+        'PartialClusterExchangeException', 'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
         'ReadTimedOutException', 'RedirectLimitExceededException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
         'ScriptBusyException', 'ScriptNotFoundException', 'SentinelMasterUnknownException', 'SentinelUnreachableException',
         'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException', 'SlotUnassignedException',
@@ -251,41 +251,58 @@ final class ArfaConformanceTest extends TestCase
 
         foreach (self::sourceFiles() as $relative => $code) {
             $type = self::reflect($relative);
-            foreach ($type->getMethods() as $method) {
-                $returns = (string) $method->getReturnType();
-                $name = $type->getName() . '::' . $method->getName();
-                if (isset(self::IMPOSED_NAMES[$name]) || $method->getDeclaringClass()->getName() !== $type->getName()) {
-                    continue;
-                }
-
-                if (preg_match('/^(is|has|can|should|was|needs)[A-Z]/', $method->getName()) === 1) {
-                    ++$named;
-                    self::assertSame('bool', $returns, $name . ': a question returns a bool');
-                }
-
-                if (preg_match('/^(get|to|as)[A-Z]/', $method->getName()) === 1) {
-                    ++$named;
-                    self::assertNotSame('void', $returns, $name . ': a getter or a conversion returns something');
-                }
-
-                if (preg_match('/^set[A-Z]/', $method->getName()) === 1) {
-                    ++$named;
-                    self::assertContains($returns, ['void', 'self', 'static', $type->getName()], $name . ': a setter returns nothing or itself');
-                }
-            }
-
-            foreach ($type->getProperties() as $property) {
-                if (preg_match('/^(is|has)[A-Z]/', $property->getName()) === 1) {
-                    ++$named;
-                    self::assertSame('bool', (string) $property->getType(), $type->getName() . '::$' . $property->getName() . ': a boolean name holds a bool');
-                }
-            }
+            $named += self::checkMethodNames($type);
+            $named += self::checkPropertyNames($type);
         }
 
         self::assertGreaterThan(10, $named, 'the rule saw the names it checks');
         foreach (self::IMPOSED_NAMES as $name => $reason) {
             self::assertTrue(method_exists(...explode('::', $name)), $name . ' is still declared, ' . $reason);
         }
+    }
+
+    /** @param ReflectionClass<object> $type */
+    private static function checkMethodNames(ReflectionClass $type): int
+    {
+        $named = 0;
+        foreach ($type->getMethods() as $method) {
+            $returns = (string) $method->getReturnType();
+            $name = $type->getName() . '::' . $method->getName();
+            if (isset(self::IMPOSED_NAMES[$name]) || $method->getDeclaringClass()->getName() !== $type->getName()) {
+                continue;
+            }
+
+            if (preg_match('/^(is|has|can|should|was|needs)[A-Z]/', $method->getName()) === 1) {
+                ++$named;
+                self::assertSame('bool', $returns, $name . ': a question returns a bool');
+            }
+
+            if (preg_match('/^(get|to|as)[A-Z]/', $method->getName()) === 1) {
+                ++$named;
+                self::assertNotSame('void', $returns, $name . ': a getter or a conversion returns something');
+            }
+
+            if (preg_match('/^set[A-Z]/', $method->getName()) === 1) {
+                ++$named;
+                self::assertContains($returns, ['void', 'self', 'static', $type->getName()], $name . ': a setter returns nothing or itself');
+            }
+        }
+
+        return $named;
+    }
+
+    /** @param ReflectionClass<object> $type */
+    private static function checkPropertyNames(ReflectionClass $type): int
+    {
+        $named = 0;
+        foreach ($type->getProperties() as $property) {
+            if (preg_match('/^(is|has)[A-Z]/', $property->getName()) === 1) {
+                ++$named;
+                self::assertSame('bool', (string) $property->getType(), $type->getName() . '::$' . $property->getName() . ': a boolean name holds a bool');
+            }
+        }
+
+        return $named;
     }
 
     #[Test]
@@ -443,12 +460,8 @@ final class ArfaConformanceTest extends TestCase
 
                 ++$checked;
 
-                foreach ($call->getArgs() as $argument) {
-                    if ($argument->name === null && !$argument->unpack) {
-                        $offenders[] = sprintf('%s:%d', $relative, $call->getStartLine());
-
-                        break;
-                    }
+                if (array_any($call->getArgs(), static fn(Node\Arg $argument): bool => $argument->name === null && !$argument->unpack)) {
+                    $offenders[] = sprintf('%s:%d', $relative, $call->getStartLine());
                 }
             }
         }
@@ -917,6 +930,7 @@ final class ArfaConformanceTest extends TestCase
             'int' => 1,
             'string' => 'GET',
             'array' => [1, 2],
+            \KaririCode\Redis\Exception\ExchangeFailure::class => \KaririCode\Redis\Exception\ConnectionRefusedException::byNode(new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Connect, execution: Execution::NotSent)),
             Diagnostics::class => new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Read, execution: Execution::Unknown),
             default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
         };

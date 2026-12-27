@@ -123,3 +123,12 @@ Amended 2026-12-18 (milestone M4), as built:
 - redis.io "Command tips", "Multi-key operations", "Redis cluster
   specification"; Valkey 9.0 release notes (multiple databases in cluster);
   ADR-006; ADR-018; ADR-023.
+
+## Aggregate execution boundary (maintainer-approved amendment)
+
+A node-local rejection or not-sent failure cannot describe the aggregate
+when a sibling request was dispatched. Such a failure, and a failed merge
+with a successful sibling, is RD_4707 with aggregate execution Unknown and
+the original failure retained as cause. Pending connections are discarded.
+The whole operation is never replayed unless independently idempotent,
+regardless of the configured retry policy (SPEC-001 §8.2, §8.5, §9.1).
