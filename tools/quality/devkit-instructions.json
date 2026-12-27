@@ -3,35 +3,35 @@
     "php_version": "8.4.28",
     "lanes": {
         "encoder/jit": {
-            "instructions": 16252254,
+            "instructions": 16178844,
             "ratio": null
         },
         "encoder/opcache": {
-            "instructions": 20209710,
+            "instructions": 20268502,
             "ratio": null
         },
         "hash-slot/jit": {
-            "instructions": 21343964,
+            "instructions": 21390039,
             "ratio": null
         },
         "hash-slot/opcache": {
-            "instructions": 55882946,
+            "instructions": 56534724,
             "ratio": null
         },
         "parser/jit": {
-            "instructions": 11527006,
+            "instructions": 11525160,
             "ratio": null
         },
         "parser/opcache": {
-            "instructions": 14496769,
+            "instructions": 14693886,
             "ratio": null
         },
         "pipeline/jit": {
-            "instructions": 35194201,
+            "instructions": 35001065,
             "ratio": null
         },
         "pipeline/opcache": {
-            "instructions": 42035565,
+            "instructions": 42673032,
             "ratio": null
         }
     }

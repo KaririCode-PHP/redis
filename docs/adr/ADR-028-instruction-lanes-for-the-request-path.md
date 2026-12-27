@@ -102,3 +102,33 @@ pipeline of 1,000 commands.
 - kariricode/data-structure ADR-002, the structures lane.
 - PHP manual, OPcache runtime configuration, `opcache.file_update_protection`:
   https://www.php.net/manual/en/opcache.configuration.php
+
+## DevKit 1.14.0 calibration record
+
+The historical counts above are retained for traceability. On 2026-12-26,
+the maintainer authorized a controlled calibration only when the unchanged
+main already fails and the candidate introduces no instruction regression.
+
+Main `5a04ea7f48a943d4cc1cf83888123cdb131a5f68` and migration candidate
+`522341d4bb02291dac6bf6bce46ebf39717677e8` were measured in the same
+checkout path, with identical runtime lock, vendor tree, source, lane
+scripts, PHP 8.4.28 and 1% tolerance. Two alternating pairs (A/B/B/A)
+returned identical instruction counts in all eight lanes and zero GC runs:
+
+| Lane | Mode | Original reference | Main A1/A2 and candidate B1/B2 | Calibrated main |
+| --- | --- | ---: | ---: | ---: |
+| parser | opcache | 14,496,769 | 14,693,886 | 14,693,886 |
+| parser | jit | 11,527,006 | 11,525,198 | 11,525,160 |
+| encoder | opcache | 20,209,710 | 20,268,502 | 20,268,502 |
+| encoder | jit | 16,252,254 | 16,178,844 | 16,178,844 |
+| hash-slot | opcache | 55,882,946 | 56,534,724 | 56,534,724 |
+| hash-slot | jit | 21,343,964 | 21,390,039 | 21,390,039 |
+| pipeline | opcache | 42,035,565 | 42,673,051 | 42,673,032 |
+| pipeline | jit | 35,194,201 | 35,001,120 | 35,001,065 |
+
+The original main already exceeded the limit in parser, hash-slot and
+pipeline OPcache lanes. The new reference was generated exclusively on the
+detached, clean main by `kcode --no-docker perf:cachegrind --update-baseline`;
+no candidate measurement was used as the reference. No workload, runtime
+implementation, method or tolerance was changed. The final candidate must
+still pass every lane against this independently measured reference.
