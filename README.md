@@ -34,7 +34,7 @@ Redis and Valkey client for PHP 8.4, built from the official RESP specification 
 
 ## Status
 
-No release yet. The design is in [`docs/`](docs/): the client
+No tagged release yet. This repository currently provides a development candidate through milestone M3; its release admission is incomplete. The design is in [`docs/`](docs/): the client
 specification (SPEC-001) and 28 decision records. The code follows its
 milestones (SPEC-001 §18), one pull request each. Milestone M1 delivered
 the protocol, the command catalog, key extraction, hash slots and the error
@@ -45,8 +45,7 @@ typed commands cover the string, key, hash, list, set and sorted-set
 families and the server basics; pipelines, transactions and scripts run
 too; and instruction lanes measure the request path. Milestone M3 adds
 Sentinel: the client asks the Sentinels for the primary of a service and
-follows a failover. The cluster comes next (M4). Do not depend on this
-package until a tagged release appears.
+follows a failover. The cluster comes next (M4). Use the development branch for evaluation only. Cluster/M4 is outside this candidate; do not deploy it as an admitted release.
 
 ## Overview
 
@@ -158,8 +157,7 @@ What milestone M3 adds:
 
 ## Installation
 
-The package is not on Packagist yet. Add the repository, then require the
-development branch:
+The package has no published stable tag or Packagist package at this revision. To evaluate the development branch only, add the repository to a Composer project:
 
 ```bash
 composer config repositories.kariricode-redis vcs https://github.com/KaririCode-PHP/redis
@@ -167,6 +165,85 @@ composer require kariricode/redis:1.x-dev
 ```
 
 ## Usage
+
+### First result without a server
+
+Save the following as `redis-protocol.php` in the Composer project root, then run `php -d zend.assertions=1 -d assert.exception=1 redis-protocol.php`. The protocol layer works offline: encode a command, read the server's bytes, find the keys of a call and verify their hash slot.
+
+```php
+<?php
+
+declare(strict_types=1);
+
+use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Catalog\HashSlot;
+use KaririCode\Redis\Core\Catalog\KeyExtractor;
+use KaririCode\Redis\Core\Protocol\Encoder;
+use KaririCode\Redis\Core\Protocol\Parser;
+use KaririCode\Redis\Enum\ServerFamily;
+use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Reply\Map;
+
+require_once 'vendor/autoload.php';
+
+// What a connection writes: one RESP array of bulk strings.
+$bytes = (new Encoder())->encode(Command::of('zadd', 'board', 1.5, 'ana'));
+assert($bytes === "*4\r\n\$4\r\nZADD\r\n\$5\r\nboard\r\n\$3\r\n1.5\r\n\$3\r\nana\r\n");
+
+// What a connection reads, in any split: a RESP3 map, then a push.
+$parser = new Parser();
+$parser->feed("%2\r\n+server\r\n+valkey\r\n+proto\r\n:3\r\n>3\r\n+mes");
+$hello = $parser->next()?->value;
+assert($hello instanceof Map && ServerFamily::fromHello($hello->get('server')) === ServerFamily::Valkey);
+assert($parser->next() === null);
+$parser->feed("sage\r\n+news\r\n+hi\r\n");
+assert($parser->next()?->isPush() === true);
+
+// The keys of a call, as COMMAND GETKEYS reports them, and their slots.
+$argv = ['MSETEX', '2', '{user:1}:name', 'Ana', '{user:1}:city', 'Crato', 'EX', '60'];
+$spec = (new CommandCatalog())->resolve($argv, ServerFamily::Redis);
+$keys = (new KeyExtractor())->extract($spec, $argv)->names($argv);
+assert($keys === ['{user:1}:name', '{user:1}:city']);
+assert(HashSlot::of($keys[0]) === HashSlot::of($keys[1]));
+
+echo 'M1 works: ', count($keys), " keys in slot ", HashSlot::of($keys[0]), "\n";
+```
+
+### First client connection
+
+For a local evaluation, start a disposable Redis or Valkey server bound to `127.0.0.1` on an unused port. For example, with Redis already installed, run this in a separate terminal and stop it with Ctrl+C when finished:
+
+```bash
+redis-server --bind 127.0.0.1 --port 16379 --save "" --appendonly no
+```
+
+Save this code starting at `<?php` as `redis-quickstart.php` and run `php -d zend.assertions=1 -d assert.exception=1 redis-quickstart.php`. It writes a uniquely named key with a 60-second expiry, verifies the read and deletion, and closes its own client. Do not point it at a shared service.
+
+```php
+// illustrative — requires the disposable local server above
+<?php
+
+declare(strict_types=1);
+
+use KaririCode\Redis\Client;
+use KaririCode\Redis\Command\Expiry;
+
+require_once 'vendor/autoload.php';
+
+$client = Client::fromDsn('redis://127.0.0.1:16379/0?client_name=quickstart');
+$key = 'kariricode:quickstart:' . bin2hex(random_bytes(8));
+try {
+    assert($client->ping() === 'PONG');
+    assert($client->set($key, 'ana', Expiry::seconds(60)));
+    assert($client->get($key) === 'ana');
+    assert($client->del($key) === 1);
+    assert($client->get($key) === null);
+} finally {
+    $client->close();
+}
+```
+
+### Typed commands and raw execution
 
 The client runs any command against one server and returns the reply in
 PHP values: a missing key is `null`, a server error the exception of its
@@ -251,45 +328,6 @@ $client = new Client(new ClientConfig(
 $client->set('cart:42', 'ana'); // on the primary the Sentinels name, again after a failover
 ```
 
-The M1 layers work without a server: encode a command, read the server's
-bytes, find the keys of a call and the slot that serves them.
-
-```php
-<?php
-
-declare(strict_types=1);
-
-use KaririCode\Redis\Core\Catalog\CommandCatalog;
-use KaririCode\Redis\Core\Catalog\HashSlot;
-use KaririCode\Redis\Core\Catalog\KeyExtractor;
-use KaririCode\Redis\Core\Protocol\Encoder;
-use KaririCode\Redis\Core\Protocol\Parser;
-use KaririCode\Redis\Enum\ServerFamily;
-use KaririCode\Redis\ValueObject\Command;
-use KaririCode\Redis\ValueObject\Reply\Map;
-
-// What a connection writes: one RESP array of bulk strings.
-$bytes = (new Encoder())->encode(Command::of('zadd', 'board', 1.5, 'ana'));
-assert($bytes === "*4\r\n\$4\r\nZADD\r\n\$5\r\nboard\r\n\$3\r\n1.5\r\n\$3\r\nana\r\n");
-
-// What a connection reads, in any split: a RESP3 map, then a push.
-$parser = new Parser();
-$parser->feed("%2\r\n+server\r\n+valkey\r\n+proto\r\n:3\r\n>3\r\n+mes");
-$hello = $parser->next()?->value;
-assert($hello instanceof Map && ServerFamily::fromHello($hello->get('server')) === ServerFamily::Valkey);
-assert($parser->next() === null);
-$parser->feed("sage\r\n+news\r\n+hi\r\n");
-assert($parser->next()?->isPush() === true);
-
-// The keys of a call, as COMMAND GETKEYS reports them, and their slots.
-$argv = ['MSETEX', '2', '{user:1}:name', 'Ana', '{user:1}:city', 'Crato', 'EX', '60'];
-$spec = (new CommandCatalog())->resolve($argv, ServerFamily::Redis);
-$keys = (new KeyExtractor())->extract($spec, $argv)->names($argv);
-assert($keys === ['{user:1}:name', '{user:1}:city']);
-assert(HashSlot::of($keys[0]) === HashSlot::of($keys[1]));
-
-echo 'M1 works: ', count($keys), " keys in slot ", HashSlot::of($keys[0]), "\n";
-```
 
 ## Protocol
 
@@ -472,16 +510,11 @@ KaririCode Specification 4.8.1, ARFA 1.3 level 1 and OWASP ASVS 5.0 level 2,
 as `extra.kariricode` in `composer.json` declares. The conformance suite
 checks the rules it can measure (`tests/Conformance`),
 [SECURITY.md](SECURITY.md) maps the ASVS requirements to tests, and the
-quality records hold the measured gates:
-[QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) for milestone M2
-and [QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) for M1.
+[current candidate quality record (QD-V4103)](docs/quality/QD-V4103-COMPLIANCE.md) states the outstanding admission evidence and the applicable current specification. The historical measured quality records are [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) for milestone M3 and [QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) for M1. Historical passes do not admit this revision.
 
 ## Compatibility
 
-Before 1.0.0 nothing is promised. From 1.0.0, a minor or patch release keeps
-every `@api` type and its behaviour; `@experimental` and `@internal` types
-may change in any release; message texts, performance and the generated
-table's layout are never covered (ADR-025, Spec §32.3).
+This development candidate has 143 public types marked `@api` and 23 implementation types marked `@internal`. No `@experimental` type is declared. Before 1.0.0 nothing is promised. From 1.0.0, a minor or patch release keeps every `@api` type and its behaviour; `@experimental` and `@internal` types may change in any release. Message texts, performance and the generated table's layout are not covered (ADR-025, Spec §32.3). The annotations describe the intended compatibility boundary, not release admission.
 
 ## Development
 
