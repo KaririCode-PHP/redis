@@ -23,6 +23,30 @@ E-mail [security@kariricode.org](mailto:security@kariricode.org) with a descript
 version and a minimal reproduction. Do not open a public issue for
 vulnerabilities.
 
+## Risk-based remediation targets
+
+The maintainer records a private tracking identifier, the affected versions,
+the severity and exploitability, the owner, and the remediation deadline.
+The Specification §24.6 handling process remains in force: acknowledge a
+report within seven calendar days and triage within fourteen, with exposed
+credentials and exploited vulnerabilities handled first.
+
+| Confirmed risk | Remediation target |
+|---|---|
+| Critical or actively exploited | Immediate triage; remediate within 7 calendar days |
+| High | Remediate within 30 calendar days |
+| Medium | Remediate within 90 calendar days |
+| Low | Remediate within 180 calendar days |
+
+These are risk-based engineering targets, not a service-level guarantee;
+an earlier
+deadline imposed by the incident, a stricter policy, or law takes priority.
+The owner may explicitly approve a time-limited exception with documented
+scope, rationale, compensating mitigation and expiry. Review the exception
+before expiry; it never converts failed or incomplete mandatory release
+controls into a pass. Validate the fixed revision through all applicable
+quality and security gates and coordinate disclosure under §24.6.
+
 ## Supported Versions
 
 | Version | Status |
