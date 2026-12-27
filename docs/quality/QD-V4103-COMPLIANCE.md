@@ -18,6 +18,11 @@ not evidence for this successor. Public type inventory: 143 `@api`, 23
 public API types without a runnable fenced example. The candidate requires
 continued content review of C1–C5 and execution of its documentation examples.
 
+The first API documentation increment replaces 25 short-form examples in
+value objects, RESP3 replies and configuration with executable behavior
+assertions; 90 public types still need runnable examples. The increment
+changes docblocks only and does not revise runtime code or toolchain locks.
+
 ## Outstanding admission evidence
 
 This record does not replace exact-revision quality, coverage, mutation,

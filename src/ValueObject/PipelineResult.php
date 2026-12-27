@@ -27,10 +27,17 @@ use KaririCode\Redis\ValueObject\Reply\ErrorReply;
  * Side effects: none, apart from `throwFirstError()`.
  *
  * Example:
- *     $result = $client->pipeline(Command::of('INCR', 'hits'), Command::of('LPOP', 'hits'));
- *     $result->values()[0];  // 1
- *     $result->isError(1);   // true: LPOP on a string
- *     $result->throwFirstError(); // WrongTypeException
+ * ```php
+ * use KaririCode\Redis\ValueObject\PipelineResult;
+ * use KaririCode\Redis\ValueObject\Reply\ErrorReply;
+ *
+ * // Two recorded replies, not a new exchange.
+ * $reply = ErrorReply::parse('WRONGTYPE wrong kind of value');
+ * $result = new PipelineResult([1, $reply], static fn(int $position): mixed => throw new LogicException('Rejected result at ' . $position));
+ * assert(count($result) === 2 && $result->values()[0] === 1);
+ * assert($result->isError(1) && !$result->isError(0));
+ * assert($result->errors() === [1 => $reply]);
+ * ```
  *
  * References: ADR-004; ADR-007; ADR-014; SPEC-001 §8.2, §8.3.
  *

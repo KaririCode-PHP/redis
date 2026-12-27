@@ -16,7 +16,14 @@ use KaririCode\Redis\Contract\FindKeys;
  *
  * Side effects: none.
  *
- * Example: `(new UnknownKeys())->bounds(['SORT', 'k'], 1) === null`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\UnknownKeys;
+ *
+ * $rule = new UnknownKeys();
+ * assert(!$rule->isKnown());
+ * assert($rule->bounds(['SORT', 'orders'], 1) === null);
+ * ```
  *
  * References: redis.io "Command key specifications" (unknown); ADR-006.
  *

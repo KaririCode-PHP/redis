@@ -18,8 +18,20 @@ use KaririCode\Redis\Exception\InvalidOptionException;
  *
  * Side effects: none.
  *
- * Example: `new ParserLimits(bulkBytes: 64 * 1024 * 1024)` for a client that
- * never stores values above 64 MB.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Configuration\ParserLimits;
+ * use KaririCode\Redis\Exception\InvalidOptionException;
+ *
+ * $limits = new ParserLimits(bulkBytes: 1024, depth: 8);
+ * assert($limits->bulkBytes === 1024 && $limits->depth === 8);
+ * try {
+ *     new ParserLimits(depth: 0);
+ *     assert(false);
+ * } catch (InvalidOptionException) {
+ *     // A zero depth is invalid.
+ * }
+ * ```
  *
  * References: ADR-005; SPEC-001 §4.3.
  *

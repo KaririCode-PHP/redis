@@ -20,8 +20,14 @@ use KaririCode\Redis\Exception\InvalidOptionException;
  * Side effects: none; nothing is resolved or connected here.
  *
  * Example:
- *     Endpoint::tcp('::1', 6380)->address();       // 'tcp://[::1]:6380'
- *     Endpoint::unix('/run/redis.sock')->label();  // '/run/redis.sock'
+ * ```php
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * assert(Endpoint::tcp('::1', 6380)->address() === 'tcp://[::1]:6380');
+ * $socket = Endpoint::unix('/run/redis.sock');
+ * assert($socket->isUnix() && $socket->label() === '/run/redis.sock');
+ * assert(!Endpoint::isTcpAddress('localhost', 0));
+ * ```
  *
  * References: ADR-016; SPEC-001 §10.2.
  *

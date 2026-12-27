@@ -19,9 +19,15 @@ namespace KaririCode\Redis\ValueObject;
  * Side effects: none.
  *
  * Example:
- *     do {
- *         $result = $client->transaction(fn(): array => [Command::of('INCRBY', 'balance', -10)], watch: ['balance']);
- *     } while ($result->isAborted());
+ * ```php
+ * use KaririCode\Redis\ValueObject\TransactionResult;
+ * use KaririCode\Redis\ValueObject\PipelineResult;
+ *
+ * $aborted = TransactionResult::aborted();
+ * assert($aborted->isAborted() && count($aborted->replies()) === 0);
+ * $committed = TransactionResult::committed(PipelineResult::empty());
+ * assert($committed->isCommitted() && !$committed->isAborted());
+ * ```
  *
  * References: redis.io "Transactions"; ADR-007; ADR-014; SPEC-001 §8.3.
  *

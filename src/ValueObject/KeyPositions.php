@@ -17,7 +17,15 @@ namespace KaririCode\Redis\ValueObject;
  *
  * Side effects: none.
  *
- * Example: `$positions->names(['MGET', 'a', 'b']) === ['a', 'b']` for `[1, 2]`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\KeyPositions;
+ *
+ * $positions = KeyPositions::of([2, 1, 2]);
+ * assert($positions->keys === [1, 2]);
+ * assert($positions->names(['MGET', 'a', 'b']) === ['a', 'b']);
+ * assert($positions->isComplete && !$positions->isEmpty());
+ * ```
  *
  * References: redis.io "Command key specifications" (not_key, incomplete);
  * ADR-006; ADR-015; SPEC-001 §5.3.

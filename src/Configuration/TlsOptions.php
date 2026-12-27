@@ -22,7 +22,15 @@ use KaririCode\Redis\Exception\TlsUnavailableException;
  *
  * Side effects: none.
  *
- * Example: `new TlsOptions(enabled: true, caFile: '/etc/ssl/redis-ca.pem')`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Configuration\TlsOptions;
+ *
+ * $tls = new TlsOptions(enabled: true);
+ * $context = $tls->contextOptions('cache.internal');
+ * assert($tls->verify && $tls->minimumVersion === '1.2');
+ * assert($context['verify_peer'] === true && $context['verify_peer_name'] === true);
+ * ```
  *
  * References: ADR-016; SPEC-001 §10.3, §11.
  *
