@@ -87,6 +87,12 @@ Level 2 is the target. The controls of M1 map to these tests:
 | No shared mutable state | the conformance rules on static and service state |
 | No secrets committed | `kcode secret:scan` and its self-test |
 
+## Fail-closed verification
+
+Run `kcode test --group=fail-closed` to execute the existing controls for
+malformed frames, rejected limits, command-name injection, handshake refusals
+and interrupted or invalid replies, using the recorded transport fault fixtures.
+
 ## Supply Chain
 
 - Runtime dependencies are `kariricode/contract` and `kariricode/exception`;

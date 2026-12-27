@@ -20,6 +20,7 @@ use KaririCode\Redis\ValueObject\Reply\Push;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -268,6 +269,7 @@ final class ParserTest extends TestCase
 
     #[Test]
     #[DataProvider('malformedFrames')]
+    #[Group('fail-closed')]
     public function refusesFramesTheGrammarForbids(string $wire, string $rule): void
     {
         $parser = new Parser();
@@ -374,6 +376,7 @@ final class ParserTest extends TestCase
      */
     #[Test]
     #[DataProvider('limits')]
+    #[Group('fail-closed')]
     public function refusesWhatABoundExceedsBeforeBufferingIt(array $limits, string $wire, string $message): void
     {
         $parser = new Parser(new ParserLimits(...$limits));

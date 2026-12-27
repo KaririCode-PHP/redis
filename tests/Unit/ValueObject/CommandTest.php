@@ -11,6 +11,7 @@ use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Key;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -42,6 +43,7 @@ final class CommandTest extends TestCase
     #[TestWith(["GET\r\nFLUSHALL"])]
     #[TestWith(["GET\n"])]
     #[TestWith(['GÉT'])]
+    #[Group('fail-closed')]
     public function refusesNamesThatAreNotOneWord(string $name): void
     {
         try {
