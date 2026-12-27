@@ -241,28 +241,7 @@ final class ArfaConformanceTest extends TestCase
 
         foreach (self::sourceFiles() as $relative => $code) {
             $type = self::reflect($relative);
-            foreach ($type->getMethods() as $method) {
-                $returns = (string) $method->getReturnType();
-                $name = $type->getName() . '::' . $method->getName();
-                if (isset(self::IMPOSED_NAMES[$name]) || $method->getDeclaringClass()->getName() !== $type->getName()) {
-                    continue;
-                }
-
-                if (preg_match('/^(is|has|can|should|was|needs)[A-Z]/', $method->getName()) === 1) {
-                    ++$named;
-                    self::assertSame('bool', $returns, $name . ': a question returns a bool');
-                }
-
-                if (preg_match('/^(get|to|as)[A-Z]/', $method->getName()) === 1) {
-                    ++$named;
-                    self::assertNotSame('void', $returns, $name . ': a getter or a conversion returns something');
-                }
-
-                if (preg_match('/^set[A-Z]/', $method->getName()) === 1) {
-                    ++$named;
-                    self::assertContains($returns, ['void', 'self', 'static', $type->getName()], $name . ': a setter returns nothing or itself');
-                }
-            }
+            $named += self::assertMethodNames($type);
 
             foreach ($type->getProperties() as $property) {
                 if (preg_match('/^(is|has)[A-Z]/', $property->getName()) === 1) {
@@ -276,6 +255,37 @@ final class ArfaConformanceTest extends TestCase
         foreach (self::IMPOSED_NAMES as $name => $reason) {
             self::assertTrue(method_exists(...explode('::', $name)), $name . ' is still declared, ' . $reason);
         }
+    }
+
+    /** @param ReflectionClass<object> $type */
+    private static function assertMethodNames(ReflectionClass $type): int
+    {
+        $named = 0;
+
+        foreach ($type->getMethods() as $method) {
+            $returns = (string) $method->getReturnType();
+            $name = $type->getName() . '::' . $method->getName();
+            if (isset(self::IMPOSED_NAMES[$name]) || $method->getDeclaringClass()->getName() !== $type->getName()) {
+                continue;
+            }
+
+            if (preg_match('/^(is|has|can|should|was|needs)[A-Z]/', $method->getName()) === 1) {
+                ++$named;
+                self::assertSame('bool', $returns, $name . ': a question returns a bool');
+            }
+
+            if (preg_match('/^(get|to|as)[A-Z]/', $method->getName()) === 1) {
+                ++$named;
+                self::assertNotSame('void', $returns, $name . ': a getter or a conversion returns something');
+            }
+
+            if (preg_match('/^set[A-Z]/', $method->getName()) === 1) {
+                ++$named;
+                self::assertContains($returns, ['void', 'self', 'static', $type->getName()], $name . ': a setter returns nothing or itself');
+            }
+        }
+
+        return $named;
     }
 
     #[Test]
@@ -433,18 +443,25 @@ final class ArfaConformanceTest extends TestCase
 
                 ++$checked;
 
-                foreach ($call->getArgs() as $argument) {
-                    if ($argument->name === null && !$argument->unpack) {
-                        $offenders[] = sprintf('%s:%d', $relative, $call->getStartLine());
-
-                        break;
-                    }
+                if (self::hasUnnamedArgument($call)) {
+                    $offenders[] = sprintf('%s:%d', $relative, $call->getStartLine());
                 }
             }
         }
 
         self::assertGreaterThan(0, $checked);
         self::assertSame([], $offenders, 'Spec 4.8.1 §30: name the arguments of every call with three or more.');
+    }
+
+    private static function hasUnnamedArgument(Node\Expr\CallLike $call): bool
+    {
+        foreach ($call->getArgs() as $argument) {
+            if ($argument->name === null && !$argument->unpack) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     #[Test]
