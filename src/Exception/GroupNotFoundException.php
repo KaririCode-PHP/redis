@@ -21,11 +21,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (GroupNotFoundException $e) {
- *         $e->diagnostics->serverError; // the server's words
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\GroupNotFoundException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Read, execution: Execution::Rejected, command: 'XREADGROUP', serverError: 'NOGROUP');
+ * $error = GroupNotFoundException::byServer($observed);
+ * assert($error->errorCode === RedisCode::GroupNotFound);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::Rejected);
+ * assert($error->diagnostics->serverError === 'NOGROUP');
+ * ```
  *
  * References: ADR-007; ADR-027; SPEC-001 §9.1, §9.2, §9.3; redis.io
  * "Redis error handling".

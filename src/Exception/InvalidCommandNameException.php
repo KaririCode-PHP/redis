@@ -22,7 +22,18 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     Command::of("GET\r\nFLUSHALL"); // throws InvalidCommandNameException
+ * ```php
+ * use KaririCode\Redis\Exception\InvalidCommandNameException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\ValueObject\Command;
+ *
+ * try {
+ *     Command::of('');
+ *     assert(false);
+ * } catch (InvalidCommandNameException $error) {
+ *     assert($error->errorCode === RedisCode::CommandNameInvalid);
+ * }
+ * ```
  *
  * References: ADR-005; ADR-007; ADR-027; SPEC-001 §4.1, §9.1.
  *

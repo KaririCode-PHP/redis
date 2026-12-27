@@ -20,11 +20,18 @@ use Throwable;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (RedisException $e) {
- *         $code = $e->errorCode; // a RedisCode case
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\RedisException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\Dsn;
+ *
+ * try {
+ *     Dsn::parse('memcached://cache');
+ *     assert(false);
+ * } catch (RedisException $error) {
+ *     assert($error->errorCode === RedisCode::DsnSchemeUnsupported);
+ * }
+ * ```
  *
  * References: ADR-007; ADR-027; kariricode/contract ADR-005 and ADR-011
  * (exception families).

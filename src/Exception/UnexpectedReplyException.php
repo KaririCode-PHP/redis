@@ -30,11 +30,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->execute(Command::of('GET', 'session:42'));
- *     } catch (UnexpectedReplyException $e) {
- *         $e->diagnostics->command; // 'RESET'
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\UnexpectedReplyException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Handshake, execution: Execution::Unknown, command: 'RESET', bytesRead: 5);
+ * $error = UnexpectedReplyException::toReset($observed);
+ * assert($error->errorCode === RedisCode::UnexpectedReply);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::Unknown);
+ * assert($error->diagnostics->phase === Phase::Handshake);
+ * ```
  *
  * References: ADR-004; ADR-008; ADR-012; ADR-015; ADR-026; ADR-027; SPEC-001 §4.5, §6.2, §8.1, §9.1, §9.3, §13.6.
  *

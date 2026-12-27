@@ -20,7 +20,10 @@ continued content review of C1–C5 and execution of its documentation examples.
 
 The first API documentation increment replaces 25 short-form examples in
 value objects, RESP3 replies and configuration with executable behavior
-assertions; 90 public types still need runnable examples. The increment
+assertions. A second increment adds 56 exception examples, distinguishing
+observed diagnostics, real local configuration/protocol rejection and stable
+error codes from a genuine network failure. 34 public types still need
+runnable examples. Both increments
 changes docblocks only and does not revise runtime code or toolchain locks.
 
 ## Outstanding admission evidence

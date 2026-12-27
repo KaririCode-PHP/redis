@@ -21,7 +21,18 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     Dsn::parse('memcached://cache'); // throws UnsupportedSchemeException
+ * ```php
+ * use KaririCode\Redis\Exception\UnsupportedSchemeException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\Dsn;
+ *
+ * try {
+ *     Dsn::parse('memcached://cache');
+ *     assert(false);
+ * } catch (UnsupportedSchemeException $error) {
+ *     assert($error->errorCode === RedisCode::DsnSchemeUnsupported);
+ * }
+ * ```
  *
  * References: ADR-016; ADR-027; SPEC-001 §9.1, §10.2, §18.
  *

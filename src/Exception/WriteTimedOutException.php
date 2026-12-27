@@ -24,11 +24,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (WriteTimedOutException $e) {
- *         $e->diagnostics->bytesWritten; // what the node took before the budget ran out
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\WriteTimedOutException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Write, execution: Execution::Unknown, command: 'SET', bytesWritten: 12, elapsedMs: 2000, limitMs: 2000);
+ * $error = WriteTimedOutException::withinBudget($observed);
+ * assert($error->errorCode === RedisCode::WriteTimedOut);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::Unknown);
+ * assert($error->diagnostics->phase === Phase::Write);
+ * ```
  *
  * References: ADR-007; ADR-008; ADR-009; ADR-027; SPEC-001 §6, §8.5, §9.1, §9.3.
  *

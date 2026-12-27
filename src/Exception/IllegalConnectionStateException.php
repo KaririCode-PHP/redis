@@ -23,12 +23,16 @@ use KaririCode\Redis\Enum\ConnectionState;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $lifecycle->after(ConnectionEvent::Replied);
- *     } catch (IllegalConnectionStateException $e) {
- *         $e->state; // ConnectionState::Ready
- *         $e->event; // ConnectionEvent::Replied
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\IllegalConnectionStateException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\ConnectionState;
+ * use KaririCode\Redis\Enum\ConnectionEvent;
+ *
+ * $error = IllegalConnectionStateException::forbidden(ConnectionState::Ready, ConnectionEvent::Replied);
+ * assert($error->errorCode === RedisCode::IllegalConnectionState);
+ * assert($error->state === ConnectionState::Ready && $error->event === ConnectionEvent::Replied);
+ * ```
  *
  * References: ADR-008; ADR-027; SPEC-001 §6.1, §9.1.
  *

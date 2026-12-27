@@ -25,11 +25,21 @@ use KaririCode\Exception\RuntimeException as RuntimeFailure;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $parser->next();
- *     } catch (ReplyLimitExceededException $e) {
- *         $e->maximum; // raise ParserLimits if the reply is expected
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\ReplyLimitExceededException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\ParserLimits;
+ * use KaririCode\Redis\Core\Protocol\Parser;
+ *
+ * try {
+ *     $parser = new Parser(new ParserLimits(lineBytes: 4));
+ *     $parser->feed("+hello\r\n");
+ *     $parser->next();
+ *     assert(false);
+ * } catch (ReplyLimitExceededException $error) {
+ *     assert($error->errorCode === RedisCode::ReplyLimitExceeded && $error->maximum === 4);
+ * }
+ * ```
  *
  * References: ADR-005; ADR-007; ADR-027; SPEC-001 §4.3, §9.1.
  *

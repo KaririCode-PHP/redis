@@ -28,7 +28,14 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     $client->execute(Command::of('SELECT', 2)); // throws CommandNotAllowedException
+ * ```php
+ * use KaririCode\Redis\Exception\CommandNotAllowedException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ *
+ * $error = CommandNotAllowedException::subscribesOutsideTheSubscriber('SUBSCRIBE');
+ * assert($error->errorCode === RedisCode::CommandNotAllowed);
+ * assert(str_contains($error->getMessage(), 'SUBSCRIBE'));
+ * ```
  *
  * References: ADR-008; ADR-015; ADR-018; ADR-027; SPEC-001 §8.1, §9.1, §13.6.
  *

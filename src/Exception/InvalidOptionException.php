@@ -22,7 +22,18 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     new ParserLimits(depth: 0); // throws InvalidOptionException
+ * ```php
+ * use KaririCode\Redis\Exception\InvalidOptionException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\ParserLimits;
+ *
+ * try {
+ *     new ParserLimits(depth: 0);
+ *     assert(false);
+ * } catch (InvalidOptionException $error) {
+ *     assert($error->errorCode === RedisCode::OptionInvalid);
+ * }
+ * ```
  *
  * References: ADR-007; ADR-009; ADR-012; ADR-016; ADR-027; SPEC-001 §6.3, §8.5, §9.1, §10.
  *
