@@ -8,6 +8,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Security assurance
 
+- Refuse configurations that disable TLS peer or host name verification
+  (RD_4603), including the former DSN option. Use a trusted CA file for
+  private deployments. The component follows Specification §23.3; no
+  unverified TLS mode is supported.
+- Expand the M3 security control map, record the completed hosted M3 tests
+  and distinguish them from outstanding release admission.
+
 - Expose the existing rejection and fault-injection controls through the
   required `fail-closed` PHPUnit group (Specification §24.2). No test
   assertion or runtime behavior is changed.

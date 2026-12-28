@@ -8,6 +8,7 @@ use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\ServerFamily;
+use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Tests\Support\LocalServer;
 use KaririCode\Redis\Tests\Support\ServerConnection;
 use KaririCode\Redis\ValueObject\Deadline;
@@ -113,12 +114,11 @@ final class StreamTransportTest extends ServerTestCase
     }
 
     #[Test]
-    public function acceptsAnyCertificateWhenVerificationIsOff(): void
+    public function refusesToCreateUnverifiedTlsOptions(): void
     {
-        [$endpoint] = self::tlsEndpoint();
+        $this->expectException(InvalidOptionException::class);
 
-        self::assertNull($this->transport->open($endpoint, new TlsOptions(enabled: true, verify: false), Deadline::in(2_000)));
-        self::assertSame("+PONG\r\n", $this->exchange(self::PING, Deadline::in(2_000)));
+        new TlsOptions(enabled: true, verify: false);
     }
 
     #[Test]

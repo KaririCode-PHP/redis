@@ -62,7 +62,7 @@ final readonly class ClientConfig
 
     private const array SWITCHES = ['0' => false, '1' => true];
 
-    private const array VERIFY = ['full' => true, 'none' => false];
+    private const array VERIFY = ['full' => true];
 
     private const int MAXIMUM_PREFIX_BYTES = 256;
 

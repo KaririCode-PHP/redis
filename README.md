@@ -90,7 +90,8 @@ What milestone M1 delivers:
 What milestone M2 adds:
 
 - **One connection per client, discarded on any doubt**: TCP, Unix sockets
-  and TLS (peer and host name verified by default). A timeout, an end of
+  and TLS (peer and host name verification required; configure a trusted CA
+  for private deployments). A timeout, an end of
   file, a reset or a malformed reply closes the socket, so a late reply is
   never read as another command's; after `fork()` the child opens its own.
 - **One deadline per call**, bounding the connect, the handshake, the write

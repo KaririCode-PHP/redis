@@ -10,11 +10,12 @@ use KaririCode\Redis\Exception\TlsUnavailableException;
 
 /**
  * TLS for a connection (`rediss`): the peer certificate and its host name
- * are verified by default, SNI is sent, TLS 1.2 is the lowest version
+ * are always verified, SNI is sent, TLS 1.2 is the lowest version
  * accepted, and a client certificate with its key gives mutual TLS.
  *
  * Preconditions: ext-openssl is loaded when TLS is on (RD_4605); the
- * minimum version is `1.2` or `1.3`; a key file comes with its certificate
+ * verification must be enabled (RD_4603); the minimum version is `1.2` or
+ * `1.3`; a key file comes with its certificate
  * file; files are given only when TLS is on. Whether the files exist is
  * found out by the TLS handshake (RD_4623).
  *
@@ -41,7 +42,7 @@ final readonly class TlsOptions
     private const array VERSIONS = ['1.2', '1.3'];
 
     /**
-     * @throws InvalidOptionException when the minimum version is not 1.2 or 1.3
+     * @throws InvalidOptionException when verification is disabled or the minimum version is not 1.2 or 1.3
      * @throws ConflictingOptionsException when the options contradict each other
      * @throws TlsUnavailableException when TLS is on and ext-openssl is not loaded
      */
@@ -54,6 +55,10 @@ final readonly class TlsOptions
         public string $minimumVersion = '1.2',
         public string $serverName = '',
     ) {
+        if (!$verify) {
+            throw InvalidOptionException::tlsVerificationRequired();
+        }
+
         if (!in_array(needle: $minimumVersion, haystack: self::VERSIONS, strict: true)) {
             throw InvalidOptionException::tlsVersionUnknown();
         }
@@ -80,8 +85,8 @@ final readonly class TlsOptions
     public function contextOptions(string $host): array
     {
         $options = [
-            'verify_peer' => $this->verify,
-            'verify_peer_name' => $this->verify,
+            'verify_peer' => true,
+            'verify_peer_name' => true,
             'allow_self_signed' => false,
             'SNI_enabled' => true,
             'peer_name' => $this->serverName !== '' ? $this->serverName : $host,

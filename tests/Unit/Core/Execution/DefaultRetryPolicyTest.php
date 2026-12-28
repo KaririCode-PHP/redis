@@ -34,6 +34,7 @@ use KaririCode\Redis\Exception\WrongTypeException;
 use KaririCode\Redis\ValueObject\Diagnostics;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 use Throwable;
@@ -98,6 +99,7 @@ final class DefaultRetryPolicyTest extends TestCase
 
     #[Test]
     #[DataProvider('final')]
+    #[Group('fail-closed')]
     public function neverRetriesWhatMayHaveRunOrWillFailAgain(Throwable $failure): void
     {
         self::assertFalse(new DefaultRetryPolicy()->shouldRetry($failure, 1));

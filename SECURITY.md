@@ -92,30 +92,58 @@ The threats milestone M1 answers, in the layers that need no server:
   correlation ID, so commands, limits and class names stay in the logs
   (CWE-209, ADR-027).
 
-Connections, TLS, credentials and their threats (credentials in logs or
-dumps, a connection reused in an unknown state, a host that does not
-answer) arrive with milestones M2 to M7, with their own controls in
-SPEC-001 §11.
+M2 and M3 add the following transport and routing controls:
+
+| Asset or threat | Component control | Residual obligation |
+|---|---|---|
+| TLS peer identity and confidentiality | TLS verifies both peer trust and the expected host name; disabled verification is rejected before a connection opens (RD_4603). | Require TLS where the deployment needs encryption, supply the trusted CA store, and configure server-side certificate and ACL policies. Plain TCP or a Unix socket remains an explicit configuration choice. |
+| Credentials and diagnostics | Credentials, DSNs and configuration redact secrets; authentication errors do not cause a protocol fallback. | Obtain credentials from the application's protected configuration; do not log input or raw commands. Credential providers are planned for M7. |
+| An uncertain exchange after connection failure | Incomplete, malformed or abandoned exchanges poison the connection. Unknown execution never becomes a success; retry uses the configured idempotency and execution rules (ADR-008, ADR-012). | Treat uncertain effects as uncertain and independently reconcile non-idempotent writes. |
+| A stale Sentinel resolution | The selected node is checked with `ROLE` before sending the caller's command; failed connection or primary-role changes trigger rediscovery. | Configure trusted Sentinels and network access, including TLS where required; Sentinel convergence still defines the interval in which a live old primary can accept writes. |
+| A peer that stops responding | Connection, read and operation budgets and parser limits bound configured waits and reply processing. | Set application-appropriate deadlines and resource budgets; operating-system DNS timeouts retain the documented limitations. |
+
+M4 cluster execution, replicas and read preference are outside this M3
+candidate; later subscriber, session, locking, credential-provider and
+failover controls remain planned. No assurance claim is made for their
+unimplemented behaviors.
 
 ## ASVS 5.0
 
-Level 2 is the target. The controls of M1 map to these tests:
+Level 2 is the target. These are the component-owned M1–M3 controls and
+the tests behind the scoped claim; deployment requirements remain with the
+application and the server.
 
 | Control | Test |
 |---|---|
-| Arguments are data, never commands (V1 encoding) | `EncoderTest::keepsCarriageReturnsAndLineFeedsInsideTheirBulkString`, `CommandTest::refusesNamesThatAreNotOneWord`, `ProtocolAgreementTest::roundTripsBinaryValuesAndNumbers` |
-| Input from the server validated by type and grammar (V1, V2) | `ParserTest::refusesFramesTheGrammarForbids`, `ProtocolAgreementTest::readsEveryTypeTheServerSends` |
-| Resource limits on input before it is buffered (V2, V13) | `ParserTest::refusesWhatABoundExceedsBeforeBufferingIt`, `ParserTest::usesTheDocumentedLimitsByDefault` |
-| Errors fail closed, coded, without secrets (V16) | `ExceptionsTest`, the conformance rules on named constructors and contract families, `ArfaConformanceTest::noExceptionIsAFaultOfTheCaller` |
+| V1.2.4 — arguments are data, never commands | `EncoderTest::keepsCarriageReturnsAndLineFeedsInsideTheirBulkString`, `CommandTest::refusesNamesThatAreNotOneWord`, `ProtocolAgreementTest::roundTripsBinaryValuesAndNumbers` |
+| V2.2.1 — input from the server validated by type and grammar | `ParserTest::refusesFramesTheGrammarForbids`, `ProtocolAgreementTest::readsEveryTypeTheServerSends` |
+| V2.2.1, V15.1.3 — resource limits on input before it is buffered | `ParserTest::refusesWhatABoundExceedsBeforeBufferingIt`, `ParserTest::usesTheDocumentedLimitsByDefault` |
+| V16.5.1, V16.5.3 — errors fail closed, coded, without secrets | `ExceptionsTest`, the conformance rules on named constructors and contract families, `ArfaConformanceTest::noExceptionIsAFaultOfTheCaller` |
 | Keys routed as the server reads them | `KeyExtractorTest`, `NativeKeyExtractorTest`, `KeyExtractionAgreementTest` |
 | No shared mutable state | the conformance rules on static and service state |
+| V12.1.1 — TLS protocol floor | `ClientConfigTest::buildsTheTlsContextOfAConnection`, `StreamTransportTest::negotiatesTlsAndVerifiesTheServer` |
+| V12.3.2, V12.3.4 — peer and host name verification, configured trust store | `ClientConfigTest::refusesToDisableTlsVerification`, `DsnTest::refusesAParameterValueOutOfRange`, `StreamTransportTest::negotiatesTlsAndVerifiesTheServer`, `StreamTransportTest::refusesAServerItCannotVerify`, `StreamTransportTest::refusesACertificateForAnotherName` |
+| V16.5.1 — redaction and authentication failure | `DsnTest::neverRepeatsTheSecret`, `ConnectionTest::failsWrongCredentialsWithoutFallingBack`, `ConnectionTest::namesTheCommandAndItsSubcommandButNeverAnArgument` |
+| V16.5.2, V16.5.3 — secure recovery and rejection of unknown outcome | `ConnectionTest::failsAReadThatTimesOutAndNeverReadsItsBytesAgain`, `ConnectionTest::discardsTheConnectionWhenAReplyBreaksTheGrammar`, `DefaultRetryPolicyTest::neverRetriesWhatMayHaveRunOrWillFailAgain`, `SentinelRouterTest::failsWithTheRoleMismatchWhenTheDeadlineComesBeforeThePause`, `SentinelTest::writesToTheNewPrimaryAfterAFailover` |
+| V15.1.1 — risk-based dependency remediation | See the owner-approved risk-based targets above. |
+| V15.1.2 — inventory and dependency audits | committed locks, `kcode sbom`, `composer security`; exact G6 receipt remains required. |
 | No secrets committed | `kcode secret:scan` and its self-test |
+
+ASVS V12.3.1 (encryption of deployed service connections), V12.1.2
+(cipher-suite policy), V12.1.3 (server-side verification of client certificates),
+V13.3.1–V13.3.2 (application secrets management and least privilege), and
+business authorization are integration obligations. This client neither sets
+the server's TLS and authorization policy nor supplies an application vault.
+The current package declaration is a historical target, not an independent
+G6 admission or a claim that a downstream deployment satisfies ASVS.
 
 ## Fail-closed verification
 
 Run `kcode test --group=fail-closed` to execute the existing controls for
 malformed frames, rejected limits, command-name injection, handshake refusals
 and interrupted or invalid replies, using the recorded transport fault fixtures.
+TLS configuration rejection and retry/Sentinel refusal controls are also
+selected; real TLS and Sentinel integration cases remain in the full suite.
 
 ## Supply Chain
 
@@ -134,13 +162,17 @@ and interrupted or invalid replies, using the recorded transport fault fixtures.
 - `composer sbom` writes a CycloneDX 1.5 document (`kcode sbom`); CI keeps
   it as a build artifact.
 - The toolchain is pinned in `devkit.php` and `devkit.lock`; CI installs
-  kcode 1.9.2 with a verified SHA-256, pins every action by its full commit
+  the declared signed and attested DevKit 1.14.0 with a verified SHA-256, pins every action by its full commit
   SHA, builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
   checked, and runs the dependency review on pull requests.
 - Release tags are created and signed by the maintainer (Specification 4.8.1
   §32.2).
 
 ## Hardening checklist for applications
+
+- Require TLS for protected service connections and use the correct trusted
+  CA and expected server name. Do not disable verification; such
+  configurations are refused.
 
 - Keep `ParserLimits` at their defaults, or lower them to what your
   commands return; raise one only for a reply you expect.

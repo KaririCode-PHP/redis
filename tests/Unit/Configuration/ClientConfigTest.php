@@ -18,6 +18,7 @@ use KaririCode\Redis\ValueObject\Credentials;
 use KaririCode\Redis\ValueObject\Endpoint;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
@@ -169,7 +170,7 @@ final class ClientConfigTest extends TestCase
     public function buildsTheTlsContextOfAConnection(): void
     {
         $verified = (new TlsOptions(enabled: true, caFile: '/ca.pem'))->contextOptions('cache.internal');
-        $relaxed = (new TlsOptions(enabled: true, verify: false, certFile: '/c.pem', keyFile: '/k.pem', minimumVersion: '1.3', serverName: 'sni.internal'))
+        $mutual = (new TlsOptions(enabled: true, certFile: '/c.pem', keyFile: '/k.pem', minimumVersion: '1.3', serverName: 'sni.internal'))
             ->contextOptions('10.0.0.5');
 
         self::assertTrue($verified['verify_peer']);
@@ -181,12 +182,24 @@ final class ClientConfigTest extends TestCase
         self::assertSame('/ca.pem', $verified['cafile']);
         self::assertArrayNotHasKey('local_cert', $verified);
 
-        self::assertFalse($relaxed['verify_peer']);
-        self::assertFalse($relaxed['verify_peer_name']);
-        self::assertSame('sni.internal', $relaxed['peer_name']);
-        self::assertSame(STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT, $relaxed['crypto_method']);
-        self::assertSame(['/c.pem', '/k.pem'], [$relaxed['local_cert'], $relaxed['local_pk']]);
-        self::assertArrayNotHasKey('cafile', $relaxed);
+        self::assertTrue($mutual['verify_peer']);
+        self::assertTrue($mutual['verify_peer_name']);
+        self::assertSame('sni.internal', $mutual['peer_name']);
+        self::assertSame(STREAM_CRYPTO_METHOD_TLSv1_3_CLIENT, $mutual['crypto_method']);
+        self::assertSame(['/c.pem', '/k.pem'], [$mutual['local_cert'], $mutual['local_pk']]);
+        self::assertArrayNotHasKey('cafile', $mutual);
+    }
+
+    #[Test]
+    #[Group('fail-closed')]
+    #[TestWith([true])]
+    #[TestWith([false])]
+    public function refusesToDisableTlsVerification(bool $enabled): void
+    {
+        $this->expectException(InvalidOptionException::class);
+        $this->expectExceptionMessage('[RD_4603] TLS peer and host name verification cannot be disabled.');
+
+        new TlsOptions(enabled: $enabled, verify: false);
     }
 
     #[Test]
@@ -285,7 +298,6 @@ final class ClientConfigTest extends TestCase
 
         $tls = new ClientConfig(endpoint: $node, tls: new TlsOptions(enabled: true))->reuseKey();
         $settings = [
-            'verification' => new TlsOptions(enabled: true, verify: false),
             'authority' => new TlsOptions(enabled: true, caFile: '/ca.pem'),
             'certificate' => new TlsOptions(enabled: true, certFile: '/client.pem'),
             'key' => new TlsOptions(enabled: true, certFile: '/client.pem', keyFile: '/client.key'),

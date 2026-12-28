@@ -37,6 +37,44 @@ source examples were checked against the actual APIs; an independent
 review of the remaining normative criteria and fresh admission evidence
 are still necessary.
 
+## Hosted M3 evidence on predecessor `8fbf2510`
+
+The exact predecessor [CI run 52128165002](https://github.com/KaririCode-PHP/redis/actions/runs/52128165002)
+was successful with real Redis 8.12.2 and Valkey 9.2.2 and Sentinel fixtures.
+It supersedes the older local service-blocked evidence, but not the need for
+new validation of the TLS-correction successor.
+
+| Control | Exact predecessor observation |
+|---|---|
+| PHP 8.4 and full real-service suites | 1,725 tests / 55,564 assertions, PASS |
+| PHP 8.5 lowest dependencies | 1,469 tests / 38,232 assertions, 3 skips; PASS |
+| Style, PHPStan, Psalm, governed complexity | PASS; 938 methods, zero accepted breaches |
+| Algorithmic cost and instruction-lane total validation | PASS; 166 files, zero findings |
+| Executable documentation | 154 passed, 3 illustrative, zero failures |
+| Mutation | MSI 99.14%, 100% mutation code coverage; 3,610 generated, 3,396 direct kills, 31 escaped, 152 errors, 31 timeouts |
+| Dependencies, secret scan, SBOM | PASS; 115 components, 214 edges, zero unresolved requirements |
+| Specification declaration | 7 passed, 1 warning (historical package 4.8.1 versus embedded 4.10.1) |
+
+A subsequent review detected an explicit option to disable TLS peer and host
+name verification that contradicted Specification §23.3. The successor
+refuses that configuration before connecting and tests the refusal. The
+predecessor evidence is not a verdict for the revised source. The successor was reviewed locally with PHP 8.4.29 and admitted DevKit
+1.14.2: 1,434 unit tests / 13,917 assertions (one environmental skip),
+40 conformance tests / 24,331 assertions (one environmental skip), 92
+fail-closed tests / 243 assertions without skips, and the independent
+transport configuration rejection test. Style, PHPStan max, Psalm 1,
+complexity (939 methods, zero accepted breaches), perf:audit (166 files,
+zero findings), all 154 documentation examples, secret scan, specification
+check (historic declaration warning only), and the unchanged four workload
+totals passed. The supplemental focused mutation run of the three changed
+source files under unit coverage killed 136 of 137 mutants (99.27% MSI,
+100% mutation code coverage), with one residual branch depending on the
+presence of ext-openssl. It is not the full service-backed mutation gate.
+Fresh full service-backed hosted controls, the exact absolute instruction
+lane on its recorded environment, and the owner-governed G6 receipt
+remain necessary. SPEC-001 places the first stable 1.0.0 release at milestone M8,
+not this M3 draft.
+
 ## Outstanding admission evidence
 
 This record does not replace exact-revision quality, coverage, mutation,

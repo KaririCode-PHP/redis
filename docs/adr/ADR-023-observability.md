@@ -42,8 +42,7 @@ this for kariricode/cache and kariricode/queue). kariricode/nosql dispatches
   `ConnectionPoisoned`, `ConnectionAbandonedAfterFork`, `TopologyRefreshed`,
   `MasterResolved`, `RetryScheduled`, `RedirectFollowed`,
   `ReadFellBackToPrimary`, `SubscriptionsRestored`, `CacheInvalidated`,
-  `CacheFlushed`, `SessionConflictDetected`, `UnknownPushReceived`,
-  `TlsVerificationDisabled`.
+  `CacheFlushed`, `SessionConflictDetected`, `UnknownPushReceived`.
 - **Fields** follow the OpenTelemetry names so a bridge maps them one to one:
   `db.system.name` (`redis`, with the server family from `HELLO` in its own
   field), `db.operation.name` (command and subcommand), `db.namespace`

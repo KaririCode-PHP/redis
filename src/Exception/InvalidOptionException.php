@@ -81,6 +81,11 @@ final class InvalidOptionException extends ConfigurationFailure implements Redis
         return new self('A client name has 1 to 128 printable ASCII characters and no space.');
     }
 
+    public static function tlsVerificationRequired(): self
+    {
+        return new self('TLS peer and host name verification cannot be disabled.');
+    }
+
     public static function tlsVersionUnknown(): self
     {
         return new self('The minimum TLS version is "1.2" or "1.3".');

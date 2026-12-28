@@ -853,7 +853,7 @@ attempt with nothing sent, no limit and no words.
 | `retry` | `DefaultRetryPolicy` (3 attempts) | any `RetryPolicy` |
 | `readPreference` | `Primary` | ADR-013 |
 | `zone` | from `HELLO` or none | availability zone of this client |
-| `tls` | off (`rediss` turns it on) | verification on by default |
+| `tls` | off (`rediss` turns it on) | verification always required |
 | `persistent` | off | reuse with `RESET` across requests |
 | `prefix` | none | key prefix (§13.6) |
 | `limits` | §4.3 | parser limits |
@@ -889,10 +889,11 @@ parser refuses the cluster schemes (RD_4601).
 `read_timeout`, `operation_deadline` (milliseconds), `read_preference`,
 `zone`, `persistent` (`0`, `1`), `db` (Unix sockets only), `tls_ca_file`,
 `tls_cert_file`, `tls_key_file`, `tls_min_version` (`1.2`, `1.3`),
-`tls_verify` (`full`, `none`), `sentinel_username`, `sentinel_password`,
+`tls_verify` (`full` only), `sentinel_username`, `sentinel_password`,
 `profile`. Any other parameter is RD_4602, and so is, until its milestone,
 a parameter whose feature does not exist yet (`read_preference`, `zone`,
-`profile`).
+`profile`). Disabling TLS verification is rejected as RD_4603. Configure
+the appropriate trusted CA instead.
 
 ### 10.4 Redaction
 
@@ -915,9 +916,10 @@ A profile sets defaults only; every value can be overridden and
 
 ## 11. Security
 
-- **TLS** verifies the peer certificate and host name by default, with SNI and
-  TLS 1.2 or later; mutual TLS through certificate and key files.
-  `tls_verify=none` dispatches `TlsVerificationDisabled` on every connection.
+- **TLS** always verifies the peer certificate and host name, with SNI and
+  TLS 1.2 or later; mutual TLS through certificate and key files. Disabling
+  verification is refused before transport use (RD_4603), in accordance
+  with KaririCode Specification §23.3.
 - **Secrets** never appear in logs, events, exceptions or reuse keys (§10.4).
 - **Injection**: arguments are always bulk strings (§4.1); the key prefix
   cannot be escaped by a command (§13.6).
@@ -952,7 +954,6 @@ A profile sets defaults only; every value can be overridden and
 | `CacheInvalidated`, `CacheFlushed` | §13.2 | keys or reason |
 | `SessionConflictDetected` | §13.5 | session hash, mode |
 | `UnknownPushReceived` | ADR-004 | push kind |
-| `TlsVerificationDisabled` | §11 | node |
 
 Field names follow OpenTelemetry's database conventions (ADR-023). No event
 carries argument or reply values; key prefixes only when enabled.
