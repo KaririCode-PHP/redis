@@ -308,13 +308,14 @@ fails inside a transaction does not undo the others, as in Redis itself.
 
 ### Connections, deadlines and TLS
 
-The connection string takes these forms; any other parameter is refused:
+The connection string takes these forms, where `userinfo` is a user name, a colon and
+the password, each percent-encoded; a parameter it does not know is refused:
 
 ```text
-redis://[user:password@]host[:6379][/database]
+redis://[userinfo@]host[:6379][/database]
 rediss://...                                        the same over TLS
 unix:///path/to/redis.sock?db=0
-redis+sentinel://[user:password@]host[:26379],.../service[/database]
+redis+sentinel://[userinfo@]host[:26379],.../service[/database]
 rediss+sentinel://...                               the same over TLS
 ```
 
