@@ -1130,15 +1130,46 @@ per the header table.
 
 ## 19. Limits
 
-The README's *Limits* section mirrors this list for each release:
+There is no release yet; this specification describes the target of 1.0.0.
 
-- no release yet; this specification describes the target of 1.0.0;
+Limits of parts that are not written yet (§18):
+
 - per-process client-side cache only (no sharing across PHP-FPM workers);
 - single-instance locks only (no Redlock);
 - smart client handoffs not enabled until their wire format is published;
 - module commands are routed only when `COMMAND INFO` describes them or the
   caller marks the keys;
-- profile values marked "to verify" in §10.5 are defaults, not guarantees;
+- profile values marked "to verify" in §10.5 are defaults, not guarantees.
+
+Limits of the current revision, which the README's *Limits* section mirrors:
+
+- one server, or the primary of a Sentinel service: a redirect of a Redis
+  Cluster raises `ClusterRedirectUnexpectedException` until M4. Typed methods
+  cover the string, key, hash, list, set and sorted-set families and the server
+  basics; `execute()` takes any other command it admits;
+- `execute()` refuses the commands that subscribe to Pub/Sub channels, `MONITOR`,
+  and the ones that change the connection, such as `SELECT` and `AUTH`, which
+  belong to `ClientConfig`;
+- `blpop()` and the other pops remove the element, so a worker that stops before
+  it ends the job loses it; `blmove()` keeps a copy in a second list, which the
+  application clears;
+- every call blocks the process until it ends: there is no transport for an
+  event loop (ADR-018);
+- a key prefix keeps names apart and is no access control: a script can reach
+  any key it builds itself, so applications that do not trust each other need
+  the server's ACL rules;
+- a half-open connection, whose peer is gone without closing it, is found only
+  when its next read times out (§6.6);
+- some options need a newer server, which refuses them with its own error:
+  `EXPIRE`'s conditions, `EXPIRETIME`, `LMPOP` and `BLMPOP` need Redis 7.0 or
+  Valkey 7.2; a hash field's own expiry Redis 7.4 or Valkey 9.0; `HGETEX` and
+  `HSETEX` Redis 8.0 or Valkey 9.0; `HGETDEL` Redis 8.0 or Valkey 9.1. The key
+  condition of `HSETEX`, which only Valkey takes, goes through `execute()`;
+- the catalog describes the pinned versions: a command that a newer server or a
+  module adds is unknown to it (ADR-006);
+- for a call the server refuses, the server sometimes reads a key count where
+  this package reads none (§5.3);
+- the parser accepts streamed aggregates only for arrays, sets and maps;
 - a name lookup runs in the system resolver, whose own timeouts apply: the
   connect budget counts its time but cannot cut it short;
 - a process created by `fork()` that inherits a TLS connection sends the TLS

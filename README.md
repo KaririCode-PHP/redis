@@ -479,8 +479,9 @@ that part is not empty.
   string, key, hash, list, set and sorted-set families and the server
   basics; `execute()` takes any other command, streams, the set operations
   and lexical ranges of sorted sets included.
-- Pub/Sub commands are refused, and so are `MONITOR`, `SELECT`, `AUTH` and the
-  others that change the connection: set those in `ClientConfig`.
+- The commands that subscribe to Pub/Sub channels are refused, and so are
+  `MONITOR`, `SELECT`, `AUTH` and the others that change the connection: set
+  those in `ClientConfig`.
 - `blpop()` and the other pops remove the element: if the worker stops before it
   ends the job, the job is lost. `blmove()` keeps a copy in a second list, which
   your code clears.

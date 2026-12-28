@@ -55,13 +55,14 @@ quality and security gates and coordinate disclosure under §24.6.
 
 ## Threat Model
 
-The package will carry an application's commands to a Redis or Valkey
+The package carries an application's commands to a Redis or Valkey
 server and the replies back (SPEC-001 §11). The application, its
 configuration and its Lua scripts are trusted; the values and keys it
 sends may come from users; the bytes that come back are not trusted, since
 a compromised server, a proxy or the network can send anything.
 
-The threats milestone M1 answers, in the layers that need no server:
+The threats that the encoder, the parser, the command catalog and the
+exceptions answer, without a server:
 
 - **A value read as a command.** A key or value with CRLF in it, or a
   crafted name, could end one command and start another if the client wrote
@@ -92,24 +93,23 @@ The threats milestone M1 answers, in the layers that need no server:
   correlation ID, so commands, limits and class names stay in the logs
   (CWE-209, ADR-027).
 
-M2 and M3 add the following transport and routing controls:
+The connections and the routing add these controls:
 
 | Asset or threat | Component control | Residual obligation |
 |---|---|---|
 | TLS peer identity and confidentiality | TLS verifies both peer trust and the expected host name; disabled verification is rejected before a connection opens (RD_4603). | Require TLS where the deployment needs encryption, supply the trusted CA store, and configure server-side certificate and ACL policies. Plain TCP or a Unix socket remains an explicit configuration choice. |
-| Credentials and diagnostics | Credentials, DSNs and configuration redact secrets; authentication errors do not cause a protocol fallback. | Obtain credentials from the application's protected configuration; do not log input or raw commands. Credential providers are planned for M7. |
+| Credentials and diagnostics | Credentials, DSNs and configuration redact secrets; authentication errors do not cause a protocol fallback. | Obtain credentials from the application's protected configuration; do not log input or raw commands. This revision has no credential provider: the credentials are the ones of the configuration. |
 | An uncertain exchange after connection failure | Incomplete, malformed or abandoned exchanges poison the connection. Unknown execution never becomes a success; retry uses the configured idempotency and execution rules (ADR-008, ADR-012). | Treat uncertain effects as uncertain and independently reconcile non-idempotent writes. |
 | A stale Sentinel resolution | The selected node is checked with `ROLE` before sending the caller's command; failed connection or primary-role changes trigger rediscovery. | Configure trusted Sentinels and network access, including TLS where required; Sentinel convergence still defines the interval in which a live old primary can accept writes. |
 | A peer that stops responding | Connection, read and operation budgets and parser limits bound configured waits and reply processing. | Set application-appropriate deadlines and resource budgets; operating-system DNS timeouts retain the documented limitations. |
 
-M4 cluster execution, replicas and read preference are outside this M3
-candidate; later subscriber, session, locking, credential-provider and
-failover controls remain planned. No assurance claim is made for their
-unimplemented behaviors.
+This revision has no cluster execution, replicas or read preference, and no
+subscriber, session handler, locks, credential providers or failover across
+endpoints. This policy claims nothing about them.
 
 ## ASVS 5.0
 
-Level 2 is the target. These are the component-owned M1–M3 controls and
+Level 2 is the target. These are the controls of the component and
 the tests behind the scoped claim; deployment requirements remain with the
 application and the server.
 
@@ -126,7 +126,7 @@ application and the server.
 | V16.5.1 — redaction and authentication failure | `DsnTest::neverRepeatsTheSecret`, `ConnectionTest::failsWrongCredentialsWithoutFallingBack`, `ConnectionTest::namesTheCommandAndItsSubcommandButNeverAnArgument` |
 | V16.5.2, V16.5.3 — secure recovery and rejection of unknown outcome | `ConnectionTest::failsAReadThatTimesOutAndNeverReadsItsBytesAgain`, `ConnectionTest::discardsTheConnectionWhenAReplyBreaksTheGrammar`, `DefaultRetryPolicyTest::neverRetriesWhatMayHaveRunOrWillFailAgain`, `SentinelRouterTest::failsWithTheRoleMismatchWhenTheDeadlineComesBeforeThePause`, `SentinelTest::writesToTheNewPrimaryAfterAFailover` |
 | V15.1.1 — risk-based dependency remediation | See the owner-approved risk-based targets above. |
-| V15.1.2 — inventory and dependency audits | committed locks, `kcode sbom`, `composer security`; exact G6 receipt remains required. |
+| V15.1.2 — inventory and dependency audits | committed locks, `kcode sbom`, `composer security` |
 | No secrets committed | `kcode secret:scan` and its self-test |
 
 ASVS V12.3.1 (encryption of deployed service connections), V12.1.2
@@ -134,21 +134,25 @@ ASVS V12.3.1 (encryption of deployed service connections), V12.1.2
 V13.3.1–V13.3.2 (application secrets management and least privilege), and
 business authorization are integration obligations. This client neither sets
 the server's TLS and authorization policy nor supplies an application vault.
-The current package declaration is a historical target, not an independent
-G6 admission or a claim that a downstream deployment satisfies ASVS.
+The level that `composer.json` declares is the target of this component. It is
+not the result of an independent audit, and it does not say that an application
+that uses the client satisfies ASVS.
 
 ## Fail-closed verification
 
 Run `kcode test --group=fail-closed` to execute the existing controls for
-malformed frames, rejected limits, command-name injection, handshake refusals
-and interrupted or invalid replies, using the recorded transport fault fixtures.
-TLS configuration rejection and retry/Sentinel refusal controls are also
-selected; real TLS and Sentinel integration cases remain in the full suite.
+malformed frames, rejected limits, command-name injection, line breaks inside
+a value, commands the client does not send, keys outside the prefix, handshake
+refusals and interrupted or invalid replies, using the recorded transport fault
+fixtures. TLS configuration rejection and retry/Sentinel refusal controls are
+also selected, and `composer security` runs the group; real TLS and Sentinel integration cases remain in the full suite.
 
 ## Supply Chain
 
 - Runtime dependencies are `kariricode/contract` and `kariricode/exception`;
-  nothing outside the ecosystem. No file, process or network access in M1.
+  nothing outside the ecosystem. The package opens network connections only to
+  the endpoints of the configuration and to the primary that its Sentinels
+  name, and starts no process.
 - The command catalog is generated from the official metadata at pinned
   tags; the generator records the commit and a SHA-256 of the files it read,
   and the conformance suite fails when the committed table differs from
@@ -157,14 +161,14 @@ selected; real TLS and Sentinel integration cases remain in the full suite.
 - `composer.lock` is committed, resolved from Packagist, with no path
   repository and no `require-dev`.
 - `composer security` validates the manifest and the lock, audits the lock
-  and the toolchain lock (`.kcode/composer.lock`) for advisories, and scans
-  the tree for secrets (`kcode secret:scan`).
+  and the toolchain lock (`.kcode/composer.lock`) for advisories, scans the
+  tree for secrets (`kcode secret:scan`) and runs the `fail-closed` group.
 - `composer sbom` writes a CycloneDX 1.5 document (`kcode sbom`); CI keeps
   it as a build artifact.
 - The toolchain is pinned in `devkit.php` and `devkit.lock`; CI installs
-  the declared signed and attested DevKit 1.14.0 with a verified SHA-256, pins every action by its full commit
-  SHA, builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
-  checked, and runs the dependency review on pull requests.
+  the signed and attested DevKit release that `.github/workflows/ci.yml` names,
+  with a verified SHA-256, pins every action by its full commit SHA,
+  builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit checked, and runs the dependency review on pull requests.
 - Release tags are created and signed by the maintainer (Specification 4.8.1
   §32.2).
 

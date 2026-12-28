@@ -11,6 +11,8 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - The README opens with what the client is for, its use cases and its feature
   families (Specification 4.11.0 §17.2, E-101). Connections, retries and the key
   prefix have their own sections in *Usage*, with a test that needs no server.
+- SPEC-001 §19 separates the limits of the current revision, which the README
+  repeats, from the limits of parts that are not written yet.
 
 ### Security assurance
 
@@ -18,12 +20,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   (RD_4603), including the former DSN option. Use a trusted CA file for
   private deployments. The component follows Specification §23.3; no
   unverified TLS mode is supported.
-- Expand the M3 security control map, record the completed hosted M3 tests
-  and distinguish them from outstanding release admission.
+- `SECURITY.md` says what the current revision does and does not do, without
+  milestone names, and lists the tests behind each control.
 
 - Expose the existing rejection and fault-injection controls through the
-  required `fail-closed` PHPUnit group (Specification §24.2). No test
-  assertion or runtime behavior is changed.
+  required `fail-closed` PHPUnit group (Specification §24.2), which
+  `composer security` runs. It covers the refused commands, the key prefix and
+  line breaks inside a value. No test assertion or runtime behavior is changed.
 
 ### Changed
 
