@@ -322,7 +322,7 @@ rediss+sentinel://...                               the same over TLS
 |---|---|---|
 | `connect_timeout` | 1,000 ms | opening the connection |
 | `read_timeout` | 2,000 ms | each write and each reply; a blocking command adds its wait |
-| `operation_deadline` | 5,000 ms | the whole call, with its retries |
+| `operation_deadline` | 5,000 ms | the whole call, with its retries. `runScript()`, when it has to send the source, and each step of a `transaction()` with `watch` start a budget of their own |
 
 - The handshake sends the credentials, the client name and the database in one round
   trip.
@@ -556,7 +556,7 @@ The layers and the namespace of each part are in SPEC-001 §3.
 ## Ecosystem
 
 No KaririCode package uses this client today: nosql, cache, queue, rate-limiter,
-circuit-breaker and idempotency reach Redis through phpredis, or Predis in nosql. Adapters are planned
+circuit-breaker, idempotency and authenticator reach Redis through phpredis, or Predis in nosql. Adapters are planned
 after 1.0; [ADR-024](docs/adr/ADR-024-ecosystem-interface-points.md) lists them. The retry policy is the interface of
 [`kariricode/contract`](https://github.com/KaririCode-PHP/contract), and the
 exceptions follow [`kariricode/exception`](https://github.com/KaririCode-PHP/exception).

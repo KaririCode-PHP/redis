@@ -54,8 +54,9 @@ use KaririCode\Redis\ValueObject\ServerInfo;
 use KaririCode\Redis\ValueObject\TransactionResult;
 
 /**
- * The client of one Redis or Valkey server, or of the primary of a service
- * Redis Sentinel monitors (SPEC-001 §7.1, §7.2, §8.1). It runs any command
+ * Reads and changes an application's data in one Redis or Valkey server, or
+ * in the primary of a service Redis Sentinel monitors (SPEC-001 §7.1, §7.2,
+ * §8.1). It runs any command
  * with `execute()` over one connection, opened by the first call, and
  * returns the reply in the model of ADR-004, a missing value as null and an
  * error as the exception of its code. Under Sentinel, the first call asks
@@ -106,7 +107,9 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  * Thread-safety: one per process and caller; after `fork()` the child's
  * first call opens a connection of its own (ADR-008).
  *
- * Side effects: network I/O.
+ * Side effects: network I/O, and a wait before each retry. With persistent
+ * sockets it registers a shutdown function, which PHP keeps until the process
+ * ends.
  *
  * Example:
  * ```php

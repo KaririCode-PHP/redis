@@ -8,7 +8,6 @@
         "redis",
         "valkey",
         "resp3",
-        "redis-cluster",
         "redis-sentinel",
         "key-specifications",
         "client"
