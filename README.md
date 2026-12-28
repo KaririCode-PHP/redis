@@ -8,6 +8,18 @@
 
 Redis and Valkey client for PHP 8.4, built from the official RESP specification and command metadata.
 
+An application that keeps data in Redis has to decide what to do when a reply is
+late, a connection breaks or the primary changes. This client gives each of those
+cases a rule: every call has a deadline, a connection in doubt is closed, a write
+that may have run is not sent again unless you allow it, and every failure has its
+own exception. Use it to cache values with an expiry, keep counters and rankings,
+pass jobs through a list, update several keys in one transaction, or run a Lua
+script.
+
+It is written in PHP: it needs no Redis extension and no framework, and it talks to a
+Redis or Valkey server that you run, directly or through Sentinel. There is no
+release yet; [Status](#status) says what works.
+
 ## Contents
 
 - [Status](#status)
@@ -34,119 +46,103 @@ Redis and Valkey client for PHP 8.4, built from the official RESP specification 
 
 ## Status
 
-No tagged release yet. This repository currently provides a development candidate through milestone M3; its release admission is incomplete. The design is in [`docs/`](docs/): the client
-specification (SPEC-001) and 28 decision records. The code follows its
-milestones (SPEC-001 §18), one pull request each. Milestone M1 delivered
-the protocol, the command catalog, key extraction, hash slots and the error
-table. Milestone M2 is complete: the client runs any command against one
-server, over TCP, a Unix socket or TLS, with deadlines, the handshake, the
-server's errors mapped, retries, persistent connections and the key prefix;
-typed commands cover the string, key, hash, list, set and sorted-set
-families and the server basics; pipelines, transactions and scripts run
-too; and instruction lanes measure the request path. Milestone M3 adds
-Sentinel: the client asks the Sentinels for the primary of a service and
-follows a failover. The cluster comes next (M4). Use the development branch for evaluation only. Cluster/M4 is outside this candidate; do not deploy it as an admitted release.
+Not released: use the development branch to evaluate it. Against one server, or the
+primary of a Sentinel service, the commands, pipelines, transactions and scripts of
+this page work. Redis Cluster, reading from replicas, Pub/Sub, a client-side cache,
+locks, a streams consumer, a session handler and telemetry events are planned, in the
+[milestones of SPEC-001](docs/spec/SPEC-001-redis-client.md#18-milestones). No type is
+marked experimental, and [Compatibility](#compatibility) says what may change before
+1.0.0.
 
 ## Overview
 
-Three studies of the PHP clients that exist today (Predis, phpredis, Relay,
-Valkey GLIDE for PHP, amphp/redis, clue/reactphp-redis and Credis) found the
-same gaps: errors that do not say what failed, connections reused in an
-unknown state, failover that does not recover in long-running workers,
-Redis Cluster that refuses commands the client does not know, minor
-releases that change behaviour, and server features (RESP3, client-side
-caching, command metadata, compare-and-set without Lua) that no PHP client
-uses.
+`Client` opens one connection at the first call and runs commands over it. Typed
+methods cover the common data types and return the same PHP values whichever protocol
+version the server speaks; `execute()` takes any other command. What each command
+does, such as which arguments are keys and whether it only reads, comes from the
+metadata that Redis and Valkey publish
+([ADR-001](docs/adr/ADR-001-sources-of-truth.md)), and the client uses it for
+retries, deadlines and key prefixes.
 
-This package answers them from the official sources first: the RESP2 and
-RESP3 specifications, the documentation on redis.io, and the command
-metadata of Redis and Valkey at pinned tags. Other clients are read as prior
-art, never as the reference (ADR-001). Each decision record names the
-evidence it answers.
+| You want to | Use | See |
+|---|---|---|
+| cache a value for ten minutes | `set()` with an `Expiry` | [Typed commands](#typed-commands-and-raw-execution) |
+| let one field of a hash expire | `hexpire()` | [Typed commands](#typed-commands-and-raw-execution) |
+| keep a counter or a ranking | `incr()`, `zadd()`, `zrangeWithScores()` | [Typed commands](#typed-commands-and-raw-execution) |
+| wait for a job in a list | `blpop()` with a `Block` time | [Typed commands](#typed-commands-and-raw-execution) |
+| send many commands at once | `pipeline()` | [Typed commands](#typed-commands-and-raw-execution) |
+| change stock only if nobody else did | `transaction()` with `watch` | [Typed commands](#typed-commands-and-raw-execution) |
+| share one database between applications or tenants | a key prefix | [Key prefix](#key-prefix) |
+| go on after a primary fails | a Sentinel service | [High availability with Sentinel](#high-availability-with-sentinel) |
+| test code that uses the client, with no server | `RecordedTransport` | [Test without a server](#test-without-a-server) |
+
+**Boundaries.** The client sends and returns strings and numbers: your application
+turns objects into text and chooses key names, expiry times and the server's access
+rules. For a released client that works through phpredis or Predis, and for MongoDB
+and Elasticsearch, use
+[`kariricode/nosql`](https://github.com/KaririCode-PHP/nosql). For jobs with attempts
+and a dead-letter queue, use
+[`kariricode/queue`](https://github.com/KaririCode-PHP/queue).
 
 ## Features
 
-What milestone M1 delivers:
+**Commands**
 
-- **A strict, bounded, incremental parser** for every RESP2 and RESP3 type,
-  streamed strings and aggregates included, fed any split of the bytes.
-  Attributes are set aside from the value and pushes are told from replies.
-  Every header is checked against a limit before its payload is buffered.
-- **An encoder that cannot inject**: commands are arrays of bulk strings,
-  floats are written in the shortest decimal that reads back the same,
-  whatever the locale, and NaN is refused.
-- **A command catalog generated from the official metadata** of Redis
-  8.12.2 and Valkey 9.2.2: arity, flags, key specifications, cluster tips,
-  first version and deprecation of 516 commands and subcommands, one table
-  per family. The generator records the commit and a SHA-256 of what it read.
-- **Key extraction as the server does it**: every begin search and find
-  rule of the key specifications, and native extractors for the seven
-  commands whose specifications the server marks incomplete. The results
-  are checked against `COMMAND GETKEYS` of both servers.
-- **Hash slots** with hash tags, as the cluster specification defines them.
-- **Coded exceptions** in block RD 4600–4799, on kariricode/exception's
-  family bases, with messages that name the cause and the remedy.
+- **Data types.** Strings, keys, hashes with an expiry for each field, lists, sets,
+  sorted sets and the basic server commands have typed methods. A missing value is
+  `null`, and conditions and expiry times are objects, not words.
+  [Typed commands](#typed-commands-and-raw-execution)
+- **Any other command.** `execute()` sends it, streams, geography and modules
+  included, and returns the reply in PHP values.
+  [Typed commands](#typed-commands-and-raw-execution)
+- **Blocking commands.** A wait has a time limit, or none when you say so; it is added
+  to the deadline of the call.
+  [ADR-009](docs/adr/ADR-009-deadlines-and-blocking-commands.md)
+- **Batches.** A pipeline sends many commands in one round trip and keeps each
+  refusal at its position. A transaction runs all its commands together, or none when
+  a watched key changed. [Typed commands](#typed-commands-and-raw-execution)
+- **Lua scripts.** The script is sent once and then called by its digest.
+  [Typed commands](#typed-commands-and-raw-execution)
 
-What milestone M2 adds:
+**Connection**
 
-- **One connection per client, discarded on any doubt**: TCP, Unix sockets
-  and TLS (peer and host name verification required; configure a trusted CA
-  for private deployments). A timeout, an end of
-  file, a reset or a malformed reply closes the socket, so a late reply is
-  never read as another command's; after `fork()` the child opens its own.
-- **One deadline per call**, bounding the connect, the handshake, the write
-  and the read; a blocking command adds its block time, read where the
-  official argument schemas put it.
-- **The handshake in one round trip**: `HELLO 3` with the credentials and
-  the client name, the library's name and version, and the database; RESP2
-  when the server cannot switch, unless RESP3 is required.
-- **Every error reply mapped to its exception**, with diagnostics that name
-  the node, the command (never its arguments), the phase, the budget, the
-  attempt and whether the command may have run.
-- **Retries that never run a write twice**: a call the server did not run,
-  or one whose command only reads, runs again after a full-jitter back-off
-  inside its deadline; the policy is replaceable.
-- **Persistent sockets taken back safely**: one per node, TLS settings, user,
-  database, protocol, client name and process, so two databases never swap
-  sockets; every checkout starts with `RESET` and the handshake in one round
-  trip, a socket that still holds an earlier reply is discarded unread, and
-  one left in the middle of an exchange is closed, at shutdown too.
-- **A key prefix that reaches every key**: found by the key specifications,
-  so script `KEYS` and `SORT` patterns get it, taken off the keys replies
-  name (`BLPOP`, `SCAN`, `XREAD`), with `SCAN` kept inside it even when the
-  prefix holds glob characters, and `FLUSHDB`, `KEYS` and their like
-  refused under it.
-- **Typed commands with one shape in both protocols**: strings, keys,
-  hashes with each field's own expiry, lists, sets, sorted sets and the
-  server basics, sentinels read as results (`Expiration`, `ExpiryOutcome`)
-  and field and member names kept as strings.
-- **Pipelines, transactions and scripts**: a batch in one round trip with
-  each refusal at its position; `WATCH`, the caller's reads, then `MULTI` and
-  `EXEC` in one round trip, aborted rather than run when the `WATCH` was
-  lost; `EVALSHA` with `EVAL` once the server lacks the script.
-- **A request path whose cost is measured**: the parser, the encoder, the
-  hash slot and a pipeline of 1,000 commands each keep an instruction lane,
-  counted under Valgrind with OPcache and with the JIT, within 1% of a
-  committed baseline (ADR-028).
+- **Where to connect.** TCP, a Unix socket or TLS, to one server or to the primary of
+  a Sentinel service, from a connection string or from objects. With TLS, the
+  certificate and the host name are always checked.
+  [Connections, deadlines and TLS](#connections-deadlines-and-tls)
+- **Protocol.** RESP3 when the server has it and RESP2 when not, or the version you
+  ask for. [ADR-004](docs/adr/ADR-004-resp3-first.md)
+- **Persistent connections.** Off by default. When on, a connection is reset before
+  each use, and one left in the middle of an exchange is closed.
+  [Connections, deadlines and TLS](#connections-deadlines-and-tls)
+- **Key prefix.** Added to every key that a command names and removed from the keys
+  in a reply. [Key prefix](#key-prefix)
 
-What milestone M3 adds:
+**Failures**
 
-- **Sentinel, step by step as redis.io specifies it**: the Sentinels asked
-  in order on short-lived connections with a 250 ms connect budget, the one
-  that answers moved to the front, the node they name opened with `ROLE`
-  checked inside the handshake, and a 250 ms wait before asking again while
-  a failover ends. Three distinct errors: no Sentinel answered (RD_4730),
-  none knows the service (RD_4731), no node answered as a primary before
-  the deadline (RD_4732).
-- **A failover followed, not suffered**: `READONLY`, `LOADING` or
-  `MASTERDOWN` from the primary, a refused connection, or the socket a
-  Sentinel closes when it demotes a primary make the next attempt ask the
-  Sentinels again; a socket the server closed while idle is replaced before
-  a write is sent to it, over TLS too. A test forces a failover on real
-  Redis and Valkey groups and writes through the same client.
-- **One configuration, one place to go**: the endpoint is a node or a
-  `SentinelService`, never both, from code or from a
-  `redis+sentinel://` DSN; the Sentinels take their own credentials.
+- **Deadlines.** One time budget covers the connection, the handshake and the reply
+  of a call, retries included.
+  [Connections, deadlines and TLS](#connections-deadlines-and-tls)
+- **Retries.** Three attempts by default, only for a command that did not run or that
+  only reads. You can mark a write as safe to repeat, or supply another policy.
+  [Retries](#retries)
+- **Failover.** Under Sentinel, a call after a failover looks for the new primary.
+  [High availability with Sentinel](#high-availability-with-sentinel)
+- **Exceptions.** One class and one code for each cause, with the server, the command
+  name, the attempt and whether the command may have run. Arguments are left out.
+  [Errors](#errors)
+
+**Parts to use alone**
+
+- **Protocol reader and writer.** Encode commands and read RESP2 and RESP3 bytes from
+  any source, with limits on size and depth. [Protocol](#protocol)
+- **Command catalog.** Arity, flags, keys and first version of each command of Redis
+  8.12.2 and Valkey 9.2.2. [Command catalog](#command-catalog)
+- **Keys and cluster slots.** The keys of a call, and the slot of a key.
+  [Keys and slots](#keys-and-slots)
+- **Transport.** The interface that moves the bytes: PHP streams, a recorded script
+  for tests, or one of yours. [Test without a server](#test-without-a-server),
+  [ADR-003](docs/adr/ADR-003-sans-io-layers.md)
 
 ## Requirements
 
@@ -155,10 +151,13 @@ What milestone M3 adds:
   and [kariricode/exception](https://github.com/KaririCode-PHP/exception)
   ^2.1.11
 - ext-openssl, suggested, for TLS connections
+- A Redis or Valkey server for everything but the protocol, the catalog and the
+  recorded transport. The integration suite runs on Redis 8.12.2 and Valkey 9.2.2;
+  [Limits](#limits) names the commands that need a recent version.
 
 ## Installation
 
-The package has no published stable tag or Packagist package at this revision. To evaluate the development branch only, add the repository to a Composer project:
+The package is not on Packagist yet. To evaluate the development branch, add the repository to a Composer project:
 
 ```bash
 composer config repositories.kariricode-redis vcs https://github.com/KaririCode-PHP/redis
@@ -207,7 +206,7 @@ $keys = (new KeyExtractor())->extract($spec, $argv)->names($argv);
 assert($keys === ['{user:1}:name', '{user:1}:city']);
 assert(HashSlot::of($keys[0]) === HashSlot::of($keys[1]));
 
-echo 'M1 works: ', count($keys), " keys in slot ", HashSlot::of($keys[0]), "\n";
+echo count($keys), ' keys in slot ', HashSlot::of($keys[0]), "\n";   // 2 keys in slot 10778
 ```
 
 ### First client connection
@@ -302,8 +301,71 @@ do {                                                                 // optimist
 $client->runScript(Script::of('return redis.call("GET", KEYS[1])'), keys: ['cart:42']); // EVALSHA, EVAL once
 ```
 
-Under Sentinel, the endpoint is the service, and everything else applies
-to its primary (SPEC-001 §7.2, §10.2):
+A pipeline is not a transaction: other clients can write between its commands. It
+does not throw when the server refuses one of them; the refusal is an `ErrorReply` in
+the result, found with `errors()` or thrown by `throwFirstError()`. A command that
+fails inside a transaction does not undo the others, as in Redis itself.
+
+### Connections, deadlines and TLS
+
+The connection string takes these forms; any other parameter is refused:
+
+```text
+redis://[user:password@]host[:6379][/database]
+rediss://...                                        the same over TLS
+unix:///path/to/redis.sock?db=0
+redis+sentinel://[user:password@]host[:26379],.../service[/database]
+rediss+sentinel://...                               the same over TLS
+```
+
+| Budget | Default | Covers |
+|---|---|---|
+| `connect_timeout` | 1,000 ms | opening the connection |
+| `read_timeout` | 2,000 ms | each write and each reply; a blocking command adds its wait |
+| `operation_deadline` | 5,000 ms | the whole call, with its retries |
+
+- The handshake sends the credentials, the client name and the database in one round
+  trip.
+- A timeout, an end of file, a reset or a malformed reply closes the connection, so a
+  late reply is never read as the answer to another command. After `fork()`, the
+  child opens its own connection.
+- Encryption is on only with `rediss://` or `TlsOptions`; `redis://` sends the
+  password as plain text. TLS takes 1.2 or later, a CA file for a private authority
+  (`tls_ca_file`) and a client certificate. Its verification cannot be turned off.
+- `persistent=1` keeps one socket for each server, TLS settings, user, database,
+  protocol, client name and process, so two databases never exchange sockets. Each
+  use starts with `RESET` and the handshake.
+
+### Retries
+
+The default policy makes up to three attempts, with a random wait of at most 50 ms
+that doubles up to one second, and never goes past the deadline of the call.
+
+| What happened | Runs again |
+|---|---|
+| the command was not sent | yes |
+| the server refused it for a moment: loading, cluster down, primary down | yes |
+| the reply was lost after sending | only a command that reads, or a call with `Idempotent::Yes` |
+| any other refusal | no |
+
+So a write whose reply is lost ends with an exception, and `diagnostics` says that it
+may have run. The policy is the `RetryPolicy` interface of `kariricode/contract`:
+pass another in `ClientConfig`.
+
+### Key prefix
+
+With `prefix: 'shop:'` in `ClientConfig`, `get('cart')` reads `shop:cart`. The keys
+come from the command metadata, so the prefix also reaches the `KEYS` of a script and
+the patterns of `SORT`. Replies that name keys, as `BLPOP`, `SCAN` and `XREAD` do,
+return them without it. `SCAN` stays inside the prefix, and `FLUSHDB`, `FLUSHALL`,
+`DBSIZE`, `KEYS` and `RANDOMKEY` are refused, because they would reach other keys.
+
+### High availability with Sentinel
+
+The endpoint is the service, and everything else applies to its primary (SPEC-001
+§7.2, §10.2). The client asks the Sentinels in order, with 250 ms to connect to each,
+and checks that the server they name is a primary. A refused connection, a closed
+socket, or `READONLY`, `LOADING` or `MASTERDOWN` makes the next attempt ask again.
 
 ```php
 // illustrative: it needs a Sentinel group
@@ -329,6 +391,25 @@ $client = new Client(new ClientConfig(
 $client->set('cart:42', 'ana'); // on the primary the Sentinels name, again after a failover
 ```
 
+### Test without a server
+
+`RecordedTransport` replays bytes in place of a network, through the real client:
+
+```php
+use KaririCode\Redis\Client;
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Core\Connection\RecordedTransport;
+use KaririCode\Redis\ValueObject\Endpoint;
+
+$transport = new RecordedTransport(incoming: [
+    "%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n",   // the replies to the handshake
+    "$3\r\nana\r\n",                             // the reply to GET
+]);
+$client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+
+assert($client->get('cart:42') === 'ana');
+assert(str_ends_with($transport->written, "*2\r\n$3\r\nGET\r\n$7\r\ncart:42\r\n"));
+```
 
 ## Protocol
 
@@ -392,18 +473,29 @@ that part is not empty.
 
 ## Limits
 
-- The client runs one server or the primary of a Sentinel service: the
-  cluster is a later milestone (SPEC-001 §18). Typed methods cover the
+- The client runs one server or the primary of a Sentinel service. A Redis
+  Cluster is not supported yet (SPEC-001 §18): a redirect raises
+  `ClusterRedirectUnexpectedException`. Typed methods cover the
   string, key, hash, list, set and sorted-set families and the server
   basics; `execute()` takes any other command, streams, the set operations
   and lexical ranges of sorted sets included.
+- Pub/Sub commands are refused, and so are `MONITOR`, `SELECT`, `AUTH` and the
+  others that change the connection: set those in `ClientConfig`.
+- `blpop()` and the other pops remove the element: if the worker stops before it
+  ends the job, the job is lost. `blmove()` keeps a copy in a second list, which
+  your code clears.
+- Every call blocks the process until it ends. There is no transport for an
+  event loop ([ADR-018](docs/adr/ADR-018-pubsub-pushes-and-the-async-transport.md)).
+- A key prefix keeps names apart and does not control access: a script can
+  still reach any key that it builds itself. Use the server's ACL rules to
+  separate applications that do not trust each other.
 - Under Sentinel, every command goes to the primary: replicas and read
   preference arrive with the cluster (M4). A client finds a new primary when
   its connection fails or closes, or on `READONLY`, `LOADING` or
   `MASTERDOWN`; the `+switch-master` listener that tells a worker sooner
   arrives with the subscriber (M5). Until the Sentinels demote an old
   primary that stays up, about 8 s after the failover, a connection to it
-  still writes there, as with every Sentinel client.
+  still writes there.
 - Each new client asks the Sentinels on its first call, so a PHP-FPM
   request pays that round trip; a persistent client keeps the socket to a
   primary that moved until its worker ends. The TLS options apply to the
@@ -451,23 +543,23 @@ The core is pure PHP and sans-I/O (ADR-002, ADR-003): the protocol, the
 catalog and key extraction compute, and only a transport touches a socket.
 The layers and the namespace of each part are in SPEC-001 §3.
 
-| Layer | Namespace | M1 | M2 | M3 |
-| --- | --- | --- | --- | --- |
-| Values | `ValueObject`, `Enum`, `Configuration`, `Command` | `Command`, `Key`, `Frame`, replies, specifications, `ParserLimits` | `ClientConfig`, `Dsn`, `TlsOptions`, `Endpoint`, `Deadline`, `ServerInfo`, the results of typed commands and batches, command options | `SentinelService`, the Sentinel DSN |
-| Protocol | `Core\Protocol` | `Encoder`, `Parser` | | |
-| Catalog | `Core\Catalog` | `CommandCatalog`, `KeyExtractor`, `HashSlot` | `BlockTime` | |
-| Connection | `Core\Connection` | | `Connection`, `Handshake`, `StreamTransport`, `RecordedTransport`, `ShutdownGuard` | `ROLE` in the handshake, the idle look |
-| Routing | `Core\Routing` | | | `Router`, `StandaloneRouter`, `SentinelRouter` |
-| Execution | `KaririCode\Redis`, `Contract`, `Core\Command`, `Core\Execution` | | `Client`, the typed command families, `ReplyShape`, `DefaultRetryPolicy`, `KeyPrefix`, `Script` | the client asks its router before each attempt |
-| Errors | `Exception` | `RedisCode` and the classes of the protocol's failures | the classes of connection, server and argument failures; 50 final classes in all, one per failure (ADR-027) | RD_4730, RD_4731 and RD_4732; 53 final classes |
+| Layer | Namespace | Does |
+| --- | --- | --- |
+| Values | `ValueObject`, `Enum`, `Configuration`, `Command` | the command, its options, the settings, the replies and the results |
+| Protocol | `Core\Protocol` | writes commands and reads replies |
+| Catalog | `Core\Catalog` | describes the commands, finds keys and slots |
+| Connection | `Core\Connection` | the handshake, the lifecycle, and the transports |
+| Routing | `Core\Routing` | chooses the server: the one you named, or the primary of a service |
+| Execution | `KaririCode\Redis`, `Contract`, `Core\Command`, `Core\Execution` | the client, the typed commands, retries, the key prefix and scripts |
+| Errors | `Exception` | one final class for each failure (ADR-027) |
 
 ## Ecosystem
 
-The client is meant to sit under the KaririCode packages that store data in
-Redis today through kariricode/nosql's connection: cache, queue,
-rate-limiter, circuit-breaker, tenancy and observability. ADR-024 lists each
-interface point and the pull requests those packages will need; they come
-after 1.0.
+No KaririCode package uses this client today: nosql, cache, queue, rate-limiter,
+circuit-breaker and idempotency reach Redis through phpredis, or Predis in nosql. Adapters are planned
+after 1.0; [ADR-024](docs/adr/ADR-024-ecosystem-interface-points.md) lists them. The retry policy is the interface of
+[`kariricode/contract`](https://github.com/KaririCode-PHP/contract), and the
+exceptions follow [`kariricode/exception`](https://github.com/KaririCode-PHP/exception).
 
 ## Errors
 
@@ -502,25 +594,32 @@ correlation ID, and the message stays in your logs.
 | `SentinelMasterUnknownException` | Configuration | RD_4731 | |
 | `RoleMismatchException` | Runtime | RD_4732 | `diagnostics`: the node and the role it answered |
 
-The full table of codes, with the milestone that raises each, is SPEC-001
-§9.1.
+The other classes name what the server or the connection did, such as
+`WrongTypeException` or `ReadTimedOutException`. The full table of codes is
+[SPEC-001 §9.1](docs/spec/SPEC-001-redis-client.md#91-codes).
 
 ## Conformance
 
-KaririCode Specification 4.8.1, ARFA 1.3 level 1 and OWASP ASVS 5.0 level 2,
-as `extra.kariricode` in `composer.json` declares. The conformance suite
-checks the rules it can measure (`tests/Conformance`),
-[SECURITY.md](SECURITY.md) maps the ASVS requirements to tests, and the
-[current candidate quality record (QD-V4103)](docs/quality/QD-V4103-COMPLIANCE.md) states the outstanding admission evidence and the applicable current specification. The historical measured quality records are [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) for milestone M3 and [QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md) for M1. Historical passes do not admit this revision.
+This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 2 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V4103-COMPLIANCE](docs/quality/QD-V4103-COMPLIANCE.md).
+
+The conformance suite checks the rules it can measure (`tests/Conformance`), and
+[SECURITY.md](SECURITY.md) maps the ASVS requirements to tests. The records of earlier
+revisions are [QD-V480-COMPLIANCE](docs/quality/QD-V480-COMPLIANCE.md) and
+[QD-V462-COMPLIANCE](docs/quality/QD-V462-COMPLIANCE.md).
 
 ## Compatibility
 
-This development candidate has 143 public types marked `@api` and 23 implementation types marked `@internal`. No `@experimental` type is declared. Before 1.0.0 nothing is promised. From 1.0.0, a minor or patch release keeps every `@api` type and its behaviour; `@experimental` and `@internal` types may change in any release. Message texts, performance and the generated table's layout are not covered (ADR-025, Spec §32.3). The annotations describe the intended compatibility boundary, not release admission.
+Before 1.0.0 nothing is promised: any release may change any type. From 1.0.0, a minor
+or patch release keeps every type marked `@api` and its behaviour; types marked
+`@experimental` or `@internal` may change in any release. Message texts, performance
+and the layout of the generated table are not covered
+([ADR-025](docs/adr/ADR-025-compatibility-tests-and-toolchain.md), Spec §32.3).
 
 ## Development
 
-The tools come from [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit)
-(`kcode`), which installs the toolchain pinned in `devkit.php`.
+The tools come from [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit).
+Install once the `kcode` release that `.github/workflows/ci.yml` pins by version and
+SHA-256; `kcode init` then installs the toolchain pinned in `devkit.php`.
 
 | Script | Runs |
 | --- | --- |

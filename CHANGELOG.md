@@ -6,6 +6,12 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- The README opens with what the client is for, its use cases and its feature
+  families (Specification 4.11.0 §17.2, E-101). Connections, retries and the key
+  prefix have their own sections in *Usage*, with a test that needs no server.
+
 ### Security assurance
 
 - Refuse configurations that disable TLS peer or host name verification
