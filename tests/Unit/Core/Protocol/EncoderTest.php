@@ -9,6 +9,7 @@ use KaririCode\Redis\Core\Protocol\Parser;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Key;
 use PHPUnit\Framework\Attributes\CoversClass;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -29,6 +30,7 @@ final class EncoderTest extends TestCase
     }
 
     /** Scenario S07: a value with CR and LF stays one argument of one command. */
+    #[Group('fail-closed')]
     #[Test]
     public function keepsCarriageReturnsAndLineFeedsInsideTheirBulkString(): void
     {
