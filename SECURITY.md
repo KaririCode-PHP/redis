@@ -145,7 +145,8 @@ malformed frames, rejected limits, command-name injection, line breaks inside
 a value, commands the client does not send, keys outside the prefix, handshake
 refusals and interrupted or invalid replies, using the recorded transport fault
 fixtures. TLS configuration rejection and retry/Sentinel refusal controls are
-also selected, and `composer security` runs the group; real TLS and Sentinel integration cases remain in the full suite.
+also selected, and `composer security` runs the group; real TLS and Sentinel
+integration cases remain in the full suite.
 
 ## Supply Chain
 
@@ -168,7 +169,8 @@ also selected, and `composer security` runs the group; real TLS and Sentinel int
 - The toolchain is pinned in `devkit.php` and `devkit.lock`; CI installs
   the signed and attested DevKit release that `.github/workflows/ci.yml` names,
   with a verified SHA-256, pins every action by its full commit SHA,
-  builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit checked, and runs the dependency review on pull requests.
+  builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
+  checked, and runs the dependency review on pull requests.
 - Release tags are created and signed by the maintainer (Specification 4.8.1
   §32.2).
 
