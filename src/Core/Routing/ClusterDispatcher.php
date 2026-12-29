@@ -19,6 +19,7 @@ use KaririCode\Redis\Exception\KeysUnknownException;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\PartialClusterExchangeException;
 use KaririCode\Redis\Exception\RedirectLimitExceededException;
+use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
@@ -37,7 +38,8 @@ use Throwable;
  * policy `special`, refused; any other command without keys, to a primary
  * at random. Every node's commands are written before any reply is read,
  * and a `MOVED` or `ASK` sends again only the command that got it, up to
- * five times (§7.3).
+ * five times (§7.3). A transaction and its `WATCH` go whole to one node,
+ * and whole to the node a redirect names (§8.3).
  *
  * Preconditions: the commands are checked and carry the key prefix.
  *
@@ -142,18 +144,42 @@ final readonly class ClusterDispatcher
     }
 
     /**
-     * The primary of the one slot of the commands' keys, or a primary at
-     * random when they have none: where a transaction goes (SPEC-001
-     * §8.3).
+     * Sends commands that a node runs or refuses as one, a transaction or
+     * its `WATCH`, to the primary of the one slot of their keys, or to a
+     * primary at random when they have none (SPEC-001 §8.3). A `MOVED` or
+     * `ASK` to any of them means that the node ran none, so all of them go
+     * to the node it names, after `ASKING` for an `ASK`.
      *
-     * @param list<Command> $commands
+     * @param non-empty-list<Command> $commands
      *
-     * @throws KeysSpanSlotsException when the keys hash to different slots, before anything is sent
-     * @throws KeysUnknownException|RedisException
+     * @return array{Connection, list<Frame>, bool} the node that took them, its reply to each, and whether it took
+     *                                              them only after `ASKING`
+     *
+     * @throws KeysSpanSlotsException|KeysUnknownException before anything is sent
+     * @throws RedirectLimitExceededException at the sixth redirect
+     * @throws RedisException a failure of a connection or of the router
      */
-    public function primaryFor(array $commands, Deadline $operation, Attempt $attempt): Connection
+    public function together(array $commands, Deadline $operation, Attempt $attempt): array
     {
-        return $this->router->primary(operation: $operation, attempt: $attempt, slot: $this->slotOf($commands));
+        $primary = $this->router->primary(operation: $operation, attempt: $attempt, slot: $this->slotOf($commands));
+        $frames = $primary->exchange(commands: $commands, operation: $operation, attempt: $attempt);
+
+        return $this->followed(unit: [$commands, []], answer: [$primary, $frames], operation: $operation, attempt: $attempt);
+    }
+
+    /**
+     * Whether $from redirected one of the commands these frames answer; the
+     * map then has the slot's new owner, when the redirect was `MOVED`.
+     *
+     * @param list<Frame> $frames
+     *
+     * @throws RedisException when the map must be read again and cannot be
+     */
+    public function isRedirected(array $frames, Connection $from, Deadline $operation): bool
+    {
+        $redirect = self::redirect($frames);
+
+        return $redirect !== null && $this->router->redirected(error: $redirect[1], from: $from, operation: $operation, attempt: new Attempt()) !== null;
     }
 
     /**
@@ -296,7 +322,11 @@ final readonly class ClusterDispatcher
 
             $replies = $this->collected(parts: $parts, groups: $groups, operation: $operation);
 
-            return array_map(fn(array $part, array $reply): array => $this->followed(part: $part, reply: $reply, operation: $operation, attempt: $attempt), $parts, $replies);
+            return array_map(function (array $part, array $reply) use ($operation, $attempt): array {
+                [$connection, $frames] = $this->followed(unit: [[$part[0]], $part[2]], answer: [$reply[0], [$reply[1]]], operation: $operation, attempt: $attempt);
+
+                return [$connection, $frames[0]];
+            }, $parts, $replies);
         } catch (Throwable $failure) {
             $this->router->discardPending();
             if ($dispatched && count($parts) > 1 && $failure instanceof ExchangeFailure && self::locallyUnexecuted($failure)) {
@@ -339,23 +369,25 @@ final readonly class ClusterDispatcher
     }
 
     /**
-     * The reply after the redirects: `MOVED` sends the command to the node
-     * that has the slot now, `ASK` sends `ASKING` and the command to the
-     * node it names, in one write (SPEC-001 §7.3).
+     * The replies after the redirects: `MOVED` sends the commands to the
+     * node that has the slot now, `ASK` sends `ASKING` and the commands to
+     * the node it names, in one write (SPEC-001 §7.3).
      *
-     * @param array{Command, Connection, array<int, int|null>} $part the command, its node and its read budget at 0
-     * @param array{Connection, Frame} $reply
+     * @param array{non-empty-list<Command>, array<int, int|null>} $unit the commands a node runs or refuses as one,
+     *                                                                   and their read budgets by position
+     * @param array{Connection, list<Frame>} $answer the first node asked, and its replies
      *
-     * @return array{Connection, Frame}
+     * @return array{Connection, list<Frame>, bool} the last node asked, its replies, and whether they came after
+     *                                              `ASKING`
      *
      * @throws RedirectLimitExceededException|RedisException
      */
-    private function followed(array $part, array $reply, Deadline $operation, Attempt $attempt): array
+    private function followed(array $unit, array $answer, Deadline $operation, Attempt $attempt): array
     {
-        [$command, , $budgets] = $part;
-        [$connection, $frame] = $reply;
-        for ($redirects = 1; $frame->value instanceof ErrorReply; ++$redirects) {
-            $detour = $this->router->redirected(error: $frame->value, from: $connection, operation: $operation, attempt: $attempt);
+        [$connection, $frames] = $answer;
+        $isAsking = false;
+        for ($redirects = 1; ($redirect = self::redirect($frames)) !== null; ++$redirects) {
+            $detour = $this->router->redirected(error: $redirect[1], from: $connection, operation: $operation, attempt: $attempt);
             if ($detour === null) {
                 break;
             }
@@ -366,19 +398,64 @@ final readonly class ClusterDispatcher
                     phase: Phase::Read,
                     execution: Execution::Rejected,
                     idempotent: $attempt->idempotent,
-                    command: $command->name,
+                    command: $unit[0][$redirect[0]]->name,
                     attempt: $attempt->number,
                     redirects: $redirects,
                 ));
             }
 
-            [$connection, $asking] = $detour;
-            $frame = $asking
-                ? $connection->exchange(commands: [Command::of('ASKING'), $command], operation: $operation, readBudgets: array_key_exists(0, $budgets) ? [1 => $budgets[0]] : [], attempt: $attempt)[1]
-                : $connection->exchange(commands: [$command], operation: $operation, readBudgets: $budgets, attempt: $attempt)[0];
+            [$connection, $isAsking] = $detour;
+            $frames = $this->resent(unit: $unit, detour: $detour, operation: $operation, attempt: $attempt);
         }
 
-        return [$connection, $frame];
+        return [$connection, $frames, $isAsking];
+    }
+
+    /**
+     * The replies of the node a redirect names, after `ASKING` when the
+     * redirect was `ASK`.
+     *
+     * @param array{non-empty-list<Command>, array<int, int|null>} $unit
+     * @param array{Connection, bool} $detour
+     *
+     * @return list<Frame>
+     *
+     * @throws RedisException
+     */
+    private function resent(array $unit, array $detour, Deadline $operation, Attempt $attempt): array
+    {
+        [$commands, $budgets] = $unit;
+        [$connection, $isAsking] = $detour;
+        if (!$isAsking) {
+            return $connection->exchange(commands: $commands, operation: $operation, readBudgets: $budgets, attempt: $attempt);
+        }
+
+        $shifted = [];
+        foreach ($budgets as $position => $budget) {
+            $shifted[$position + 1] = $budget;
+        }
+
+        return array_slice(array: $connection->exchange(commands: [Command::of('ASKING'), ...$commands], operation: $operation, readBudgets: $shifted, attempt: $attempt), offset: 1);
+    }
+
+    /**
+     * The `MOVED` or `ASK` that refused the commands, with its position:
+     * the first error among the replies, since one before it, such as a
+     * refused `MULTI`, means that the commands were not taken as one.
+     *
+     * @param list<Frame> $frames
+     *
+     * @return array{int, ErrorReply}|null
+     */
+    private static function redirect(array $frames): ?array
+    {
+        foreach ($frames as $position => $frame) {
+            if ($frame->value instanceof ErrorReply) {
+                return $frame->value->code() === RedisCode::ClusterRedirectUnexpected ? [$position, $frame->value] : null;
+            }
+        }
+
+        return null;
     }
 
     /** The family of the servers, from the first node that shook hands; Redis before any did. */

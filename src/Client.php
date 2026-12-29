@@ -48,6 +48,7 @@ use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\KeysUnknownException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\KeysSpanSlotsException;
+use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\Exception\ScriptNotFoundException;
 use KaririCode\Redis\Exception\TransactionDiscardedException;
@@ -163,6 +164,16 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
     /** Commands that transaction() sends itself, around the commands it queues. */
     private const array TRANSACTION = ['MULTI', 'EXEC', 'DISCARD', 'WATCH', 'UNWATCH'];
+
+    /** Refusals for the state of the node, not for the command: nothing ran, and another node or moment takes it (SPEC-001 §8.5). */
+    private const array NODE_REFUSALS = [
+        RedisCode::ClusterRedirectUnexpected,
+        RedisCode::ReadOnlyReplica,
+        RedisCode::ServerLoading,
+        RedisCode::MasterDown,
+        RedisCode::ClusterDown,
+        RedisCode::TryAgain,
+    ];
 
     private Router $router;
 
@@ -296,8 +307,14 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      * or a connection that closed in between and took the `WATCH` with it,
      * makes the result aborted, with nothing run: build it again. When
      * $build throws, the keys are unwatched before its exception goes on.
-     * Without `WATCH`, the round trip runs again only when it was not sent;
+     * Without `WATCH`, the round trip runs again only when it was not sent,
+     * or when the node refused it for its own state (`READONLY` after a
+     * failover, `LOADING`, `CLUSTERDOWN`, `TRYAGAIN`), as `execute()` would;
      * with it, never, since a new connection would not hold the `WATCH`.
+     *
+     * In a cluster it goes to the primary of the one slot of its keys, and
+     * whole to the node a `MOVED` or `ASK` names; a slot that moved after
+     * the `WATCH` makes the result aborted.
      *
      * @param callable(): iterable<Command> $build the commands to queue, in order
      * @param list<string> $watch the keys whose change aborts the transaction
@@ -458,17 +475,27 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     }
 
     /**
-     * The connection a transaction goes to: the primary, or in a cluster
-     * the primary of the one slot of the commands' keys (SPEC-001 §8.3).
+     * Sends a transaction, or its `WATCH`, to the primary; in a cluster, to
+     * the primary of the one slot of its keys and to the node a redirect
+     * names (SPEC-001 §8.3).
      *
-     * @param list<Command> $commands
+     * @param non-empty-list<Command> $commands
+     *
+     * @return array{Connection, list<Frame>, bool} the node that answered, its reply to each command, and whether it
+     *                                              took them only after `ASKING`
      *
      * @throws KeysSpanSlotsException when the keys hash to different slots, before anything is sent
      * @throws RedisException
      */
-    private function primaryFor(array $commands, Deadline $operation, Attempt $attempt): Connection
+    private function sentTogether(array $commands, Deadline $operation, Attempt $attempt): array
     {
-        return $this->cluster === null ? $this->router->primary($operation, $attempt) : $this->cluster->primaryFor(commands: $commands, operation: $operation, attempt: $attempt);
+        if ($this->cluster !== null) {
+            return $this->cluster->together(commands: $commands, operation: $operation, attempt: $attempt);
+        }
+
+        $connection = $this->router->primary($operation, $attempt);
+
+        return [$connection, $connection->exchange(commands: $commands, operation: $operation, attempt: $attempt), false];
     }
 
     /**
@@ -547,35 +574,36 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
     /**
      * Sends `WATCH`, the key prefix on its keys, and returns the connection
-     * and the socket that hold it, or null when the socket closed already.
+     * and the socket that hold it, with whether the node takes the keys'
+     * commands only after `ASKING`; null when the socket closed already.
      *
-     * @return array{Connection, int}|null
+     * @return array{Connection, int, bool}|null
      *
      * @throws RedisException a failure of the connection
      */
     private function watched(Command $watch): ?array
     {
         $operation = Deadline::in($this->config->timeouts->operationMs);
-        $connection = $this->retrying(
-            exchange: function (Attempt $attempt) use ($watch, $operation): Connection {
-                $connection = $this->primaryFor(commands: [$watch], operation: $operation, attempt: $attempt);
-                $this->shape->ok($watch, $this->valueOf(connection: $connection, command: $watch, reply: $connection->exchange(commands: [$watch], operation: $operation, attempt: $attempt)[0]));
+        [$connection, $isAsking] = $this->retrying(
+            exchange: function (Attempt $attempt) use ($watch, $operation): array {
+                [$connection, $frames, $isAsking] = $this->sentTogether(commands: [$watch], operation: $operation, attempt: $attempt);
+                $this->shape->ok($watch, $this->valueOf(connection: $connection, command: $watch, reply: $frames[0]));
 
-                return $connection;
+                return [$connection, $isAsking];
             },
             operation: $operation,
             attempt: new Attempt(idempotent: true),
         );
         $session = $connection->session();
 
-        return $session === null ? null : [$connection, $session];
+        return $session === null ? null : [$connection, $session, $isAsking];
     }
 
     /**
      * Sends `UNWATCH` on the socket that holds the `WATCH`, when it still
      * does; a closed one took the `WATCH` with it.
      *
-     * @param array{Connection, int} $session the connection and the socket watched() returned
+     * @param array{Connection, int, bool} $session the connection and the socket watched() returned
      *
      * @throws RedisException a failure of the connection
      */
@@ -615,8 +643,8 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      * reads what `EXEC` says.
      *
      * @param list<Command> $queued as sent
-     * @param array{Connection, int}|null $watching the connection that holds the `WATCH`, which alone may run the
-     *                                           transaction, or null when nothing is watched
+     * @param array{Connection, int, bool}|null $watching what watched() returned, the connection that alone may run
+     *                                                    the transaction, or null when nothing is watched
      *
      * @throws TransactionDiscardedException when the server refused a queued command
      * @throws RedisException a failure of the connection
@@ -626,17 +654,18 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $exec = Command::of('EXEC');
         $batch = [Command::of('MULTI'), ...$queued, $exec];
         $operation = Deadline::in($this->config->timeouts->operationMs);
-        [$connection, $frames] = $watching !== null
-            ? [$watching[0], $watching[0]->exchange(commands: $batch, operation: $operation)]
+        $taken = $watching !== null
+            ? $this->sentAfterWatch(batch: $batch, watching: $watching, operation: $operation)
             : $this->retrying(
-                exchange: function (Attempt $attempt) use ($queued, $batch, $operation): array {
-                    $connection = $this->primaryFor(commands: $queued, operation: $operation, attempt: $attempt);
-
-                    return [$connection, $connection->exchange(commands: $batch, operation: $operation, attempt: $attempt)];
-                },
+                exchange: fn(Attempt $attempt): array => $this->taken($batch, $this->sentTogether(commands: $batch, operation: $operation, attempt: $attempt)),
                 operation: $operation,
                 attempt: new Attempt(),
             );
+        if ($taken === null) {
+            return TransactionResult::aborted();
+        }
+
+        [$connection, $frames] = $taken;
         foreach (array_slice(array: $frames, offset: 1, length: count($queued)) as $index => $frame) {
             if ($frame->value instanceof ErrorReply) {
                 $connection->discarded(refused: $queued[$index], error: $frame->value);
@@ -648,6 +677,75 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         return $replies === null
             ? TransactionResult::aborted()
             : TransactionResult::committed($this->results(commands: $queued, replies: array_map(static fn(mixed $reply): array => [$connection, new Frame($reply, FrameKind::Reply)], $replies)));
+    }
+
+    /**
+     * Sends a transaction on the socket that holds its `WATCH`, once; null
+     * when the slot of its keys moved since, which leaves the `WATCH`
+     * behind with nothing run. The router hears of a failure, for the next
+     * call.
+     *
+     * @param non-empty-list<Command> $batch `MULTI`, the queued commands and `EXEC`
+     * @param array{Connection, int, bool} $watching what watched() returned
+     *
+     * @return array{Connection, list<Frame>}|null
+     *
+     * @throws RedisException a failure of the connection, or the node's refusal of the whole
+     */
+    private function sentAfterWatch(array $batch, array $watching, Deadline $operation): ?array
+    {
+        [$connection, , $isAsking] = $watching;
+        $asking = $isAsking ? [Command::of('ASKING')] : [];
+        try {
+            $frames = array_slice(array: $connection->exchange(commands: [...$asking, ...$batch], operation: $operation), offset: count($asking));
+            if ($this->cluster?->isRedirected(frames: $frames, from: $connection, operation: $operation) === true) {
+                return null;
+            }
+
+            return $this->taken($batch, [$connection, $frames, $isAsking]);
+        } catch (ExchangeFailure $failure) {
+            $this->router->failed($failure);
+
+            throw $failure;
+        }
+    }
+
+    /**
+     * The replies to a transaction the server took as one. A queued command
+     * that answers a value ran outside it, since `MULTI` was refused: that
+     * is RD_4652, and never sent again. When the first refusal is for the
+     * state of the node, it is thrown as `execute()` throws it, so the call
+     * may run again (§8.5).
+     *
+     * @param non-empty-list<Command> $batch `MULTI`, the queued commands and `EXEC`
+     * @param array{Connection, list<Frame>, bool} $answer the node, and its reply to each command
+     *
+     * @return array{Connection, list<Frame>}
+     *
+     * @throws RedisException
+     */
+    private function taken(array $batch, array $answer): array
+    {
+        [$connection, $frames] = $answer;
+        foreach (array_slice(array: $frames, offset: 1, length: count($batch) - 2) as $index => $frame) {
+            if (!$frame->value instanceof ErrorReply) {
+                $this->shape->queued($batch[$index + 1], $frame->value);
+            }
+        }
+
+        foreach ($frames as $index => $frame) {
+            if (!$frame->value instanceof ErrorReply) {
+                continue;
+            }
+
+            if (in_array(needle: $frame->value->code(), haystack: self::NODE_REFUSALS, strict: true)) {
+                $connection->valueOf($batch[$index], $frame);
+            }
+
+            break;
+        }
+
+        return [$connection, $frames];
     }
 
     /**

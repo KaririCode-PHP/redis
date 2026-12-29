@@ -341,6 +341,19 @@ final readonly class ReplyShape
     }
 
     /**
+     * Checks that the server queued a command sent after `MULTI`: any value
+     * but `QUEUED` means that it ran it, outside a transaction.
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function queued(Command $command, mixed $value): void
+    {
+        if ($value !== 'QUEUED') {
+            $this->unreadable($command);
+        }
+    }
+
+    /**
      * `EXEC`'s replies, one per queued command, or null when a watched key
      * changed and the server ran none.
      *

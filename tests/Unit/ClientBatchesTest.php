@@ -16,10 +16,16 @@ use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\ClosedByPeerException;
+use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
+use KaririCode\Redis\Exception\ExchangeFailure;
+use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\ServerErrorException;
 use KaririCode\Redis\Exception\TransactionDiscardedException;
+use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\Exception\WrongTypeException;
+use KaririCode\Redis\Tests\Support\RecordingRetryPolicy;
+use KaririCode\Redis\Tests\Support\SimulatedServers;
 use KaririCode\Redis\Tests\Support\WatchedTransport;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
@@ -267,6 +273,64 @@ final class ClientBatchesTest extends TestCase
             self::assertSame(['SET', Execution::Rejected], [$e->diagnostics->command, $e->diagnostics->execution]);
             self::assertStringContainsString('wrong number of arguments', $e->diagnostics->serverError ?? '');
         }
+    }
+
+    /**
+     * A user who may write but not send `MULTI`: the server refuses `MULTI`
+     * and runs each command by itself. The call fails as one that ran, and
+     * is never sent again.
+     */
+    #[Group('fail-closed')]
+    #[Test]
+    public function saysThatACommandRanWhenTheServerDidNotQueueIt(): void
+    {
+        $refused = "-NOPERM User app has no permissions to run the 'multi' command\r\n";
+        $policy = new RecordingRetryPolicy();
+        $transport = new WatchedTransport(new RecordedTransport(incoming: [self::HANDSHAKE, $refused . "+OK\r\n-ERR EXEC without MULTI\r\n", "+OK\r\n+QUEUED\r\n*1\r\n+OK\r\n"]));
+        $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), retry: $policy), static fn(): WatchedTransport => $transport);
+
+        try {
+            $client->transaction(static fn(): array => [Command::of('SET', 'a', '1')]);
+            self::fail('a command that ran outside a transaction was taken for one that did not');
+        } catch (UnexpectedReplyException $e) {
+            self::assertSame(['SET', Execution::Executed], [$e->diagnostics->command, $e->diagnostics->execution]);
+        }
+
+        self::assertSame([], $policy->attempts, 'the policy was not asked');
+    }
+
+    /** A refusal for the state of the node throws what execute() throws, and the call runs again as execute() would (§8.5). */
+    #[Test]
+    public function readsARefusalOfTheNodeInATransactionAsExecuteDoes(): void
+    {
+        $discarded = "-EXECABORT Transaction discarded because of previous errors.\r\n";
+        [$client] = self::client([self::HANDSHAKE, "-LOADING Redis is loading the dataset in memory\r\n-LOADING Redis is loading the dataset in memory\r\n-ERR EXEC without MULTI\r\n", "+OK\r\n+QUEUED\r\n*1\r\n:1\r\n"]);
+        self::assertSame([1], $client->transaction(static fn(): array => [Command::of('INCR', 'a')])->replies()->values());
+
+        foreach (['-MOVED 15495 10.0.0.2:7000' => ClusterRedirectUnexpectedException::class, "-READONLY You can't write against a read only replica." => ReadOnlyReplicaException::class] as $refusal => $exception) {
+            [$client] = self::client([self::HANDSHAKE, "+OK\r\n{$refusal}\r\n{$discarded}"]);
+
+            try {
+                $client->transaction(static fn(): array => [Command::of('INCR', 'a')]);
+                self::fail($refusal);
+            } catch (ExchangeFailure $e) {
+                self::assertInstanceOf($exception, $e);
+                self::assertSame(['INCR', Execution::Rejected], [$e->diagnostics->command, $e->diagnostics->execution]);
+            }
+        }
+    }
+
+    /** Under Sentinel, a transaction a demoted primary refuses runs on the primary the Sentinels name now (§7.4). */
+    #[Test]
+    public function runsATransactionOnTheNewPrimaryAfterTheSentinelsMovedIt(): void
+    {
+        $servers = SimulatedServers::group(replicas: 1);
+        $client = new Client(new ClientConfig(endpoint: $servers->endpoint(), retry: new RecordingRetryPolicy()), $servers->transports());
+        $client->set('a', '1');
+        $servers->promote('10.0.1.1:7000');
+
+        self::assertSame([2], $client->transaction(static fn(): array => [Command::of('INCR', 'a')])->replies()->values());
+        self::assertSame(['MULTI', 'INCR a', 'EXEC'], $servers->sentTo('10.0.1.1:7000'));
     }
 
     #[Test]
