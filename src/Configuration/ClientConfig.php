@@ -98,6 +98,9 @@ final readonly class ClientConfig
     /** The connect budget for a Sentinel: one that does not answer fast is skipped (SPEC-001 §7.2). */
     private const int SENTINEL_CONNECT_MS = 250;
 
+    /** The longest wait for a Sentinel's reply, which it has in memory: one that hangs costs no more before the next is asked. */
+    private const int SENTINEL_READ_MS = 500;
+
     /**
      * @param Endpoint|SentinelService|ClusterSeeds $endpoint the node, the service whose primary the Sentinels
      *                                                     name, or the cluster its seeds name
@@ -247,9 +250,10 @@ final readonly class ClientConfig
     /**
      * The configuration of a connection that asks $sentinel for the primary
      * (SPEC-001 §7.2): the Sentinel's credentials, database 0, a connect
-     * budget of at most 250 ms, no persistent socket and no key prefix; the
-     * protocol, the client name, the read and operation budgets, the retry
-     * policy, TLS and the parser limits of this one.
+     * budget of at most 250 ms and a read budget of at most 500 ms, no
+     * persistent socket and no key prefix; the protocol, the client name,
+     * the operation budget, the retry policy, TLS and the parser limits of
+     * this one.
      *
      * @internal
      */
@@ -262,7 +266,7 @@ final readonly class ClientConfig
             clientName: $this->clientName,
             timeouts: new Timeouts(
                 connectMs: min(self::SENTINEL_CONNECT_MS, $this->timeouts->connectMs),
-                readMs: $this->timeouts->readMs,
+                readMs: min(self::SENTINEL_READ_MS, $this->timeouts->readMs),
                 operationMs: $this->timeouts->operationMs,
             ),
             retry: $this->retry,

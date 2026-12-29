@@ -297,6 +297,26 @@ final class SentinelRouterTest extends TestCase
         }
     }
 
+    /** A Sentinel that hangs costs 500 ms, not the read budget of the client's commands, and the next one is asked. */
+    #[Test]
+    public function givesASentinelHalfASecondForItsReply(): void
+    {
+        $hung = static fn(): RecordedTransport => new RecordedTransport(incoming: [self::HELLO, new IoFailure(fault: IoFault::TimedOut)]);
+        $network = new ScriptedNetwork([
+            '10.0.0.1:26379' => [$hung(), $hung()],
+            '10.0.0.2:26379' => [self::sentinel(self::named('10.0.0.5'))],
+            '10.0.0.5:6379' => [self::node(self::MASTER)],
+        ]);
+
+        self::assertSame('10.0.0.5:6379', $this->router($network, sentinels: ['10.0.0.1', '10.0.0.2'])->primary(Deadline::in(1_000), new Attempt())->node());
+        try {
+            $this->router($network)->primary(Deadline::in(1_000), new Attempt());
+            self::fail('the only Sentinel hung');
+        } catch (SentinelUnreachableException $unreachable) {
+            self::assertSame([Phase::Read, 500], [$unreachable->diagnostics->phase, $unreachable->diagnostics->limitMs]);
+        }
+    }
+
     #[Test]
     public function endsTheSearchWhenTheOperationsDeadlinePasses(): void
     {
@@ -306,7 +326,7 @@ final class SentinelRouterTest extends TestCase
         ]);
 
         try {
-            $this->router($network, sentinels: ['10.0.0.1', '10.0.0.2'])->primary(Deadline::in(1_000), new Attempt());
+            $this->router($network, sentinels: ['10.0.0.1', '10.0.0.2'])->primary(Deadline::in(400), new Attempt());
             self::fail('the operation ran out of time');
         } catch (OperationDeadlineExceededException) {
             self::assertSame(['10.0.0.1:26379'], $network->opened);

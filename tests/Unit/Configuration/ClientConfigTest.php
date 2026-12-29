@@ -323,13 +323,14 @@ final class ClientConfigTest extends TestCase
         self::assertSame('s2:26379', $sentinel->endpoint instanceof Endpoint ? $sentinel->endpoint->label() : 'a service');
         self::assertSame('watcher', $sentinel->credentials?->username);
         self::assertSame(0, $sentinel->database);
-        self::assertSame([250, 700, 9_000], [$sentinel->timeouts->connectMs, $sentinel->timeouts->readMs, $sentinel->timeouts->operationMs]);
+        self::assertSame([250, 500, 9_000], [$sentinel->timeouts->connectMs, $sentinel->timeouts->readMs, $sentinel->timeouts->operationMs]);
         self::assertFalse($sentinel->persistent);
         self::assertSame('', $sentinel->prefix);
         self::assertSame([ReadPreference::Primary, '', []], [$sentinel->readPreference, $sentinel->zone, $sentinel->nodeZones]);
         self::assertSame([$config->protocol, $config->clientName, $config->retry, $config->tls, $config->limits], [$sentinel->protocol, $sentinel->clientName, $sentinel->retry, $sentinel->tls, $sentinel->limits]);
         self::assertNull($config->atSentinel(Endpoint::tcp('s2', 26379), null)->credentials);
-        self::assertSame(100, new ClientConfig(endpoint: Endpoint::tcp('h'), timeouts: new Timeouts(connectMs: 100))->atSentinel(Endpoint::tcp('s2', 26379), null)->timeouts->connectMs, 'a shorter budget stays');
+        $short = new ClientConfig(endpoint: Endpoint::tcp('h'), timeouts: new Timeouts(connectMs: 100, readMs: 200))->atSentinel(Endpoint::tcp('s2', 26379), null)->timeouts;
+        self::assertSame([100, 200], [$short->connectMs, $short->readMs], 'a shorter budget stays');
     }
 
     #[Test]
