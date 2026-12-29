@@ -121,9 +121,9 @@ final readonly class Merge
         }
 
         $cursor = match (true) {
-            $page[0] !== '0' => $this->slot . '-' . $page[0],
+            $page[0] !== '0' => ClusterScan::at(slot: $this->slot, node: $reply[0]->node(), cursor: $page[0])->text(),
             $this->next === null => '0',
-            default => $this->next . '-0',
+            default => ClusterScan::from($this->next)->text(),
         };
 
         return [$reply[0], new Frame([$cursor, $page[1] ?? []], FrameKind::Reply)];

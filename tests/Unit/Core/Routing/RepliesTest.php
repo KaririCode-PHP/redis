@@ -114,7 +114,7 @@ final class RepliesTest extends TestCase
         $done = Merge::scanPage(slot: 8192, next: null)->of(self::replies(['0', ['a']]))[1]->value;
         $error = self::replies(ErrorReply::parse('ERR invalid cursor'));
 
-        self::assertSame(['0-17', ['b']], $more);
+        self::assertSame(['0-' . hash('crc32b', '10.0.0.1:7000') . '-17', ['b']], $more, 'the node that gave the cursor is part of it');
         self::assertSame(['8192-0', ['c']], $next);
         self::assertSame(['0', ['a']], $done);
         self::assertSame($error[0], Merge::scanPage(slot: 0, next: null)->of($error), 'an error goes on as it is');

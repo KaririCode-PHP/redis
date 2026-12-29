@@ -547,6 +547,31 @@ final class ClientTest extends TestCase
         self::assertStringEndsWith("*1\r\n$4\r\nPING\r\n", $seed->written);
     }
 
+    /**
+     * `SCAN` walks the primaries. A cursor is a place in the hash table of
+     * the node that gave it, so after a failover the new primary starts
+     * again: it repeats keys rather than miss any (SPEC-001 §8.4).
+     */
+    #[Test]
+    public function scansAPrimaryAgainWhenItsCursorCameFromAnotherNode(): void
+    {
+        $old = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.1'), "*2\r\n$2\r\n17\r\n*1\r\n$1\r\na\r\n", "*2\r\n$2\r\n42\r\n*0\r\n"]);
+        $seed = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.2')]);
+        $promoted = new RecordedTransport(incoming: [self::HANDSHAKE, "*2\r\n$1\r\n0\r\n*2\r\n$1\r\nb\r\n$1\r\na\r\n"]);
+        $before = new Client(self::cluster(), new ScriptedNetwork(['10.0.0.1:7000' => [$old]])->transports());
+
+        $page = $before->execute(Command::of('SCAN', '0', 'COUNT', 1));
+        self::assertIsArray($page);
+        self::assertSame(['a'], $page[1]);
+        self::assertIsString($page[0]);
+        $before->execute(Command::of('SCAN', $page[0], 'COUNT', 1));
+        self::assertStringEndsWith("*4\r\n$4\r\nSCAN\r\n$2\r\n17\r\n$5\r\nCOUNT\r\n$1\r\n1\r\n", $old->written, 'the same node goes on');
+
+        $after = new Client(self::cluster(), new ScriptedNetwork(['10.0.0.1:7000' => [$seed], '10.0.0.2:7000' => [$promoted]])->transports());
+        self::assertSame(['0', ['b', 'a']], $after->execute(Command::of('SCAN', $page[0], 'COUNT', 1)));
+        self::assertStringEndsWith("*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$1\r\n1\r\n", $promoted->written, 'the new primary starts again');
+    }
+
     /** A key prefix goes on every key the command names and comes off every key the reply names (ADR-015). */
     #[Test]
     public function putsTheKeyPrefixOnTheCommandAndTakesItOffTheReply(): void

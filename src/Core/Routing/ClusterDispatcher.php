@@ -77,9 +77,6 @@ final readonly class ClusterDispatcher
     /** The redirects one command follows before RD_4700 (SPEC-001 §7.3). */
     private const int MOST_REDIRECTS = 5;
 
-    /** The cursor of a scan of the cluster: the first slot of the primary, and that primary's cursor. */
-    private const string CURSOR = '/\A([0-9]{1,5})-([0-9]{1,20})\z/';
-
     public function __construct(
         private ClusterRouter $router,
         private CommandCatalog $catalog = new CommandCatalog(),
@@ -251,8 +248,9 @@ final readonly class ClusterDispatcher
 
     /**
      * `SCAN` across the cluster: the cursor names a primary by its first
-     * slot and holds that primary's cursor; a primary that is done hands
-     * over to the next, and the last ends the scan with "0".
+     * slot and holds the cursor its node gave; a primary that is done hands
+     * over to the next, and the last ends the scan with "0". A primary
+     * other than the node that gave the cursor starts again (ClusterScan).
      *
      * @return array{list<array{Command, Connection}>, Merge}
      *
@@ -263,19 +261,13 @@ final readonly class ClusterDispatcher
     {
         $words = $command->words();
         $firsts = $this->router->firstSlots(operation: $operation, attempt: $attempt);
-        if (($words[1] ?? '') === '0') {
-            [$slot, $cursor] = [$firsts[0] ?? 0, '0'];
-        } elseif (preg_match(pattern: self::CURSOR, subject: $words[1] ?? '', matches: $match) === 1) {
-            [$slot, $cursor] = [(int) $match[1], $match[2]];
-        } else {
-            throw ArgumentRefusedException::notAClusterCursor();
-        }
-
-        $after = array_filter($firsts, static fn(int $first): bool => $first > $slot);
+        $cursor = $words[1] ?? '';
+        $place = $cursor === '0' ? ClusterScan::from($firsts[0] ?? 0) : ClusterScan::parse($cursor) ?? throw ArgumentRefusedException::notAClusterCursor();
+        $after = array_filter($firsts, static fn(int $first): bool => $first > $place->slot);
         $next = $after === [] ? null : min($after);
-        $node = $this->router->primary(operation: $operation, attempt: $attempt, slot: $slot);
+        $primary = $this->router->primary(operation: $operation, attempt: $attempt, slot: $place->slot);
 
-        return [[[Command::of('SCAN', $cursor, ...array_slice(array: $words, offset: 2)), $node]], Merge::scanPage(slot: $slot, next: $next)];
+        return [[[Command::of('SCAN', $place->cursorFor($primary->node()), ...array_slice(array: $words, offset: 2)), $primary]], Merge::scanPage(slot: $place->slot, next: $next)];
     }
 
     /**
