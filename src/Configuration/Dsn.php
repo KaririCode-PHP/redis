@@ -27,8 +27,8 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * separated by commas (port 26379 by default), then the service. The
  * userinfo is the primary's; `sentinel_username` and `sentinel_password`
  * are the Sentinels'. A cluster DSN names its seeds (port 6379 by default)
- * and no path. The parameters of later milestones are refused until those
- * features exist.
+ * and no path. The parameter `profile`, of a later milestone, is refused
+ * until profiles exist.
  *
  * Thread-safety: immutable.
  *
@@ -55,13 +55,13 @@ final readonly class Dsn
 
     /** The parameters of SPEC-001 §10.3 this version reads. */
     private const array PARAMETERS = [
-        'protocol', 'client_name', 'connect_timeout', 'read_timeout', 'operation_deadline', 'persistent', 'db',
+        'protocol', 'client_name', 'connect_timeout', 'read_timeout', 'operation_deadline', 'read_preference', 'zone', 'persistent', 'db',
         'tls_ca_file', 'tls_cert_file', 'tls_key_file', 'tls_min_version', 'tls_verify',
         'sentinel_username', 'sentinel_password',
     ];
 
     /** The parameters of SPEC-001 §10.3 whose features arrive in later milestones. */
-    private const array LATER = ['read_preference', 'zone', 'profile'];
+    private const array LATER = ['profile'];
 
     /** The parameters that only a Sentinel DSN takes, which become the service's credentials. */
     private const array SENTINEL_PARAMETERS = ['sentinel_username', 'sentinel_password'];

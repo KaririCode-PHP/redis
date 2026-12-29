@@ -9,6 +9,7 @@ use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Configuration\Dsn;
 use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Enum\Protocol;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Endpoint;
@@ -173,7 +174,7 @@ final class DsnTest extends TestCase
         yield 'db that is not a number' => ['unix:///s?db=x', RedisCode::DsnMalformed];
         yield 'a relative socket' => ['unix://redis.sock', RedisCode::OptionInvalid];
         yield 'an unknown parameter' => ['redis://h?timeout=1', RedisCode::DsnParameterUnknown];
-        yield 'a parameter of a later milestone' => ['redis://h?zone=a', RedisCode::DsnParameterUnknown];
+        yield 'a parameter of a later milestone' => ['redis://h?profile=elasticache', RedisCode::DsnParameterUnknown];
         yield 'a repeated parameter' => ['redis://h?read_timeout=1&read_timeout=2', RedisCode::DsnMalformed];
         yield 'a parameter without a value' => ['redis://h?persistent', RedisCode::DsnMalformed];
     }
@@ -197,14 +198,14 @@ final class DsnTest extends TestCase
         self::assertSame('[RD_4602] A DSN parameter is not in the closed list of SPEC-001 §10.3.', self::refusal('redis://h?Bad=1'));
         self::assertSame(
             '[RD_4602] A DSN parameter belongs to a feature of a later milestone (SPEC-001 §18), which this version does not have yet.',
-            self::refusal('redis://h?zone=1'),
+            self::refusal('redis://h?profile=elasticache'),
         );
         self::assertSame(
             '[RD_4601] A DSN scheme is "redis", "rediss", "redis+sentinel", "rediss+sentinel", "redis+cluster", "rediss+cluster" or "unix".',
             self::refusal('mongodb://h'),
         );
 
-        foreach (['redis://h?Bad=1' => 'Bad', 'redis://h?zone=1' => 'zone', 'mongodb://h' => 'mongodb', 'Bad://h' => 'Bad'] as $dsn => $part) {
+        foreach (['redis://h?Bad=1' => 'Bad', 'redis://h?profile=elasticache' => 'elasticache', 'mongodb://h' => 'mongodb', 'Bad://h' => 'Bad'] as $dsn => $part) {
             self::assertStringNotContainsString($part, self::refusal($dsn));
         }
     }
@@ -270,6 +271,25 @@ final class DsnTest extends TestCase
         self::assertSame(['1.3', '/ca.pem', '/c.pem', '/k.pem'], [$config->tls->minimumVersion, $config->tls->caFile, $config->tls->certFile, $config->tls->keyFile]);
     }
 
+    /** Every read preference has one name in a DSN, and a DSN without one reads from the primary (ADR-013). */
+    #[Test]
+    public function readsTheReadPreferenceAndTheClientsZone(): void
+    {
+        $names = [
+            'primary' => ReadPreference::Primary, 'prefer_replica' => ReadPreference::PreferReplica, 'replica' => ReadPreference::Replica,
+            'prefer_same_zone' => ReadPreference::PreferSameZone, 'same_zone_only' => ReadPreference::SameZoneOnly,
+        ];
+        self::assertSame(ReadPreference::cases(), array_values($names));
+
+        foreach ($names as $name => $preference) {
+            $config = ClientConfig::fromDsn('redis+cluster://h:7000?read_preference=' . $name . '&zone=sa-east-1a');
+            self::assertSame([$preference, 'sa-east-1a'], [$config->readPreference, $config->zone]);
+        }
+
+        self::assertSame('zona única', ClientConfig::fromDsn('redis+sentinel://s1/cache?zone=' . rawurlencode('zona única'))->zone);
+        self::assertSame([ReadPreference::Primary, ''], [ClientConfig::fromDsn('redis+cluster://h')->readPreference, ClientConfig::fromDsn('redis+cluster://h')->zone]);
+    }
+
     #[Test]
     public function keepsTheDefaultsTheDsnLeavesOut(): void
     {
@@ -289,6 +309,8 @@ final class DsnTest extends TestCase
     {
         yield 'protocol' => ['redis://h?protocol=4'];
         yield 'persistent' => ['redis://h?persistent=yes'];
+        yield 'a read preference by its PHP name' => ['redis+cluster://h?read_preference=PreferReplica'];
+        yield 'a zone with a line feed' => ['redis+cluster://h?zone=a%0A'];
         yield 'tls_verify' => ['rediss://h?tls_verify=partial'];
         yield 'disabled TLS verification' => ['rediss://h?tls_verify=none'];
         yield 'disabled verification on a non-TLS DSN' => ['redis://h?tls_verify=none'];

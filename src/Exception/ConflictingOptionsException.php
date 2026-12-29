@@ -36,7 +36,7 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * }
  * ```
  *
- * References: ADR-016; ADR-027; SPEC-001 §9.1, §10.
+ * References: ADR-013; ADR-016; ADR-027; SPEC-001 §9.1, §10.
  *
  * @api
  */
@@ -60,5 +60,15 @@ final class ConflictingOptionsException extends ConfigurationFailure implements 
     public static function tlsFilesWhileOff(): self
     {
         return new self('TLS files or a server name are set while TLS is off: enable TLS or remove them.');
+    }
+
+    public static function preferenceWithoutZone(): self
+    {
+        return new self('A read preference by zone compares each node\'s zone with the client\'s: set the option zone too.');
+    }
+
+    public static function replicasOfOneNode(): self
+    {
+        return new self('A client of one node has no replicas to find: name a Sentinel service or a cluster, or prefer replicas instead of requiring them.');
     }
 }
