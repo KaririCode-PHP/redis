@@ -22,7 +22,19 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     new ClientConfig(endpoint: Endpoint::tcp('cache'), prefix: "app\n"); // throws InvalidPrefixException
+ * ```php
+ * use KaririCode\Redis\Exception\InvalidPrefixException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * try {
+ *     new ClientConfig(endpoint: Endpoint::tcp('localhost'), prefix: str_repeat('a', 257));
+ *     assert(false);
+ * } catch (InvalidPrefixException $error) {
+ *     assert($error->errorCode === RedisCode::PrefixInvalid);
+ * }
+ * ```
  *
  * References: ADR-015; ADR-027; SPEC-001 §9.1, §10.
  *

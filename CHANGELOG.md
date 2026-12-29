@@ -6,6 +6,38 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Documentation
+
+- The README opens with what the client is for, its use cases and its feature
+  families (Specification 4.11.0 §17.2, E-101). Connections, retries and the key
+  prefix have their own sections in *Usage*, with a test that needs no server.
+- SPEC-001 §19 separates the limits of the current revision, which the README
+  repeats, from the limits of parts that are not written yet.
+
+### Security assurance
+
+- Refuse configurations that disable TLS peer or host name verification
+  (RD_4603), including the former DSN option. Use a trusted CA file for
+  private deployments. The component follows Specification §23.3; no
+  unverified TLS mode is supported.
+- `SECURITY.md` says what the current revision does and does not do, without
+  milestone names, and lists the tests behind each control.
+
+- Expose the existing rejection and fault-injection controls through the
+  required `fail-closed` PHPUnit group (Specification §24.2), which
+  `composer security` runs. It covers the refused commands, the key prefix and
+  line breaks inside a value. No test assertion or runtime behavior is changed.
+
+### Changed
+
+- **`kariricode/exception` ^3.0 is required.** 2.x is no longer accepted, because its
+  support ends. No class, family, code or message of the exceptions of this package
+  changes with it.
+- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its
+  quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs
+  the gates with KaririCode DevKit 1.15.0, pinned by version and SHA-256, and its own
+  cognitive complexity rule, with the same ceiling of 15.
+
 ### Fixed
 
 - The parser's malformed-frame errors report the line that found the

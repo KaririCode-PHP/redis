@@ -5,7 +5,7 @@ includes:
     - .kcode/vendor/phpstan/phpstan-strict-rules/rules.neon
     - .kcode/vendor/phpstan/phpstan-phpunit/extension.neon
     - .kcode/vendor/phpstan/phpstan-phpunit/rules.neon
-    - .kcode/vendor/tomasvotruba/cognitive-complexity/config/extension.neon
+    - .kcode/cognitive/extension.neon
 
 parameters:
     level: max

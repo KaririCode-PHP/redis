@@ -13,6 +13,7 @@ use KaririCode\Redis\Exception\RedisException;
 use KaririCode\Redis\ValueObject\Endpoint;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -213,6 +214,7 @@ final class DsnTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function neverRepeatsTheSecret(): void
     {
         $secret = rawurlencode(self::SECRET);
@@ -237,7 +239,7 @@ final class DsnTest extends TestCase
     {
         $config = ClientConfig::fromDsn(
             'rediss://h:6380/4?protocol=3&client_name=billing&connect_timeout=100&read_timeout=200&operation_deadline=900'
-            . '&persistent=1&tls_verify=none&tls_min_version=1.3&tls_ca_file=%2Fca.pem&tls_cert_file=%2Fc.pem&tls_key_file=%2Fk.pem',
+            . '&persistent=1&tls_verify=full&tls_min_version=1.3&tls_ca_file=%2Fca.pem&tls_cert_file=%2Fc.pem&tls_key_file=%2Fk.pem',
         );
 
         self::assertSame(Protocol::Resp3, $config->protocol);
@@ -246,7 +248,7 @@ final class DsnTest extends TestCase
         self::assertTrue($config->persistent);
         self::assertSame(4, $config->database);
         self::assertTrue($config->tls->enabled);
-        self::assertFalse($config->tls->verify);
+        self::assertTrue($config->tls->verify);
         self::assertSame(['1.3', '/ca.pem', '/c.pem', '/k.pem'], [$config->tls->minimumVersion, $config->tls->caFile, $config->tls->certFile, $config->tls->keyFile]);
     }
 
@@ -270,6 +272,8 @@ final class DsnTest extends TestCase
         yield 'protocol' => ['redis://h?protocol=4'];
         yield 'persistent' => ['redis://h?persistent=yes'];
         yield 'tls_verify' => ['rediss://h?tls_verify=partial'];
+        yield 'disabled TLS verification' => ['rediss://h?tls_verify=none'];
+        yield 'disabled verification on a non-TLS DSN' => ['redis://h?tls_verify=none'];
         yield 'a zero timeout' => ['redis://h?read_timeout=0'];
         yield 'a negative timeout' => ['redis://h?connect_timeout=-1'];
         yield 'a fractional timeout' => ['redis://h?operation_deadline=1.5'];
@@ -278,6 +282,7 @@ final class DsnTest extends TestCase
 
     #[Test]
     #[DataProvider('refusedValues')]
+    #[Group('fail-closed')]
     public function refusesAParameterValueOutOfRange(string $dsn): void
     {
         try {

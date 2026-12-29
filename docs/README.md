@@ -14,8 +14,13 @@ the client does, and read an ADR when you need to know why.
 
 ## Quality record
 
+- [QD-V4110-COMPLIANCE](quality/QD-V4110-COMPLIANCE.md): the development
+  branch through milestone M3 against Specification 4.11.0. No version is released yet.
+- [QD-V4103-COMPLIANCE](quality/QD-V4103-COMPLIANCE.md): the review of the
+  development branch through milestone M3 against Specification 4.10.3, and what
+  is still open.
 - [QD-V480-COMPLIANCE](quality/QD-V480-COMPLIANCE.md): the gates of
-  milestone M2 on Specification 4.8.1 and Devkit 1.9.1, the instruction
+  milestone M3 on Specification 4.8.1 and Devkit 1.9.1, the instruction
   lanes, the end-to-end runs and the findings against the official sources.
 - [QD-V462-COMPLIANCE](quality/QD-V462-COMPLIANCE.md): the gates of
   milestone M1, the end-to-end runs against Redis 8.12.2 and Valkey 9.2.2,

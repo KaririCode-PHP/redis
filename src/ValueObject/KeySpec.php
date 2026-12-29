@@ -21,7 +21,16 @@ use KaririCode\Redis\Enum\KeyFlag;
  *
  * Side effects: none.
  *
- * Example: `$spec->has(KeyFlag::ReadOnly)` for the key of `GET`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\KeySpec;
+ * use KaririCode\Redis\Core\Catalog\CommandCatalog;
+ * use KaririCode\Redis\Enum\KeyFlag;
+ *
+ * $spec = new CommandCatalog()->find('GET')?->keySpecs[0];
+ * assert($spec instanceof KeySpec && $spec->has(KeyFlag::ReadOnly));
+ * assert(!$spec->isPartial() && $spec->positions(['GET', 'order']) === [1]);
+ * ```
  *
  * References: redis.io "Command key specifications"; ADR-006; SPEC-001 §5.
  *

@@ -15,8 +15,24 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `$client->hpersist('session:7', 'token')` gives
- * `[PersistOutcome::Removed]` when the field was expiring.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\PersistOutcome;
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", "*2\r\n:1\r\n:-2\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client->hpersist('session:7', 'token', 'missing') === [PersistOutcome::Removed, PersistOutcome::Missing]);
+ * $expected = new Encoder()->encode(Command::of('HPERSIST', 'session:7', 'FIELDS', '2', 'token', 'missing'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: redis.io "HPERSIST" (-2, -1, 1); valkey.io "HPERSIST";
  * ADR-014; ADR-026; SPEC-001 §8.1.

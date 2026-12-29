@@ -15,7 +15,17 @@ namespace KaririCode\Redis\ValueObject\Reply;
  *
  * Side effects: none.
  *
- * Example: `(new BigNumber('3492890328409238509324850943850943825024385'))->fitsInInt() === false`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\Reply\BigNumber;
+ * use KaririCode\Redis\Core\Protocol\Parser;
+ *
+ * $parser = new Parser();
+ * $parser->feed("(3492890328409238509324850943850943825024385\r\n");
+ * $number = $parser->next()?->value;
+ * assert($number instanceof BigNumber && !$number->fitsInInt());
+ * assert($number->digits === '3492890328409238509324850943850943825024385');
+ * ```
  *
  * References: RESP3 specification ("Big number"); ADR-004.
  *

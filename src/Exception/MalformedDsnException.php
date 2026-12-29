@@ -23,7 +23,18 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     Dsn::parse('redis//cache'); // throws MalformedDsnException
+ * ```php
+ * use KaririCode\Redis\Exception\MalformedDsnException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\Dsn;
+ *
+ * try {
+ *     Dsn::parse('cache.internal:6379');
+ *     assert(false);
+ * } catch (MalformedDsnException $error) {
+ *     assert($error->errorCode === RedisCode::DsnMalformed);
+ * }
+ * ```
  *
  * References: ADR-016; ADR-027; SPEC-001 §9.1, §10.2.
  *

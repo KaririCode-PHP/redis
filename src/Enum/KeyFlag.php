@@ -17,7 +17,14 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `KeyFlag::from('RO') === KeyFlag::ReadOnly`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\KeyFlag;
+ * use KaririCode\Redis\Core\Catalog\CommandCatalog;
+ *
+ * $keys = new CommandCatalog()->find('GET')?->keySpecs[0];
+ * assert(KeyFlag::from('RO') === KeyFlag::ReadOnly && $keys?->has(KeyFlag::ReadOnly));
+ * ```
  *
  * References: redis.io "Command key specifications" (flags); ADR-006.
  *

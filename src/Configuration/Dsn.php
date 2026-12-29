@@ -33,13 +33,15 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * Side effects: none. The password never appears in messages or in a dump
  * of the object (`***`).
  *
- * Example: the secret comes from the secret store, percent-encoded, never
- * from the code (Spec §20.3):
- *     $dsn = Dsn::parse('rediss://app:' . rawurlencode($secret) . '@cache.internal:6380/2?read_timeout=500');
- *     $dsn->endpoint->label();           // 'cache.internal:6380'
- *     $dsn->credentials?->secret;        // $secret, decoded
- *     $dsn->parameters['read_timeout'];  // '500'
- *     Dsn::parse('redis+sentinel://10.0.0.1,10.0.0.2:26380/cache/2')->endpoint->label(); // '10.0.0.1:26379,10.0.0.2:26380/cache'
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Configuration\Dsn;
+ *
+ * $sample = 'demo/' . bin2hex(random_bytes(4));
+ * $dsn = Dsn::parse('rediss://app:' . rawurlencode($sample) . '@cache.internal:6380/2?read_timeout=500');
+ * assert($dsn->endpoint->label() === 'cache.internal:6380');
+ * assert($dsn->credentials?->secret === $sample && $dsn->parameters['read_timeout'] === '500');
+ * ```
  *
  * References: ADR-016; SPEC-001 §10.2, §10.3, §10.4; RFC 3986.
  *

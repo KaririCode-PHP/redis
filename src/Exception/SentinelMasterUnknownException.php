@@ -22,11 +22,15 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         Client::fromDsn('redis+sentinel://10.0.0.1:26379/cache')->get('k');
- *     } catch (SentinelMasterUnknownException $e) {
- *         $e->getMessage(); // no Sentinel knows the service "cache"
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\SentinelMasterUnknownException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ *
+ * // Every Sentinel that responded returned no primary for the service.
+ * $error = SentinelMasterUnknownException::byEverySentinel();
+ * assert($error->errorCode === RedisCode::SentinelMasterUnknown);
+ * assert(str_contains($error->getMessage(), 'knows no primary'));
+ * ```
  *
  * References: ADR-010; ADR-027; SPEC-001 §7.2, §9.1; redis.io "Sentinel
  * client spec", error reporting.

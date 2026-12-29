@@ -20,7 +20,14 @@ use KaririCode\Redis\Contract\BeginSearch;
  *
  * Side effects: none.
  *
- * Example: `(new IndexSearch(2))->start(['XINFO', 'STREAM', 's']) === 2`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\IndexSearch;
+ *
+ * $search = new IndexSearch(2);
+ * assert($search->start(['XINFO', 'STREAM', 'orders']) === 2);
+ * assert($search->start(['XINFO', 'STREAM']) === null);
+ * ```
  *
  * References: redis.io "Command key specifications" (index); ADR-006.
  *

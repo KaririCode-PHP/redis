@@ -15,7 +15,17 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `$e->diagnostics->phase === Phase::Read`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Exception\ReadTimedOutException;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * $diagnostics = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Read, execution: Execution::Unknown, command: 'GET');
+ * $error = ReadTimedOutException::withinBudget($diagnostics);
+ * assert($error->diagnostics->phase === Phase::Read && $error->diagnostics->execution === Execution::Unknown);
+ * ```
  *
  * References: ADR-007; SPEC-001 §9.3.
  *

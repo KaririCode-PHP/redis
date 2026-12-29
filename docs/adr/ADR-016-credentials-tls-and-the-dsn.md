@@ -58,11 +58,13 @@ error messages".
   in `__debugInfo()`, string conversion and every exception and event; the
   persistent-connection key hashes the identity, never stores the password
   (ADR-008).
-- **TLS** (`rediss`) verifies the peer and the host name by default, sets
+- **TLS** (`rediss`) always verifies the peer and the host name, sets
   SNI, and accepts a CA file, a client certificate and key (mutual TLS, which
   Redis 8.6 can map to an ACL user), and a minimum protocol version (TLS 1.2
-  by default). Disabling verification requires an explicit, named option and
-  dispatches a warning event on every connection.
+  by default). Disabling verification is refused before opening a
+  connection (RD_4603). Supply the deployment's trusted CA file instead.
+  This corrects the earlier optional verification decision to comply with
+  KaririCode Specification §23.3; no unverified TLS mode is supported.
 
 ## Consequences
 

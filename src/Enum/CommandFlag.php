@@ -18,7 +18,15 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `CommandFlag::from('BLOCKING') === CommandFlag::Blocking`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\CommandFlag;
+ * use KaririCode\Redis\Core\Catalog\CommandCatalog;
+ *
+ * $command = new CommandCatalog()->find('BLPOP');
+ * assert(CommandFlag::from('BLOCKING') === CommandFlag::Blocking);
+ * assert($command?->has(CommandFlag::Blocking) && $command->isBlocking());
+ * ```
  *
  * References: redis.io "COMMAND" (flags); ADR-006.
  *

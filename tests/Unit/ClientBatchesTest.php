@@ -31,6 +31,7 @@ use KaririCode\Redis\ValueObject\TransactionResult;
 use LogicException;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -107,6 +108,7 @@ final class ClientBatchesTest extends TestCase
     }
 
     /** @param class-string<\Throwable> $exception */
+    #[Group('fail-closed')]
     #[Test]
     #[DataProvider('refusedInABatch')]
     public function refusesBeforeSendingWhatABatchDoesNotTake(Command $command, string $exception): void
@@ -125,6 +127,7 @@ final class ClientBatchesTest extends TestCase
         self::assertSame('', $transport->recorded->written);
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function refusesTheTransactionCommandsThroughExecute(): void
     {

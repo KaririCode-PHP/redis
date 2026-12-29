@@ -19,7 +19,15 @@ use KaririCode\Redis\Exception\InvalidOptionException;
  * Side effects: none. The secret never appears in dumps of the object,
  * exceptions or reuse keys (ADR-016): `__debugInfo()` prints `***`.
  *
- * Example: `new Credentials(username: 'app', secret: $token)`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\Credentials;
+ *
+ * $sample = bin2hex(random_bytes(8));
+ * $credentials = new Credentials(username: 'app', secret: $sample);
+ * assert($credentials->secret === $sample);
+ * assert($credentials->__debugInfo() === ['username' => 'app', 'secret' => '***']);
+ * ```
  *
  * References: ADR-016; SPEC-001 §10.4, §11.
  *

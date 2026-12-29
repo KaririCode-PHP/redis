@@ -27,11 +27,20 @@ use KaririCode\Exception\RuntimeException as RuntimeFailure;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $parser->next();
- *     } catch (MalformedFrameException $e) {
- *         $e->offset; // the byte where the broken frame starts
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\MalformedFrameException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Core\Protocol\Parser;
+ *
+ * try {
+ *     $parser = new Parser();
+ *     $parser->feed("?invalid\r\n");
+ *     $parser->next();
+ *     assert(false);
+ * } catch (MalformedFrameException $error) {
+ *     assert($error->errorCode === RedisCode::MalformedFrame && $error->offset === 0);
+ * }
+ * ```
  *
  * References: ADR-005; ADR-007; ADR-027; SPEC-001 §4.2, §9.1; RESP3 specification.
  *

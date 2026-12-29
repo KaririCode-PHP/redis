@@ -23,7 +23,14 @@ use KaririCode\Exception\ErrorCode;
  *
  * Side effects: none.
  *
- * Example: `$error->errorCode === RedisCode::ReadTimedOut; // [RD_4625]`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Exception\RedisCode;
+ *
+ * assert(RedisCode::ReadTimedOut->value === 4625);
+ * assert(RedisCode::prefix() === 'RD');
+ * assert(RedisCode::from(4662) === RedisCode::WrongType);
+ * ```
  *
  * References: ADR-007; SPEC-001 §9; kariricode/exception CODE-BLOCKS.md.
  *

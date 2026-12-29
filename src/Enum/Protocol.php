@@ -15,8 +15,15 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `new ClientConfig(protocol: Protocol::Resp3)` for a client that
- * relies on pushes or client-side caching.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\Protocol;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ *
+ * $config = ClientConfig::fromDsn('redis://localhost?protocol=3');
+ * assert($config->protocol === Protocol::Resp3);
+ * assert(ClientConfig::fromDsn('redis://localhost')->protocol === Protocol::Auto);
+ * ```
  *
  * References: ADR-004; SPEC-001 §4.5, §10.1, §10.3.
  *

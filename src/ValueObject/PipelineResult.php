@@ -27,10 +27,35 @@ use KaririCode\Redis\ValueObject\Reply\ErrorReply;
  * Side effects: none, apart from `throwFirstError()`.
  *
  * Example:
- *     $result = $client->pipeline(Command::of('INCR', 'hits'), Command::of('LPOP', 'hits'));
- *     $result->values()[0];  // 1
- *     $result->isError(1);   // true: LPOP on a string
- *     $result->throwFirstError(); // WrongTypeException
+ * ```php
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Exception\WrongTypeException;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ * use KaririCode\Redis\ValueObject\PipelineResult;
+ *
+ * // Two recorded replies through the real client, without a server.
+ * $transport = new RecordedTransport(incoming: [
+ *     "%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n",
+ *     ":1\r\n-WRONGTYPE wrong kind of value\r\n",
+ * ]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * $result = $client->pipeline(Command::of('INCR', 'hits'), Command::of('LPOP', 'hits'));
+ * assert($result instanceof PipelineResult && count($result) === 2);
+ * assert($result->values()[0] === 1 && !$result->isError(0));
+ * assert($result->isError(1) && array_keys($result->errors()) === [1]);
+ * try {
+ *     $result->throwFirstError();
+ *     assert(false, 'The rejected command must raise its coded error.');
+ * } catch (WrongTypeException $error) {
+ *     assert($error->errorCode === RedisCode::WrongType);
+ * } finally {
+ *     $client->close();
+ * }
+ * ```
  *
  * References: ADR-004; ADR-007; ADR-014; SPEC-001 §8.2, §8.3.
  *

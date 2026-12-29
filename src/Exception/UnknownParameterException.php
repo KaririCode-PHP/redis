@@ -23,7 +23,18 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     Dsn::parse('redis://cache?readtimeout=500'); // throws UnknownParameterException
+ * ```php
+ * use KaririCode\Redis\Exception\UnknownParameterException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\Dsn;
+ *
+ * try {
+ *     Dsn::parse('redis://localhost?read_timout=500');
+ *     assert(false);
+ * } catch (UnknownParameterException $error) {
+ *     assert($error->errorCode === RedisCode::DsnParameterUnknown);
+ * }
+ * ```
  *
  * References: ADR-016; ADR-027; SPEC-001 §9.1, §10.3, §18.
  *

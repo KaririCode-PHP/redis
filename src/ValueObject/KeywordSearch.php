@@ -22,7 +22,14 @@ use KaririCode\Redis\Contract\BeginSearch;
  *
  * Side effects: none.
  *
- * Example: `(new KeywordSearch('STREAMS', 1))->start(['XREAD', 'STREAMS', 's', '0']) === 2`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\KeywordSearch;
+ *
+ * $search = new KeywordSearch('STREAMS', 1);
+ * assert($search->start(['XREAD', 'streams', 'orders', '0']) === 2);
+ * assert($search->start(['XREAD', 'COUNT', '1']) === null);
+ * ```
  *
  * References: redis.io "Command key specifications" (keyword); redis/redis
  * `src/db.c` (`getKeysUsingKeySpecs`); ADR-006.

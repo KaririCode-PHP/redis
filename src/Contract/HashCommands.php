@@ -33,9 +33,23 @@ use KaririCode\Redis\ValueObject\HashFields;
  * Side effects: network I/O.
  *
  * Example:
- *     $client->hset('user:7', ['name' => 'ana', 'plan' => 'pro']); // 2
- *     $client->hget('user:7', 'name');                             // 'ana'
- *     foreach ($client->hgetAll('user:7') as $field => $value) { ... }
+ * ```php
+ * use KaririCode\Redis\Contract\HashCommands;
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", "$3\r\nana\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client instanceof HashCommands && $client->hget('user:7', 'name') === 'ana');
+ * $expected = new Encoder()->encode(Command::of('HGET', 'user:7', 'name'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: redis.io "Hash" commands; ADR-004; ADR-014; ADR-015;
  * ADR-026; SPEC-001 §8.1.

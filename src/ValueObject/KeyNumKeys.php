@@ -22,7 +22,14 @@ use KaririCode\Redis\Contract\FindKeys;
  *
  * Side effects: none.
  *
- * Example: `(new KeyNumKeys(0, 1, 2))->bounds(['MSETEX', '2', 'a', '1', 'b', '2'], 1)?->positions() === [2, 4]`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\KeyNumKeys;
+ *
+ * $rule = new KeyNumKeys(0, 1, 2);
+ * assert($rule->bounds(['MSETEX', '2', 'a', '1', 'b', '2'], 1)?->positions() === [2, 4]);
+ * assert($rule->bounds(['MSETEX', '3', 'a', '1', 'b', '2'], 1) === null);
+ * ```
  *
  * References: redis.io "Command key specifications" (keynum); redis/redis
  * `src/db.c` (`getKeysUsingKeySpecs`); ADR-006.

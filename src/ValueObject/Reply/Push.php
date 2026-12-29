@@ -18,7 +18,18 @@ namespace KaririCode\Redis\ValueObject\Reply;
  *
  * Side effects: none.
  *
- * Example: `(new Push('message', ['news', 'hello']))->kind === 'message'`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\Reply\Push;
+ * use KaririCode\Redis\Core\Protocol\Parser;
+ *
+ * $parser = new Parser();
+ * $parser->feed(">3\r\n+message\r\n+news\r\n+hello\r\n");
+ * $frame = $parser->next();
+ * assert($frame?->isPush() === true);
+ * $reply = $frame->value;
+ * assert($reply instanceof Push && $reply->kind === 'message' && $reply->data === ['news', 'hello']);
+ * ```
  *
  * References: RESP3 specification ("Push type"); ADR-004; ADR-018.
  *

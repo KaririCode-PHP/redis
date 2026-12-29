@@ -39,9 +39,17 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * Side effects: none. The secret of the credentials prints as `***`.
  *
  * Example:
- *     $config = ClientConfig::fromDsn('redis://localhost:6379/1?client_name=billing');
- *     $config = new ClientConfig(endpoint: Endpoint::tcp('localhost'), timeouts: new Timeouts(readMs: 500));
- *     $config = ClientConfig::fromDsn('redis+sentinel://10.0.0.1,10.0.0.2,10.0.0.3/cache/1');
+ * ```php
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Configuration\Timeouts;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * $config = ClientConfig::fromDsn('redis://localhost:6379/1?client_name=billing');
+ * assert($config->endpoint instanceof Endpoint && $config->database === 1);
+ * assert($config->clientName === 'billing');
+ * $custom = new ClientConfig(endpoint: Endpoint::tcp('localhost'), timeouts: new Timeouts(readMs: 500));
+ * assert($custom->timeouts->readMs === 500 && $custom->database === 0);
+ * ```
  *
  * References: ADR-008; ADR-009; ADR-010; ADR-012; ADR-016; SPEC-001 §7.2,
  * §10.
@@ -54,7 +62,7 @@ final readonly class ClientConfig
 
     private const array SWITCHES = ['0' => false, '1' => true];
 
-    private const array VERIFY = ['full' => true, 'none' => false];
+    private const array VERIFY = ['full' => true];
 
     private const int MAXIMUM_PREFIX_BYTES = 256;
 

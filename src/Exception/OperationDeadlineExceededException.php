@@ -25,11 +25,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (OperationDeadlineExceededException $e) {
- *         $e->diagnostics->limitMs; // the operation deadline, 5000 by default
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\OperationDeadlineExceededException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Read, execution: Execution::Unknown, command: 'GET', elapsedMs: 5000, limitMs: 5000);
+ * $error = OperationDeadlineExceededException::beforeItEnded($observed);
+ * assert($error->errorCode === RedisCode::OperationDeadlineExceeded);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::Unknown);
+ * assert($error->diagnostics->phase === Phase::Read);
+ * ```
  *
  * References: ADR-007; ADR-008; ADR-009; ADR-027; SPEC-001 §6, §8.5, §9.1, §9.3.
  *
