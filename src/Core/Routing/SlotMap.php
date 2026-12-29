@@ -7,10 +7,11 @@ namespace KaririCode\Redis\Core\Routing;
 use KaririCode\Redis\ValueObject\Endpoint;
 
 /**
- * Which node serves each hash slot of a cluster (SPEC-001 §7.3): ranges of
- * slots sorted by their first slot, found by binary search. `MOVED` gives a
- * slot to another node at once, in a range of its own, until the next read
- * of the whole map.
+ * Which nodes serve each hash slot of a cluster (SPEC-001 §7.3): ranges of
+ * slots sorted by their first slot, found by binary search, and the
+ * availability zone of each node that tells one. `MOVED` gives a slot to
+ * another node at once, in a range of its own, until the next read of the
+ * whole map.
  *
  * Preconditions: the ranges do not overlap.
  *
@@ -29,29 +30,36 @@ use KaririCode\Redis\ValueObject\Endpoint;
  * assert($map->withOwner(9000, Endpoint::tcp('10.0.0.3', 7000))->rangeOf(9000)?->primary->label() === '10.0.0.3:7000');
  * ```
  *
- * References: ADR-011; SPEC-001 §7.3; redis.io "Redis cluster
+ * References: ADR-011; ADR-013; SPEC-001 §7.3; redis.io "Redis cluster
  * specification", `MOVED` redirection.
  *
  * @internal
  */
 final readonly class SlotMap
 {
-    /** @param list<SlotRange> $ranges sorted by their first slot */
+    /**
+     * @param list<SlotRange> $ranges sorted by their first slot
+     * @param array<string, string> $zones the zone of each node that tells one, by its label
+     */
     private function __construct(
         private array $ranges,
+        public array $zones,
     ) {}
 
     public static function empty(): self
     {
-        return new self([]);
+        return new self(ranges: [], zones: []);
     }
 
-    /** @param list<SlotRange> $ranges in any order, none overlapping another */
-    public static function of(array $ranges): self
+    /**
+     * @param list<SlotRange> $ranges in any order, none overlapping another
+     * @param array<string, string> $zones the zone of each node that tells one, by its label
+     */
+    public static function of(array $ranges, array $zones = []): self
     {
         usort($ranges, static fn(SlotRange $one, SlotRange $other): int => $one->start <=> $other->start);
 
-        return new self($ranges);
+        return new self($ranges, $zones);
     }
 
     public function isEmpty(): bool
@@ -79,10 +87,13 @@ final readonly class SlotMap
         return null;
     }
 
-    /** This map after `MOVED`: $slot belongs to $node, in a range of its own that no replica serves yet. */
+    /**
+     * This map after `MOVED`: $slot belongs to $node, in a range of its
+     * own, with the replicas of $node when the map knows it as a primary.
+     */
     public function withOwner(int $slot, Endpoint $node): self
     {
-        $ranges = [new SlotRange(start: $slot, end: $slot, primary: $node)];
+        $ranges = [new SlotRange(start: $slot, end: $slot, primary: $node, replicas: $this->replicasOf($node))];
         foreach ($this->ranges as $range) {
             if (!$range->holds($slot)) {
                 $ranges[] = $range;
@@ -99,7 +110,24 @@ final readonly class SlotMap
             }
         }
 
-        return self::of($ranges);
+        return self::of($ranges, $this->zones);
+    }
+
+    /**
+     * The replicas of a primary; none for a node that the map does not know
+     * as one.
+     *
+     * @return list<Endpoint>
+     */
+    private function replicasOf(Endpoint $primary): array
+    {
+        foreach ($this->ranges as $range) {
+            if ($range->primary->label() === $primary->label()) {
+                return $range->replicas;
+            }
+        }
+
+        return [];
     }
 
     /**

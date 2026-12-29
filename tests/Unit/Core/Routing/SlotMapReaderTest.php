@@ -70,6 +70,31 @@ final class SlotMapReaderTest extends TestCase
         self::assertSame('10.0.0.5:7005', $reader->shards([self::shard([5461, 10922], [$dead])])->rangeOf(5461)?->primary->label(), 'alone, the dead one still owns them');
     }
 
+    /**
+     * Valkey 9.1 and later tell each node's zone, in `CLUSTER SHARDS` as a
+     * field and in `CLUSTER SLOTS` among the metadata after the node's ID;
+     * a node without one has no field, and Redis has none at all.
+     */
+    #[Test]
+    public function readsTheZonesOfTheNodes(): void
+    {
+        $reader = new SlotMapReader(Endpoint::tcp('10.0.0.5', 7005), tls: false);
+        $shards = [self::shard([0, 16383], [
+            self::node(role: 'master', port: 7000, endpoint: '10.0.0.1', health: 'online', zone: 'zone-a'),
+            self::node(role: 'replica', port: 7003, endpoint: '', health: 'online', zone: 'zona única'),
+            self::node(role: 'replica', port: 7004, endpoint: '10.0.0.4', health: 'online'),
+            self::node(role: 'replica', port: 7006, endpoint: '10.0.0.6', health: 'online', zone: ''),
+        ])];
+        $slots = static fn(\Closure $metadata): array => [[0, 16383, ['10.0.0.1', 7000, 'a1', $metadata('zone-a')], [null, 7003, 'b2', $metadata('zona única')], ['10.0.0.4', 7004, 'c3', []], ['10.0.0.6', 7006]]];
+        $zones = ['10.0.0.1:7000' => 'zone-a', '10.0.0.5:7003' => 'zona única'];
+
+        self::assertSame($zones, $reader->shards($shards)->zones);
+        self::assertSame($zones, $reader->shards(self::flat($shards))->zones);
+        self::assertSame($zones, $reader->slots($slots(static fn(string $zone): Map => Map::fromPairs(['hostname', 'h', 'availability-zone', $zone])))->zones);
+        self::assertSame($zones, $reader->slots($slots(static fn(string $zone): array => ['availability-zone', $zone]))->zones);
+        self::assertCount(3, $reader->slots($slots(static fn(string $zone): array => []))->rangeOf(0)->replicas ?? []);
+    }
+
     #[Test]
     public function takesTheIpWithoutAnEndpointAndTheTlsPortUnderTls(): void
     {
@@ -120,6 +145,8 @@ final class SlotMapReaderTest extends TestCase
         yield 'slots: an entry without nodes' => [static fn(SlotMapReader $reader): SlotMap => $reader->slots([[0, 1]])];
         yield 'slots: a node that is a string' => [static fn(SlotMapReader $reader): SlotMap => $reader->slots([[0, 1, 'h:7000']])];
         yield 'slots: a node without a port' => [static fn(SlotMapReader $reader): SlotMap => $reader->slots([[0, 1, ['h']]])];
+        yield 'slots: metadata that is a string' => [static fn(SlotMapReader $reader): SlotMap => $reader->slots([[0, 1, ['h', 7000, 'a1', 'zone-a']]])];
+        yield 'slots: metadata with a name and no value' => [static fn(SlotMapReader $reader): SlotMap => $reader->slots([[0, 1, ['h', 7000, 'a1', ['availability-zone']]]])];
         yield 'slots: a range backwards' => [static fn(SlotMapReader $reader): SlotMap => $reader->slots([[9, 8, ['h', 7000]]])];
     }
 
@@ -146,9 +173,9 @@ final class SlotMapReaderTest extends TestCase
         return Map::fromPairs(['slots', $slots, 'nodes', $nodes]);
     }
 
-    private static function node(string $role, int $port, string $endpoint, string $health, string $ip = ''): Map
+    private static function node(string $role, int $port, string $endpoint, string $health, string $ip = '', ?string $zone = null): Map
     {
-        return Map::fromPairs(['id', 'x', 'port', $port, 'ip', $ip, 'endpoint', $endpoint, 'role', $role, 'replication-offset', 7, 'health', $health]);
+        return Map::fromPairs(['id', 'x', 'port', $port, 'ip', $ip, 'endpoint', $endpoint, 'role', $role, 'replication-offset', 7, 'health', $health, ...($zone === null ? [] : ['availability-zone', $zone])]);
     }
 
     /** @return list<string> */

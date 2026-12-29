@@ -83,7 +83,8 @@ final class ArfaConformanceTest extends TestCase
      * the exchange in progress (ADR-008), and the routers: the primary and
      * the Sentinels the Sentinel router found, and the slot map of the
      * cluster router, its connection to each node, when it read the map and
-     * the redirects of the attempt in progress (ADR-010, ADR-011).
+     * the redirects of the attempt in progress (ADR-010, ADR-011), and the
+     * nodes that failed a read a moment ago (ADR-013).
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
@@ -122,6 +123,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Routing\ClusterRouter::$moved',
         'KaririCode\Redis\Core\Routing\ClusterRouter::$readAt',
         'KaririCode\Redis\Core\Routing\ClusterRouter::$stale',
+        'KaririCode\Redis\Core\Routing\ReadOrder::$avoided',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$sentinels',
     ];

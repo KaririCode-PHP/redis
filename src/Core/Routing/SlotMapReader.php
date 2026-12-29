@@ -20,7 +20,8 @@ use KaririCode\Redis\ValueObject\Reply\Map;
  * comes first. A replica that is not `online` is left out. A primary is
  * kept whatever its health, since it owns its slots until a replica takes
  * them; when a shard names two, after a failover, the first `online` one
- * is its primary.
+ * is its primary. A node's availability zone is read when it tells one
+ * (Valkey 9.1 and later).
  *
  * Preconditions: $answered is the node that sent the reply.
  *
@@ -39,8 +40,9 @@ use KaririCode\Redis\ValueObject\Reply\Map;
  * assert($map->rangeOf(42)?->replicas[0]->label() === '10.0.0.2:7000');
  * ```
  *
- * References: ADR-011; SPEC-001 §7.3; redis.io `CLUSTER SHARDS`, `CLUSTER
- * SLOTS`; Redis 8.12.2 and Valkey 9.2.2 `src/commands/cluster-shards.json`.
+ * References: ADR-011; ADR-013; SPEC-001 §7.3; redis.io `CLUSTER SHARDS`,
+ * `CLUSTER SLOTS`; Redis 8.12.2 and Valkey 9.2.2
+ * `src/commands/cluster-shards.json`.
  *
  * @internal
  */
@@ -59,98 +61,124 @@ final readonly class SlotMapReader
     public function shards(mixed $value): SlotMap
     {
         $ranges = [];
+        $known = [];
         foreach (array_map(fn(mixed $shard): Map => $this->fields(command: 'CLUSTER SHARDS', value: $shard), $this->list(command: 'CLUSTER SHARDS', value: $value)) as $shard) {
-            foreach ($this->shardRanges($shard) as $range) {
-                $ranges[] = $range;
+            $nodes = array_map($this->shardNode(...), $this->list(command: 'CLUSTER SHARDS', value: $shard->get('nodes')));
+            $slots = $this->list(command: 'CLUSTER SHARDS', value: $shard->get('slots'));
+            for ($index = 0; $index + 1 < count($slots); $index += 2) {
+                $ranges[] = $this->range(command: 'CLUSTER SHARDS', start: $slots[$index], end: $slots[$index + 1], nodes: $nodes);
             }
+
+            $known = [...$known, ...$nodes];
         }
 
-        return SlotMap::of($ranges);
+        return SlotMap::of(array_values(array_filter($ranges)), self::zones($known));
     }
 
     /**
      * The map a `CLUSTER SLOTS` reply describes: each entry is a range, its
-     * primary and its replicas, each node its host, port and ID first.
+     * primary and its replicas, each node its host, port, ID and metadata.
      *
      * @throws UnexpectedReplyException
      */
     public function slots(mixed $value): SlotMap
     {
-        return SlotMap::of(array_map(fn(mixed $entry): SlotRange => $this->slotRange($this->list(command: 'CLUSTER SLOTS', value: $entry)), $this->list(command: 'CLUSTER SLOTS', value: $value)));
-    }
-
-    /**
-     * @return list<SlotRange>
-     *
-     * @throws UnexpectedReplyException
-     */
-    private function shardRanges(Map $shard): array
-    {
-        [$primary, $replicas] = $this->shardNodes($shard);
-        $slots = $this->list(command: 'CLUSTER SHARDS', value: $shard->get('slots'));
         $ranges = [];
-        for ($index = 0; $primary !== null && $index + 1 < count($slots); $index += 2) {
-            [$start, $end] = $this->bounds(command: 'CLUSTER SHARDS', start: $slots[$index], end: $slots[$index + 1]);
-            $ranges[] = new SlotRange(start: $start, end: $end, primary: $primary, replicas: $replicas);
+        $known = [];
+        foreach (array_map(fn(mixed $entry): array => $this->list(command: 'CLUSTER SLOTS', value: $entry), $this->list(command: 'CLUSTER SLOTS', value: $value)) as $entry) {
+            $nodes = array_slice(array: $entry, offset: 2);
+            $nodes = array_map(fn(mixed $node, int $position): ClusterNode => $this->slotNode($node, isPrimary: $position === 0), $nodes, array_keys($nodes));
+            $ranges[] = $this->range(command: 'CLUSTER SLOTS', start: $entry[0] ?? null, end: $entry[1] ?? null, nodes: $nodes) ?? $this->unreadable('CLUSTER SLOTS');
+            $known = [...$known, ...$nodes];
         }
 
-        return $ranges;
+        return SlotMap::of($ranges, self::zones($known));
     }
 
     /**
-     * The primary of a shard, the first `online` one when it names two, and
-     * its `online` replicas.
+     * A run of slots with its nodes: the primary, the first `online` one
+     * when there are two, and the `online` replicas. Null without a
+     * primary, since nobody serves the slots then.
      *
-     * @return array{Endpoint|null, list<Endpoint>}
+     * @param list<ClusterNode> $nodes
      *
      * @throws UnexpectedReplyException
      */
-    private function shardNodes(Map $shard): array
+    private function range(string $command, mixed $start, mixed $end, array $nodes): ?SlotRange
     {
-        $online = [];
-        $others = [];
-        $replicas = [];
-        foreach (array_map(fn(mixed $node): Map => $this->fields(command: 'CLUSTER SHARDS', value: $node), $this->list(command: 'CLUSTER SHARDS', value: $shard->get('nodes'))) as $node) {
-            $endpoint = $this->endpoint(
+        $primaries = array_filter($nodes, static fn(ClusterNode $node): bool => $node->isPrimary);
+        $primary = [...array_filter($primaries, static fn(ClusterNode $node): bool => $node->isOnline), ...$primaries][0] ?? null;
+        if ($primary === null) {
+            return null;
+        }
+
+        [$first, $last] = $this->bounds(command: $command, start: $start, end: $end);
+        $replicas = array_filter($nodes, static fn(ClusterNode $node): bool => !$node->isPrimary && $node->isOnline);
+
+        return new SlotRange(start: $first, end: $last, primary: $primary->endpoint, replicas: array_values(array_map(static fn(ClusterNode $node): Endpoint => $node->endpoint, $replicas)));
+    }
+
+    /**
+     * A node of `CLUSTER SHARDS`.
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function shardNode(mixed $value): ClusterNode
+    {
+        $node = $this->fields(command: 'CLUSTER SHARDS', value: $value);
+
+        return new ClusterNode(
+            endpoint: $this->endpoint(
                 command: 'CLUSTER SHARDS',
                 host: $node->get('endpoint') ?? $node->get('ip'),
                 port: $this->tls && is_int($node->get('tls-port')) ? $node->get('tls-port') : $node->get('port'),
-            );
-            $isOnline = $node->get('health') === 'online';
-            match (true) {
-                $node->get('role') === 'master' && $isOnline => $online[] = $endpoint,
-                $node->get('role') === 'master' => $others[] = $endpoint,
-                $isOnline => $replicas[] = $endpoint,
-                default => null,
-            };
+            ),
+            isPrimary: $node->get('role') === 'master',
+            isOnline: $node->get('health') === 'online',
+            zone: self::zone($node->get('availability-zone')),
+        );
+    }
+
+    /**
+     * A node of `CLUSTER SLOTS`, which lists only healthy replicas.
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function slotNode(mixed $value, bool $isPrimary): ClusterNode
+    {
+        $node = $this->list(command: 'CLUSTER SLOTS', value: $value);
+
+        return new ClusterNode(
+            endpoint: $this->endpoint(command: 'CLUSTER SLOTS', host: $node[0] ?? null, port: $node[1] ?? null),
+            isPrimary: $isPrimary,
+            isOnline: true,
+            zone: self::zone($this->fields(command: 'CLUSTER SLOTS', value: $node[3] ?? [])->get('availability-zone')),
+        );
+    }
+
+    /** The availability zone a node tells; empty when it tells none. */
+    private static function zone(mixed $value): string
+    {
+        return is_string($value) ? $value : '';
+    }
+
+    /**
+     * The zone of each node that tells one, by its label.
+     *
+     * @param list<ClusterNode> $nodes
+     *
+     * @return array<string, string>
+     */
+    private static function zones(array $nodes): array
+    {
+        $zones = [];
+        foreach ($nodes as $node) {
+            if ($node->zone !== '') {
+                $zones[$node->endpoint->label()] = $node->zone;
+            }
         }
 
-        return [$online[0] ?? $others[0] ?? null, $replicas];
-    }
-
-    /**
-     * @param list<mixed> $entry
-     *
-     * @throws UnexpectedReplyException
-     */
-    private function slotRange(array $entry): SlotRange
-    {
-        $nodes = array_map(fn(mixed $node): Endpoint => $this->slotNode($this->list(command: 'CLUSTER SLOTS', value: $node)), array_slice(array: $entry, offset: 2));
-        $primary = array_shift($nodes) ?? $this->unreadable('CLUSTER SLOTS');
-
-        [$start, $end] = $this->bounds(command: 'CLUSTER SLOTS', start: $entry[0] ?? null, end: $entry[1] ?? null);
-
-        return new SlotRange(start: $start, end: $end, primary: $primary, replicas: $nodes);
-    }
-
-    /**
-     * @param list<mixed> $node
-     *
-     * @throws UnexpectedReplyException
-     */
-    private function slotNode(array $node): Endpoint
-    {
-        return $this->endpoint(command: 'CLUSTER SLOTS', host: $node[0] ?? null, port: $node[1] ?? null);
+        return $zones;
     }
 
     /**

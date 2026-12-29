@@ -64,6 +64,30 @@ final class SlotMapTest extends TestCase
         self::assertSame($new, $map->withOwner(500, $new)->rangeOf(500)?->primary, 'a slot nobody served');
     }
 
+    /** A slot that moved to a shard the map knows is served by that shard's replicas too; a primary it does not know has none yet. */
+    #[Test]
+    public function givesASlotThatMovedTheReplicasOfItsNewShard(): void
+    {
+        $replica = Endpoint::tcp('10.0.1.2', 7000);
+        $map = SlotMap::of([
+            new SlotRange(start: 0, end: 100, primary: Endpoint::tcp('10.0.0.1', 7000), replicas: [Endpoint::tcp('10.0.1.1', 7000)]),
+            new SlotRange(start: 101, end: 200, primary: Endpoint::tcp('10.0.0.2', 7000), replicas: [$replica]),
+        ]);
+
+        self::assertSame([$replica], $map->withOwner(50, Endpoint::tcp('10.0.0.2', 7000))->rangeOf(50)?->replicas);
+        self::assertSame([], $map->withOwner(50, Endpoint::tcp('10.0.0.3', 7000))->rangeOf(50)?->replicas);
+    }
+
+    #[Test]
+    public function keepsTheZonesTheServersTold(): void
+    {
+        $zones = ['10.0.0.1:7000' => 'zone-a'];
+        $map = SlotMap::of([new SlotRange(start: 0, end: 100, primary: Endpoint::tcp('10.0.0.1', 7000))], $zones);
+
+        self::assertSame([$zones, $zones], [$map->zones, $map->withOwner(50, Endpoint::tcp('10.0.0.2', 7000))->zones]);
+        self::assertSame([], SlotMap::empty()->zones);
+    }
+
     #[Test]
     public function namesEachNodeOncePrimariesFirst(): void
     {
