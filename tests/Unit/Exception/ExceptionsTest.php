@@ -266,6 +266,12 @@ final class ExceptionsTest extends TestCase
             ConfigurationFailure::class,
             '[RD_4762] "MULTI" was not sent: transaction() sends WATCH, MULTI and EXEC itself, around the commands it queues.',
         ];
+        yield 'a command that is no read, on its way to a replica' => [
+            static fn(): Throwable => CommandNotAllowedException::reachesAReplica('SET'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "SET" was not sent to a replica: it is not one of the commands the catalog knows as reads, and a replica would refuse the write or lose it.',
+        ];
         yield 'a command beyond the prefix' => [
             static fn(): Throwable => CommandNotAllowedException::reachesBeyondThePrefix('FLUSHDB'),
             RedisCode::CommandNotAllowed,
@@ -348,6 +354,7 @@ final class ExceptionsTest extends TestCase
             'topology unavailable' => [static fn(): Throwable => TopologyUnavailableException::noNodeAnswered($diagnostics), RedisCode::TopologyUnavailable, RuntimeFailure::class, 'No seed or known node of the cluster answered: the client has no slot map.'],
             'no Sentinel answered' => [static fn(): Throwable => SentinelUnreachableException::noneAnswered($diagnostics), RedisCode::SentinelUnreachable, RuntimeFailure::class, 'No Sentinel answered: Redis Sentinel is unreachable.'],
             'role of the node' => [static fn(): Throwable => RoleMismatchException::notPrimary($diagnostics), RedisCode::RoleMismatch, RuntimeFailure::class, 'The node the Sentinels named did not answer ROLE as a primary before the deadline.'],
+            'role of a replica' => [static fn(): Throwable => RoleMismatchException::notReplica($diagnostics), RedisCode::RoleMismatch, RuntimeFailure::class, 'The node the Sentinels named as a replica did not answer ROLE as one that holds a whole copy of its primary\'s data.'],
             'write timed out' => [static fn(): Throwable => WriteTimedOutException::withinBudget($diagnostics), RedisCode::WriteTimedOut, DeadlineFailure::class, 'The node did not take the commands\' bytes within the read budget; the connection is discarded.'],
             'read timed out' => [static fn(): Throwable => ReadTimedOutException::withinBudget($diagnostics), RedisCode::ReadTimedOut, DeadlineFailure::class, 'No complete reply arrived within the read budget; the connection is discarded.'],
             'closed by peer' => [static fn(): Throwable => ClosedByPeerException::whileReplyDue($diagnostics), RedisCode::ClosedByPeer, RuntimeFailure::class, 'The node closed the connection while a reply was due; the connection is discarded.'],
@@ -409,6 +416,7 @@ final class ExceptionsTest extends TestCase
             SlotUnassignedException::afterRefresh($diagnostics)->diagnostics,
             TopologyUnavailableException::noNodeAnswered($diagnostics)->diagnostics,
             RoleMismatchException::notPrimary($diagnostics)->diagnostics,
+            RoleMismatchException::notReplica($diagnostics)->diagnostics,
             WriteTimedOutException::withinBudget($diagnostics)->diagnostics,
             ReadTimedOutException::withinBudget($diagnostics)->diagnostics,
             ClosedByPeerException::whileReplyDue($diagnostics)->diagnostics,

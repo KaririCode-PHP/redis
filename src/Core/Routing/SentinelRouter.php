@@ -13,6 +13,7 @@ use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\NodeRole;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\MasterDownException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
@@ -261,7 +262,7 @@ final class SentinelRouter implements Router
     private function connectionTo(Endpoint $address): Connection
     {
         if ($this->primary === null || $this->primary->node() !== $address->label()) {
-            $this->primary = Connection::checkingRole(config: $this->config->atNode($address), transports: $this->transports, role: 'master');
+            $this->primary = Connection::inRole(role: NodeRole::Primary, config: $this->config->atNode($address), transports: $this->transports);
         }
 
         return $this->primary;

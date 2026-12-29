@@ -85,6 +85,11 @@ final class CommandNotAllowedException extends ConfigurationFailure implements R
         return new self(self::quote($command) . ' was not sent: in a cluster, it speaks to one node and the client has no rule for which; send it to a node with a standalone client.');
     }
 
+    public static function reachesAReplica(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent to a replica: it is not one of the commands the catalog knows as reads, and a replica would refuse the write or lose it.');
+    }
+
     public static function reachesBeyondThePrefix(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it reaches every key of the database, beyond the key prefix (ADR-015).');

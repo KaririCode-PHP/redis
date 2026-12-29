@@ -181,7 +181,7 @@ final class SentinelRouterTest extends TestCase
             self::fail('a replica is not a primary');
         } catch (RoleMismatchException $mismatch) {
             self::assertSame('10.0.0.5:6379', $mismatch->diagnostics->node);
-            self::assertSame('slave', $mismatch->diagnostics->serverError);
+            self::assertSame('slave connected', $mismatch->diagnostics->serverError);
             self::assertSame(3, $mismatch->diagnostics->attempt);
             self::assertSame([], $this->pauses);
         }

@@ -18,11 +18,13 @@ use KaririCode\Redis\Core\Protocol\Encoder;
 use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
+use KaririCode\Redis\Enum\NodeRole;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\ClusterDownException;
 use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
+use KaririCode\Redis\Exception\CommandNotAllowedException;
 use KaririCode\Redis\Exception\CommandRejectedException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
@@ -75,6 +77,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -146,14 +149,14 @@ final class ConnectionTest extends TestCase
     {
         $role = "*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n";
         $transport = new RecordedTransport(incoming: [self::HANDSHAKE . $role, "+PONG\r\n"]);
-        $connection = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $transport, 'master');
+        $connection = Connection::inRole(role: NodeRole::Primary, config: new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), transports: static fn(): RecordedTransport => $transport);
 
         self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value);
         self::assertTrue(str_ends_with($transport->written, self::bytes(Command::of('ROLE'), Command::of('PING'))), 'ROLE ends the handshake');
         self::assertSame('10.0.0.5:6381', $connection->node());
 
         $brief = new RecordedTransport(incoming: [self::HANDSHAKE . "*1\r\n$6\r\nmaster\r\n", "+PONG\r\n"]);
-        $named = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $brief, 'master');
+        $named = Connection::inRole(role: NodeRole::Primary, config: new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), transports: static fn(): RecordedTransport => $brief);
         self::assertSame('PONG', $named->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value, 'the role is the first element, whatever follows');
     }
 
@@ -164,19 +167,87 @@ final class ConnectionTest extends TestCase
     {
         $replica = "*5\r\n$5\r\nslave\r\n$8\r\n10.0.0.6\r\n:6381\r\n$9\r\nconnected\r\n:42\r\n";
         $transport = new RecordedTransport(incoming: [self::HANDSHAKE . $replica]);
-        $connection = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $transport, 'master');
+        $connection = Connection::inRole(role: NodeRole::Primary, config: new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), transports: static fn(): RecordedTransport => $transport);
 
         $failure = self::failure(static fn(): array => $connection->exchange([Command::of('SET', 'k', 'v')], Deadline::in(5_000)), RoleMismatchException::class);
 
-        self::assertSame(['10.0.0.5:6381', Phase::Handshake, Execution::NotSent, 'ROLE', 'slave'], [$failure->diagnostics->node, $failure->diagnostics->phase, $failure->diagnostics->execution, $failure->diagnostics->command, $failure->diagnostics->serverError]);
+        self::assertSame(['10.0.0.5:6381', Phase::Handshake, Execution::NotSent, 'ROLE', 'slave connected'], [$failure->diagnostics->node, $failure->diagnostics->phase, $failure->diagnostics->execution, $failure->diagnostics->command, $failure->diagnostics->serverError]);
         self::assertSame(ConnectionState::Closed, $connection->state());
         self::assertFalse($transport->isOpen());
         self::assertStringNotContainsString(self::bytes(Command::of('SET', 'k', 'v')), $transport->written);
 
         $odd = new RecordedTransport(incoming: [self::HANDSHAKE . "+master\r\n"]);
-        $unread = Connection::checkingRole(new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), static fn(): RecordedTransport => $odd, 'master');
+        $unread = Connection::inRole(role: NodeRole::Primary, config: new ClientConfig(Endpoint::tcp('10.0.0.5', 6381)), transports: static fn(): RecordedTransport => $odd);
         $failure = self::failure(static fn(): array => $unread->exchange([Command::of('PING')], Deadline::in(5_000)), RoleMismatchException::class);
         self::assertSame('', $failure->diagnostics->serverError, 'a reply that is not ROLE\'s array names no role');
+    }
+
+    /** SPEC-001 §7.2, §7.3: a Sentinel's replica proves its role, a cluster's is told to answer reads. */
+    #[Test]
+    #[TestWith([NodeRole::Replica, 'ROLE', "*5\r\n$5\r\nslave\r\n$8\r\n10.0.0.6\r\n:6381\r\n$9\r\nconnected\r\n:42\r\n"])]
+    #[TestWith([NodeRole::ClusterReplica, 'READONLY', "+OK\r\n"])]
+    public function readsFromAReplica(NodeRole $role, string $last, string $answer): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE . $answer, "$1\r\nv\r\n*1\r\n$1\r\nw\r\n"]);
+        $connection = Connection::inRole(role: $role, config: new ClientConfig(Endpoint::tcp('10.0.0.6', 6381)), transports: static fn(): RecordedTransport => $transport);
+        $reads = [Command::of('GET', 'k'), Command::of('HMGET', 'h', 'f')];
+
+        self::assertSame(['v', ['w']], array_map(static fn(Frame $reply): mixed => $reply->value, $connection->exchange($reads, Deadline::in(5_000))));
+        self::assertTrue(str_ends_with($transport->written, self::bytes(Command::of($last), ...$reads)), 'the handshake ends with ' . $last);
+    }
+
+    /**
+     * ADR-013: a write that reaches a replica would be lost, so the
+     * connection refuses one before it opens a socket, whatever path led
+     * the command there, and refuses the batch that holds one whole.
+     */
+    #[Test]
+    #[Group('fail-closed')]
+    #[TestWith([NodeRole::Replica])]
+    #[TestWith([NodeRole::ClusterReplica])]
+    public function sendsNothingButReadsToAReplica(NodeRole $role): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE]);
+        $connection = Connection::inRole(role: $role, config: new ClientConfig(Endpoint::tcp('10.0.0.6', 6381)), transports: static fn(): RecordedTransport => $transport);
+        $refused = [
+            'SET' => [Command::of('SET', 'k', 'v')],
+            'DEL' => [Command::of('GET', 'k'), Command::of('DEL', 'k')],
+            'BLPOP' => [Command::of('BLPOP', 'jobs', 1)],
+            'MULTI' => [Command::of('MULTI')],
+            'WATCH' => [Command::of('WATCH', 'k')],
+            'EVAL' => [Command::of('EVAL', 'return 1', 0)],
+            'ASKING' => [Command::of('ASKING'), Command::of('GET', 'k')],
+            'XREAD' => [Command::of('XREAD', 'STREAMS', 's', '0')],
+            'NOSUCHCOMMAND' => [Command::of('NOSUCHCOMMAND')],
+        ];
+
+        foreach ($refused as $name => $commands) {
+            try {
+                $connection->send($commands, Deadline::in(5_000));
+                self::fail('sent ' . $name);
+            } catch (CommandNotAllowedException $error) {
+                self::assertStringStartsWith('[RD_4762] "' . $name . '" was not sent to a replica: ', $error->getMessage());
+            }
+        }
+
+        self::assertSame(['', ConnectionState::Closed], [$transport->written, $connection->state()]);
+    }
+
+    /** A replica still making its copy, or a node that is no replica, fails the handshake: the router reads elsewhere. */
+    #[Test]
+    #[Group('fail-closed')]
+    #[TestWith(["*5\r\n$5\r\nslave\r\n$8\r\n10.0.0.6\r\n:6381\r\n$4\r\nsync\r\n:-1\r\n", 'slave sync'])]
+    #[TestWith(["*3\r\n$6\r\nmaster\r\n:0\r\n*0\r\n", 'master'])]
+    public function failsTheHandshakeOfANodeThatIsNoReplica(string $answer, string $role): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE . $answer]);
+        $connection = Connection::inRole(role: NodeRole::Replica, config: new ClientConfig(Endpoint::tcp('10.0.0.6', 6381)), transports: static fn(): RecordedTransport => $transport);
+
+        $failure = self::failure(static fn(): array => $connection->exchange([Command::of('GET', 'k')], Deadline::in(5_000)), RoleMismatchException::class);
+
+        self::assertSame(['ROLE', $role, Execution::NotSent], [$failure->diagnostics->command, $failure->diagnostics->serverError, $failure->diagnostics->execution]);
+        self::assertSame('[RD_4732] The node the Sentinels named as a replica did not answer ROLE as one that holds a whole copy of its primary\'s data.', $failure->getMessage());
+        self::assertFalse($transport->isOpen());
     }
 
     /** A connection reaches one node; a Sentinel service is resolved by the client's router first (SPEC-001 §7.2). */
@@ -187,7 +258,7 @@ final class ConnectionTest extends TestCase
 
         foreach ([
             static fn(): Connection => new Connection($config, static fn(): RecordedTransport => new RecordedTransport()),
-            static fn(): Connection => Connection::checkingRole($config, static fn(): RecordedTransport => new RecordedTransport(), 'master'),
+            static fn(): Connection => Connection::inRole(role: NodeRole::Primary, config: $config, transports: static fn(): RecordedTransport => new RecordedTransport()),
         ] as $build) {
             try {
                 $build();
@@ -773,6 +844,25 @@ final class ConnectionTest extends TestCase
         $nameless = new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE]);
         new Connection($config, static fn(): RecordedTransport => $nameless, static fn(): false => false)->open(Deadline::in(5_000));
         self::assertSame(['kariricode-redis-' . $config->reuseKey() . '-0'], $nameless->reuseKeys, 'a process ID PHP could not read');
+    }
+
+    /** One node may be a primary and a replica of the same client within a minute, and `READONLY` belongs to a socket. */
+    #[Test]
+    public function keepsAPersistentSocketForEachRole(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $keys = [];
+        foreach (NodeRole::cases() as $role) {
+            $transport = new RecordedTransport(opens: [new IoFailure(fault: IoFault::Refused)]);
+            self::failure(static function () use ($role, $config, $transport): void {
+                Connection::inRole(role: $role, config: $config, transports: static fn(): RecordedTransport => $transport)->open(Deadline::in(1_000));
+            }, ConnectionRefusedException::class);
+            $keys[] = $transport->reuseKeys[0] ?? '';
+        }
+
+        self::assertCount(4, array_unique($keys));
+        self::assertSame('kariricode-redis-' . $config->reuseKey() . '-' . getmypid(), $keys[0], 'a node of any role keeps the plain key');
+        self::assertSame('kariricode-redis-' . $config->reuseKey() . '-ClusterReplica-' . getmypid(), $keys[3]);
     }
 
     /**
