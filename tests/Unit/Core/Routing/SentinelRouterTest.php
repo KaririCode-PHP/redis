@@ -14,6 +14,7 @@ use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\ExchangeFailure;
+use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\MasterDownException;
 use KaririCode\Redis\Exception\NotAuthenticatedException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
@@ -157,7 +158,7 @@ final class SentinelRouterTest extends TestCase
             '10.0.0.6:6379' => [self::node(self::MASTER)],
         ]);
         $service = new SentinelService(name: 'cache', sentinels: [Endpoint::tcp('10.0.0.1', 26379)]);
-        $router = new SentinelRouter(new ClientConfig(endpoint: $service, database: 2), $service, $network->transports());
+        $router = new SentinelRouter(new ClientConfig(endpoint: $service, database: 2), $network->transports());
 
         $start = hrtime(true);
         $router->primary(Deadline::in(5_000), new Attempt());
@@ -407,6 +408,15 @@ final class SentinelRouterTest extends TestCase
         self::assertNull($router->server());
     }
 
+    #[Test]
+    #[Group('fail-closed')]
+    public function refusesAConfigurationThatNamesNoSentinel(): void
+    {
+        $this->expectException(InvalidOptionException::class);
+
+        new SentinelRouter(new ClientConfig(endpoint: Endpoint::tcp('10.0.0.1')), new ScriptedNetwork([])->transports());
+    }
+
     /**
      * @param list<string> $sentinels the Sentinels' hosts, each on port 26379
      */
@@ -416,7 +426,6 @@ final class SentinelRouterTest extends TestCase
 
         return new SentinelRouter(
             config: new ClientConfig(endpoint: $service, database: 2, credentials: new Credentials('app', 'app-secret')),
-            service: $service,
             transports: $network->transports(),
             pause: function (int $milliseconds): void {
                 $this->pauses[] = $milliseconds;

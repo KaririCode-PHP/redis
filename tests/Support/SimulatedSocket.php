@@ -15,13 +15,15 @@ use KaririCode\Redis\ValueObject\IoFailure;
 /**
  * A client's connection to one of the simulated servers, with what a
  * server keeps for a connection: `READONLY`, `ASKING`, the commands queued
- * since `MULTI` and the keys watched.
+ * since `MULTI` and the keys watched. It closes when its node ends, or
+ * closes its clients.
  */
 final class SimulatedSocket implements Transport
 {
     /** The node the connection reached last. */
     public private(set) string $node = '';
 
+    /** Whether it reads from a replica: it sent `READONLY`, or `ROLE` answered `slave`. */
     public bool $isReadOnly = false;
 
     public bool $isAsking = false;
@@ -36,6 +38,9 @@ final class SimulatedSocket implements Transport
     public array $watched = [];
 
     private bool $isOpen = false;
+
+    /** How many times the node had closed its connections when this one opened. */
+    private int $closings = 0;
 
     private string $replies = '';
 
@@ -56,6 +61,7 @@ final class SimulatedSocket implements Transport
         $this->watched = [];
         $this->replies = '';
         $this->commands = new Parser();
+        $this->closings = $this->servers->closingsOf($this->node);
         $this->isOpen = $this->servers->accepts($this->node);
 
         return $this->isOpen ? null : new IoFailure(fault: IoFault::Refused, detail: 'Connection refused');
@@ -97,6 +103,6 @@ final class SimulatedSocket implements Transport
     #[\Override]
     public function isClosedByPeer(): bool
     {
-        return $this->isOpen && $this->servers->isDown($this->node);
+        return $this->isOpen && $this->closings !== $this->servers->closingsOf($this->node);
     }
 }

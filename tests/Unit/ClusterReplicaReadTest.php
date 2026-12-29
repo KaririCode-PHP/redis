@@ -16,11 +16,11 @@ use KaririCode\Redis\Core\Routing\ClusterRouter;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\Enum\ReadPreference;
-use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\NoPermissionException;
 use KaririCode\Redis\Exception\NoReplicaAvailableException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Tests\Support\RecordingRetryPolicy;
+use KaririCode\Redis\Tests\Support\ReplicaWalk;
 use KaririCode\Redis\Tests\Support\SimulatedServers;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Key;
@@ -46,9 +46,6 @@ use Random\Randomizer;
 #[CoversClass(WatchScope::class)]
 final class ClusterReplicaReadTest extends TestCase
 {
-    /** A key of each shard, by its number. */
-    private const array KEYS = [1 => 'cart:1', 2 => 'cart:3', 3 => 'cart:2'];
-
     private const string PRIMARY = '10.0.0.1:7000';
 
     private const string REPLICA = '10.0.1.1:7000';
@@ -145,7 +142,7 @@ final class ClusterReplicaReadTest extends TestCase
     {
         $servers = SimulatedServers::cluster(replicas: 2);
         $client = self::client($servers, ReadPreference::Replica);
-        foreach (self::KEYS as $key) {
+        foreach (ReplicaWalk::KEYS as $key) {
             $client->set($key, 'x');
         }
 
@@ -502,8 +499,9 @@ final class ClusterReplicaReadTest extends TestCase
         $acknowledged = 0;
         for ($seed = 1; $seed <= 4; ++$seed) {
             $servers = self::zoned(replicas: 2);
+            $walk = new ReplicaWalk(servers: $servers, client: static fn(): Client => self::client($servers, $preference), disturb: static fn(Randomizer $random) => self::disturb($servers, $random));
 
-            foreach (self::walk($servers, $preference, new Randomizer(new Mt19937($seed))) as $key => $count) {
+            foreach ($walk->run(new Randomizer(new Mt19937($seed))) as $key => $count) {
                 self::assertSame($count, (int) ($servers->shardOf($key)->values[$key] ?? '0'), "seed {$seed}, {$key}");
                 $acknowledged += $count;
             }
@@ -513,60 +511,6 @@ final class ClusterReplicaReadTest extends TestCase
         }
 
         self::assertGreaterThan(200, $acknowledged, 'of 400: the clients worked through the changes');
-    }
-
-    /**
-     * A hundred steps of work while the cluster changes.
-     *
-     * @return array<string, int> the increments of each key that were acknowledged
-     */
-    private static function walk(SimulatedServers $servers, ReadPreference $preference, Randomizer $random): array
-    {
-        $clients = array_map(static fn(int $number): Client => self::client($servers, $preference), [0, 1, 2]);
-        $counted = array_fill_keys(self::KEYS, 0);
-        for ($step = 0; $step < 100; ++$step) {
-            self::disturb($servers, $random);
-            if ($random->getInt(0, 9) === 0) {
-                $clients = [$clients[1], $clients[2], self::client($servers, $preference)];
-            }
-
-            $key = self::KEYS[$random->getInt(1, 3)];
-            $servers->loseReplyTo($random->getInt(0, 19) === 0 ? 'GET' : 'NOTHING');
-            try {
-                $counted[$key] += self::work($clients[$random->getInt(0, 2)], $random, $key) ? 1 : 0;
-            } catch (ExchangeFailure) {
-                // A node or the whole shard is away: nothing was acknowledged. RD_4762, a write for a replica, is no such failure.
-            }
-        }
-
-        return $counted;
-    }
-
-    /** Reads, then increments $key in one of the ways a client can write; true when the increment was acknowledged. */
-    private static function work(Client $client, Randomizer $random, string $key): bool
-    {
-        $increment = Command::of('INCR', $key);
-        $read = Command::of('GET', $key);
-        $way = $random->getInt(0, 3);
-        if ($way === 0) {
-            $client->execute(Command::of('MGET', ...self::KEYS));
-
-            return is_int($client->execute($increment));
-        }
-
-        if ($way === 1) {
-            $client->pipeline($read, Command::of('DBSIZE'));
-
-            return is_int($client->pipeline($read, $increment, $read)->values()[1]);
-        }
-
-        $transaction = $client->transaction(static function () use ($client, $read, $increment): array {
-            $client->execute($read);
-
-            return [$increment, $read];
-        }, watch: $way === 2 ? [] : [$key]);
-
-        return $transaction->isCommitted() && is_int($transaction->replies()->values()[0]);
     }
 
     /** Changes the cluster one time in ten: a failover, a node that stops or starts, a slot that moves, a node not ready. */
@@ -580,7 +524,7 @@ final class ClusterReplicaReadTest extends TestCase
             1 => $servers->kill($nodes[0]),
             2 => $servers->kill($replica),
             3, 4, 5 => array_map($servers->start(...), $nodes),
-            6 => $servers->move(self::KEYS[$shard], to: $random->getInt(1, 3)),
+            6 => $servers->move(ReplicaWalk::KEYS[$shard], to: $random->getInt(1, 3)),
             7 => $servers->refuse($replica, 'GET', 'LOADING Redis is loading the dataset in memory'),
             8 => $servers->refuse($nodes[0], 'INCR', 'CLUSTERDOWN The cluster is down'),
             9 => $servers->health[$replica] = 'loading',

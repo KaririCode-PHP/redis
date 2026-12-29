@@ -65,18 +65,16 @@ use KaririCode\Redis\ValueObject\ServerInfo;
 use KaririCode\Redis\ValueObject\TransactionResult;
 
 /**
- * Reads and changes an application's data in one Redis or Valkey server, or
- * in the primary of a service Redis Sentinel monitors (SPEC-001 §7.1, §7.2,
- * §8.1). It runs any command
- * with `execute()` over one connection, opened by the first call, and
- * returns the reply in the model of ADR-004, a missing value as null and an
- * error as the exception of its code. Under Sentinel, the first call asks
- * the Sentinels for the primary, and a call after a failover finds the new
- * one. The typed commands of
- * ADR-026 (`StringCommands`, `KeyCommands`, `HashCommands`,
- * `ListCommands`, `SetCommands`, `SortedSetCommands`, `ServerCommands`)
- * check their arguments before sending and read one documented shape, the
- * same in RESP2 and RESP3.
+ * Reads and changes an application's data in one Redis or Valkey server, in
+ * a service Redis Sentinel monitors or in a cluster (SPEC-001 §7, §8.1). It
+ * runs any command with `execute()`, over connections that the calls open,
+ * and returns the reply in the model of ADR-004, a missing value as null
+ * and an error as the exception of its code. Under Sentinel, the first call
+ * asks the Sentinels for the nodes, and a call after a failover finds the
+ * new primary. The typed commands of ADR-026 (`StringCommands`,
+ * `KeyCommands`, `HashCommands`, `ListCommands`, `SetCommands`,
+ * `SortedSetCommands`, `ServerCommands`) check their arguments before
+ * sending and read one documented shape, the same in RESP2 and RESP3.
  *
  * Every call has one deadline (ADR-009), the configured operation budget or
  * the one the caller passes, and it bounds the connect, the handshake and
@@ -94,11 +92,12 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  * again (ADR-010). The failure that ends a call is the last one, its
  * diagnostics counting the attempts.
  *
- * In a cluster, the configuration's `ReadPreference` lets replicas answer
- * the commands that only read (ADR-013); a replica's value can be older
- * than the last write. Every other command goes to the primary, and with
- * it a batch it belongs to, so a batch reads its own writes; and so do the
- * reads of a `transaction()` that watches keys, while it is built.
+ * In a cluster and under Sentinel, the configuration's `ReadPreference`
+ * lets replicas answer the commands that only read (ADR-013); a replica's
+ * value can be older than the last write. Every other command goes to the
+ * primary, and with it a batch it belongs to, so a batch reads its own
+ * writes; and so do the reads of a `transaction()` that watches keys, while
+ * it is built.
  *
  * With a key prefix (ADR-015), every key a command names takes it and
  * every key a reply names loses it; `SCAN` lists only the prefix's keys,
@@ -219,7 +218,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $cluster = $endpoint instanceof ClusterSeeds ? new ClusterRouter($config, $transports) : null;
         $this->router = match (true) {
             $cluster !== null => $cluster,
-            $endpoint instanceof SentinelService => new SentinelRouter(config: $config, service: $endpoint, transports: $transports),
+            $endpoint instanceof SentinelService => new SentinelRouter($config, $transports),
             default => new StandaloneRouter($config, $transports),
         };
         $this->blockTimes = new BlockTime();

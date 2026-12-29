@@ -11,6 +11,7 @@ use KaririCode\Redis\Enum\PersistOutcome;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\ValueObject\Command;
+use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\Expiration;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use KaririCode\Redis\ValueObject\Reply\VerbatimString;
@@ -85,6 +86,28 @@ final class ReplyShapeTest extends TestCase
         self::assertSame('cache-2.internal:65535', $shape->primaryAddress($question, [4 => 'cache-2.internal', 7 => '65535'])?->label(), 'a host name a Sentinel announces, in a list');
     }
 
+    /** The replicas a Sentinel lists, in either protocol, without those it takes for down: a node that is gone for good stays listed. */
+    #[Test]
+    public function readsTheReplicasASentinelNames(): void
+    {
+        $shape = new ReplyShape('10.0.0.1:26379');
+        $question = Command::of('SENTINEL', 'replicas', 'cache');
+        $replica = static fn(string $host, string $flags): array => ['name', "{$host}:6379", 'ip', $host, 'port', '6379', 'flags', $flags, 'master-link-status', 'err'];
+        $listed = [
+            $replica('10.0.0.6', 'slave'),
+            $replica('10.0.0.7', 's_down,slave'),
+            $replica('10.0.0.8', 'o_down,slave'),
+            $replica('10.0.0.9', 'slave,disconnected'),
+            $replica('10.0.0.10', 'reconf_inprog,slave'),
+        ];
+        $expected = ['10.0.0.6:6379', '10.0.0.9:6379', '10.0.0.10:6379'];
+
+        foreach ([$listed, array_map(Map::fromPairs(...), $listed)] as $reply) {
+            self::assertSame($expected, array_map(static fn(Endpoint $node): string => $node->label(), $shape->replicaAddresses($question, $reply)));
+        }
+        self::assertSame([], $shape->replicaAddresses($question, []));
+    }
+
     /** @return iterable<string, array{\Closure(ReplyShape, Command, mixed): mixed, mixed}> */
     public static function otherShapes(): iterable
     {
@@ -104,6 +127,7 @@ final class ReplyShapeTest extends TestCase
         $nullableInteger = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->nullableInteger($command, $value);
         $execReplies = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->execReplies(exec: $command, value: $value, queued: 2);
         $address = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->primaryAddress($command, $value);
+        $replicas = static fn(ReplyShape $shape, Command $command, mixed $value): mixed => $shape->replicaAddresses($command, $value);
         $ok = static function (ReplyShape $shape, Command $command, mixed $value): mixed {
             $shape->ok($command, $value);
 
@@ -153,6 +177,12 @@ final class ReplyShapeTest extends TestCase
         yield 'primary address: a port with a space' => [$address, ['10.0.0.5', '6379 ']];
         yield 'primary address: a host with a space' => [$address, ['10.0.0 5', '6379']];
         yield 'primary address: a string' => [$address, '10.0.0.5:6379'];
+        yield 'replicas: null' => [$replicas, null];
+        yield 'replicas: a string inside' => [$replicas, ['10.0.0.5:6379']];
+        yield 'replicas: one without its flags' => [$replicas, [['ip', '10.0.0.5', 'port', '6379']]];
+        yield 'replicas: one without its host' => [$replicas, [['port', '6379', 'flags', 'slave']]];
+        yield 'replicas: one without its port' => [$replicas, [['ip', '10.0.0.5', 'flags', 'slave']]];
+        yield 'replicas: one with a host that is none' => [$replicas, [['ip', '', 'port', '6379', 'flags', 'slave']]];
         yield 'EXEC replies: one reply fewer than the commands queued' => [$execReplies, ['OK']];
         yield 'EXEC replies: one reply more than the commands queued' => [$execReplies, ['OK', 1, 2]];
         yield 'EXEC replies: a string' => [$execReplies, 'OK'];

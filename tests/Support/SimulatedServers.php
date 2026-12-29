@@ -19,11 +19,11 @@ use KaririCode\Redis\ValueObject\Reply\Map;
  * Servers in memory (SPEC-001 §16), a cluster or a group Redis Sentinel
  * watches, which answer a client's commands as Redis and Valkey do:
  * `MOVED`, `ASK` for a key that left a migrating slot, reads on a cluster's
- * replica only after `READONLY`, writes refused on a replica, `MULTI` with
- * the refusals that discard it. A test moves slots, kills and promotes
- * nodes while a client runs, and reads which node was sent what. Shard 1
- * has its primary at 10.0.0.1:7000 and its replicas at 10.0.1.1:7000 and
- * 10.0.2.1:7000; the Sentinels are 10.1.0.1:26379 and on.
+ * replica only after `READONLY`, `ROLE`, writes refused on a replica,
+ * `MULTI` with the refusals that discard it. A test moves slots, kills and
+ * promotes nodes while a client runs, and reads which node was sent what.
+ * Shard 1 has its primary at 10.0.0.1:7000 and its replicas at
+ * 10.0.1.1:7000 and 10.0.2.1:7000; the Sentinels are 10.1.0.1:26379 and on.
  */
 final class SimulatedServers
 {
@@ -47,13 +47,19 @@ final class SimulatedServers
     /** @var array<string, string> the state of a replica's link to its primary, in `ROLE`, when not `connected` */
     public array $links = [];
 
+    /** @var array<string, string> what a node answers to `ROLE`, `master` or `slave`, while the Sentinels say otherwise of it */
+    public array $roles = [];
+
+    /** Whether the Sentinels watch a service named `cache`. */
+    public bool $knowsTheService = true;
+
     /** @var list<string> the address of each socket opened, in order */
     public private(set) array $opened = [];
 
-    /** How many times a node was asked for the slot map, or a Sentinel for the nodes of the service. */
+    /** How many times a node was asked for the slot map, or a Sentinel for the primary of the service. */
     public private(set) int $questions = 0;
 
-    /** @var list<array{string, bool, non-empty-list<string>, bool}> each command received: its node, whether that was a replica, its words, and whether its connection had asked to read from a replica */
+    /** @var list<array{string, bool, non-empty-list<string>, bool}> each command received: its node, whether that was a replica, its words, and whether its connection is one that reads from a replica */
     private array $received = [];
 
     /** @var array<int, int> the shard of each slot that moved */
@@ -64,6 +70,9 @@ final class SimulatedServers
 
     /** @var array<string, bool> the nodes that are down, and whether each was a primary then */
     private array $down = [];
+
+    /** @var array<string, int> how many times each node closed all its connections */
+    private array $closings = [];
 
     /** @var array<string, list<string>> the errors a node answers its next commands of a name with, by "node name" */
     private array $refusals = [];
@@ -147,6 +156,7 @@ final class SimulatedServers
     /** Ends a node: its connections close, and it takes no new one. */
     public function kill(string $node): void
     {
+        $this->closeClientsOf($node);
         $this->down[$node] = !$this->isReplica($node);
         $this->health[$node] = $this->sentinels === [] ? 'fail' : 's_down,slave,disconnected';
     }
@@ -161,6 +171,25 @@ final class SimulatedServers
     public function promote(string $replica): void
     {
         $this->shards[$this->shardWith($replica)]->promote($replica);
+    }
+
+    /** Promotes a replica as a Sentinel does, which closes the clients of every node it gives a new role or primary. */
+    public function failOver(string $replica): void
+    {
+        $this->promote($replica);
+        array_map($this->closeClientsOf(...), $this->shards[$this->shardWith($replica)]->nodes());
+    }
+
+    /** Closes the connections $node has; it takes new ones. */
+    public function closeClientsOf(string $node): void
+    {
+        $this->closings[$node] = $this->closingsOf($node) + 1;
+    }
+
+    /** How many times $node has closed all its connections: one opened before the last time is closed. */
+    public function closingsOf(string $node): int
+    {
+        return $this->closings[$node] ?? 0;
     }
 
     /** Makes $node refuse the next $command it is sent with $error, and the ones after it, $times in all. */
@@ -183,9 +212,10 @@ final class SimulatedServers
 
     /**
      * The commands that are not reads for the catalog and came on a
-     * connection that asked to read from a replica (`READONLY`), each with
-     * its node: a client never sends one, however old its map is. On any
-     * other connection a replica of a cluster answers `MOVED`.
+     * connection that reads from a replica, each with its node: a client
+     * never sends one, however old what it knows is. Such a connection sent
+     * `READONLY`, or had `slave` in the reply to its `ROLE`; on any other
+     * one a replica refuses the write, with `MOVED` in a cluster.
      *
      * @return list<string>
      */
@@ -202,7 +232,7 @@ final class SimulatedServers
         return count(array_filter($this->received, static fn(array $entry): bool => $entry[1]));
     }
 
-    /** How many commands came on a connection that asked to read from a replica. */
+    /** How many commands came on a connection that reads from a replica. */
     public function readsForReplicas(): int
     {
         return count(array_filter($this->received, static fn(array $entry): bool => $entry[3])) - count($this->writesForReplicas());
@@ -229,7 +259,7 @@ final class SimulatedServers
      */
     public function answer(SimulatedSocket $socket, array $words): ?string
     {
-        if ($this->isDown($socket->node)) {
+        if ($socket->isClosedByPeer()) {
             return null;
         }
 
@@ -259,15 +289,15 @@ final class SimulatedServers
      */
     private function setup(SimulatedSocket $socket, array $words): ?array
     {
-        $socket->isReadOnly = $words[0] === 'READONLY' || $socket->isReadOnly;
-        $this->questions += in_array(needle: $words[0], haystack: ['CLUSTER', 'SENTINEL'], strict: true) ? 1 : 0;
+        $socket->isReadOnly = $socket->isReadOnly || $words[0] === 'READONLY' || $words[0] === 'ROLE' && $this->role($socket->node)[0] === 'slave';
+        $this->questions += $words[0] === 'CLUSTER' || ($words[1] ?? '') === 'get-master-addr-by-name' ? 1 : 0;
 
         return match (true) {
             $words[0] === 'HELLO' => [Map::fromPairs(['server', 'redis', 'version', '8.12.2', 'proto', 3, 'id', 1, 'mode', $this->sentinels === [] ? 'cluster' : 'standalone', 'role', 'master', 'modules', []])],
             in_array(needle: $words[0], haystack: ['CLIENT', 'READONLY', 'ASKING'], strict: true) => ['OK'],
             $words[0] === 'ROLE' => [$this->role($socket->node)],
             $words[0] === 'CLUSTER' => [array_values(array_map($this->description(...), array_keys($this->shards)))],
-            $words[0] === 'SENTINEL' => [$words[1] === 'replicas' ? array_map($this->sentinelView(...), $this->shards[1]->replicas) : explode(':', $this->shards[1]->primary)],
+            $words[0] === 'SENTINEL' => [$this->sentinel($words[1])],
             default => null,
         };
     }
@@ -444,7 +474,7 @@ final class SimulatedServers
     private function role(string $node): array
     {
         $shard = $this->shards[$this->shardWith($node)];
-        if ($shard->primary === $node) {
+        if (($this->roles[$node] ?? ($shard->primary === $node ? 'master' : 'slave')) === 'master') {
             return ['master', 0, []];
         }
 
@@ -467,12 +497,18 @@ final class SimulatedServers
         return Map::fromPairs(['slots', $this->ranges($number), 'nodes', $nodes]);
     }
 
-    /** What a Sentinel says of a replica. */
-    private function sentinelView(string $node): Map
+    /** @return list<mixed>|ErrorReply|null what a Sentinel answers about the service: its replicas, or its primary's address */
+    private function sentinel(string $question): array|ErrorReply|null
     {
-        [$host, $port] = explode(':', $node);
+        if ($question !== 'replicas') {
+            return $this->knowsTheService ? explode(':', $this->shards[1]->primary) : null;
+        }
 
-        return Map::fromPairs(['name', $node, 'ip', $host, 'port', $port, 'flags', $this->health[$node] ?? 'slave', 'master-link-status', 'ok']);
+        return $this->knowsTheService ? array_map(function (string $node): Map {
+            [$host, $port] = explode(':', $node);
+
+            return Map::fromPairs(['name', $node, 'ip', $host, 'port', $port, 'flags', $this->health[$node] ?? 'slave', 'master-link-status', 'ok']);
+        }, $this->shards[1]->replicas) : ErrorReply::parse('ERR No such master with that name');
     }
 
     /** @return list<int> the first and last slot of each range of a shard */

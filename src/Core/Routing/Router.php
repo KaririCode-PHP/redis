@@ -57,7 +57,7 @@ interface Router
     /** Whether a `READONLY` reply sends the next attempt to another node: never for a single node (ADR-010). */
     public function canFindAnotherPrimary(): bool;
 
-    /** What the primary said about itself in its handshake; null before the first. */
+    /** What a node said about itself in its handshake, the primary's first; null before any did. */
     public function server(): ?ServerInfo;
 
     /** Closes the connections the router holds; the next call opens new ones. */

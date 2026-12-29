@@ -84,9 +84,11 @@ final class ArfaConformanceTest extends TestCase
      * the Sentinels the Sentinel router found, and the slot map of the
      * cluster router, its connection to each node, when it read the map and
      * the redirects of the attempt in progress (ADR-010, ADR-011), and, for
-     * the reads from replicas (ADR-013), the node that answers each shard's,
-     * the nodes that failed a moment ago and whether a transaction that
-     * watches keys is open.
+     * the reads from replicas (ADR-013), the replicas the Sentinels named,
+     * when, its connection to each and whether they may have changed, the
+     * node that answers the reads of each shard or service, the nodes that
+     * failed a moment ago and whether a transaction that watches keys is
+     * open.
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
@@ -128,8 +130,13 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Routing\ClusterRouter::$readers',
         'KaririCode\Redis\Core\Routing\ClusterRouter::$stale',
         'KaririCode\Redis\Core\Routing\ReadOrder::$avoided',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$askedAt',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$nodes',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$readers',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$replicas',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$sentinels',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$stale',
     ];
 
     /** ARFA 1.3 E-003: each backed enum reads values from an external contract. */
