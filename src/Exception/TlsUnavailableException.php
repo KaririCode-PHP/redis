@@ -21,7 +21,15 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     new TlsOptions(enabled: true); // throws TlsUnavailableException without ext-openssl
+ * ```php
+ * use KaririCode\Redis\Exception\TlsUnavailableException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ *
+ * // The reported condition is missing OpenSSL, not a TLS server rejection.
+ * $error = TlsUnavailableException::opensslMissing();
+ * assert($error->errorCode === RedisCode::TlsUnavailable);
+ * assert(str_contains($error->getMessage(), 'openssl'));
+ * ```
  *
  * References: ADR-016; ADR-027; SPEC-001 §9.1, §11.
  *

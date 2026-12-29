@@ -17,7 +17,14 @@ use KaririCode\Redis\Contract\BeginSearch;
  *
  * Side effects: none.
  *
- * Example: `(new UnknownSearch())->start(['SORT', 'k']) === null`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\UnknownSearch;
+ *
+ * $rule = new UnknownSearch();
+ * assert(!$rule->isKnown());
+ * assert($rule->start(['SORT', 'orders']) === null);
+ * ```
  *
  * References: redis.io "Command key specifications" (unknown, incomplete);
  * ADR-006.

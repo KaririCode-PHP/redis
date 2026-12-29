@@ -24,7 +24,16 @@ use KaririCode\Redis\Enum\ServerFamily;
  *
  * Side effects: none.
  *
- * Example: `$catalog->find('GET')?->isReadOnly() === true`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\CommandSpec;
+ * use KaririCode\Redis\Core\Catalog\CommandCatalog;
+ *
+ * $catalog = new CommandCatalog();
+ * $get = $catalog->find('GET');
+ * assert($get instanceof CommandSpec && $get->isReadOnly() && !$get->isBlocking());
+ * assert($catalog->find('SET')?->isReadOnly() === false);
+ * ```
  *
  * References: redis.io "COMMAND", "Command key specifications", "Command
  * tips"; ADR-006; SPEC-001 §5.1.

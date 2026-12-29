@@ -297,6 +297,7 @@ final class ExceptionsTest extends TestCase
             'choice parameter' => [static fn(): Throwable => InvalidOptionException::notAChoice('protocol'), RedisCode::OptionInvalid, 'The DSN parameter "protocol" takes one of the values SPEC-001 §10.3 lists for it.'],
             'database' => [static fn(): Throwable => InvalidOptionException::databaseBelowZero(), RedisCode::OptionInvalid, 'A database number is at least 0.'],
             'client name' => [static fn(): Throwable => InvalidOptionException::clientNameNotPrintable(), RedisCode::OptionInvalid, 'A client name has 1 to 128 printable ASCII characters and no space.'],
+            'TLS verification' => [static fn(): Throwable => InvalidOptionException::tlsVerificationRequired(), RedisCode::OptionInvalid, 'TLS peer and host name verification cannot be disabled.'],
             'TLS version' => [static fn(): Throwable => InvalidOptionException::tlsVersionUnknown(), RedisCode::OptionInvalid, 'The minimum TLS version is "1.2" or "1.3".'],
             'user name' => [static fn(): Throwable => InvalidOptionException::usernameEmpty(), RedisCode::OptionInvalid, 'Credentials need a user name that is not empty; the server\'s own is "default".'],
             'host' => [static fn(): Throwable => InvalidOptionException::hostInvalid(), RedisCode::OptionInvalid, 'An endpoint host is an IP address or a host name.'],

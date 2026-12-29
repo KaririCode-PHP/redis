@@ -73,6 +73,7 @@ use KaririCode\Redis\ValueObject\Reply\ErrorReply;
 use KaririCode\Redis\ValueObject\Reply\Push;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -158,6 +159,7 @@ final class ConnectionTest extends TestCase
 
     /** Scenario S12: a node that answers ROLE as a replica fails the handshake with nothing sent, and its socket closes. */
     #[Test]
+    #[Group('fail-closed')]
     public function failsTheHandshakeOfANodeOfAnotherRole(): void
     {
         $replica = "*5\r\n$5\r\nslave\r\n$8\r\n10.0.0.6\r\n:6381\r\n$9\r\nconnected\r\n:42\r\n";
@@ -230,6 +232,7 @@ final class ConnectionTest extends TestCase
 
     /** Scenario S01: a read timeout names the node, the command, the time, the limit and the bytes read, and poisons the connection. */
     #[Test]
+    #[Group('fail-closed')]
     public function failsAReadThatTimesOutAndNeverReadsItsBytesAgain(): void
     {
         $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "$5\r\nhel", new IoFailure(fault: IoFault::TimedOut), self::HANDSHAKE, "+OK\r\n"]);
@@ -248,6 +251,7 @@ final class ConnectionTest extends TestCase
 
     /** Scenario S02: the server closes the socket in the middle of a reply; the command may have run. */
     #[Test]
+    #[Group('fail-closed')]
     public function failsWhenTheNodeClosesTheConnectionMidReply(): void
     {
         $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "$10\r\nabc", new IoFailure(fault: IoFault::Closed, detail: 'end of file')]);
@@ -401,6 +405,7 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function discardsTheConnectionWhenAReplyPassesALimit(): void
     {
         $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "$10\r\n0123456789\r\n"]);
@@ -426,6 +431,7 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function discardsTheConnectionWhenAReplyBreaksTheGrammar(): void
     {
         $transport = new RecordedTransport(incoming: [self::HANDSHAKE, "?\r\n"]);
@@ -615,6 +621,7 @@ final class ConnectionTest extends TestCase
 
     /** Scenario S05: wrong credentials fail the handshake with RD_4664 and never fall back to RESP2. */
     #[Test]
+    #[Group('fail-closed')]
     public function failsWrongCredentialsWithoutFallingBack(): void
     {
         $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), credentials: new Credentials('app', 'wrong'));
@@ -631,6 +638,7 @@ final class ConnectionTest extends TestCase
 
     /** Scenario S04: a server in protected mode answers DENIED, RD_4630 with the server's advice. */
     #[Test]
+    #[Group('fail-closed')]
     public function failsAServerInProtectedMode(): void
     {
         $denied = 'DENIED Redis is running in protected mode because protected mode is enabled and no password is set for the default user.';
@@ -655,6 +663,7 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function failsADatabaseTheServerDoesNotHave(): void
     {
         $transport = new RecordedTransport(incoming: [self::HANDSHAKE . "-ERR DB index is out of range\r\n"]);
@@ -667,6 +676,7 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function failsAnExchangeThatTheHandshakeCouldNotFinishWithTheCommandNotSent(): void
     {
         $reading = self::connection(new RecordedTransport(incoming: [new IoFailure(fault: IoFault::TimedOut)]));
@@ -836,6 +846,7 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function refusesAHelloReplyThatIsNeitherItsMapNorAnError(): void
     {
         $transport = new RecordedTransport(incoming: ["+OK\r\n+OK\r\n+OK\r\n"]);

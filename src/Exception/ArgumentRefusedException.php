@@ -25,8 +25,14 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     Command::of('INCRBYFLOAT', 'counter', NAN); // throws ArgumentRefusedException
- *     $client->set('k', 'v', Expiry::persist()); // throws ArgumentRefusedException: PERSIST is GETEX's
+ * ```php
+ * use KaririCode\Redis\Exception\ArgumentRefusedException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ *
+ * $error = ArgumentRefusedException::notANumber('INCRBYFLOAT');
+ * assert($error->errorCode === RedisCode::ArgumentInvalid);
+ * assert(str_contains($error->getMessage(), 'INCRBYFLOAT'));
+ * ```
  *
  * References: ADR-007; ADR-009; ADR-026; ADR-027; SPEC-001 §4.1, §6.3, §8.1, §9.1.
  *

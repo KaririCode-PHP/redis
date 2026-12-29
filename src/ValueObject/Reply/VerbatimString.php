@@ -15,7 +15,16 @@ namespace KaririCode\Redis\ValueObject\Reply;
  *
  * Side effects: none.
  *
- * Example: `(new VerbatimString('txt', 'Some string'))->text === 'Some string'`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\Reply\VerbatimString;
+ * use KaririCode\Redis\Core\Protocol\Parser;
+ *
+ * $parser = new Parser();
+ * $parser->feed("=9\r\ntxt:hello\r\n");
+ * $reply = $parser->next()?->value;
+ * assert($reply instanceof VerbatimString && $reply->format === 'txt' && $reply->text === 'hello');
+ * ```
  *
  * References: RESP3 specification ("Verbatim string"); ADR-004.
  *

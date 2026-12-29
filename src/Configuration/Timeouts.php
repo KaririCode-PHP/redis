@@ -20,7 +20,20 @@ use KaririCode\Redis\Exception\InvalidOptionException;
  *
  * Side effects: none.
  *
- * Example: `new Timeouts(readMs: 500)` for a cache that must fail fast.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Configuration\Timeouts;
+ * use KaririCode\Redis\Exception\InvalidOptionException;
+ *
+ * $timeouts = new Timeouts(connectMs: 250, readMs: 500, operationMs: 1000);
+ * assert($timeouts->connectMs === 250 && $timeouts->readMs === 500);
+ * try {
+ *     new Timeouts(readMs: -1);
+ *     assert(false);
+ * } catch (InvalidOptionException) {
+ *     // Negative time budgets are not silently accepted.
+ * }
+ * ```
  *
  * References: ADR-009; SPEC-001 §6.3, §10.1.
  *

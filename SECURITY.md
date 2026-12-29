@@ -2,7 +2,7 @@
 
 Part of the KaririCode Framework. Security baseline: OWASP ASVS 5.0, target
 level 2 (`extra.kariricode.asvs` in `composer.json`), KaririCode
-Specification 4.8.1 §12, §20–§24 and §32.
+Specification 4.11.0 §12, §20–§24 and §32.
 
 ## Policy boundaries
 
@@ -23,6 +23,30 @@ E-mail [security@kariricode.org](mailto:security@kariricode.org) with a descript
 version and a minimal reproduction. Do not open a public issue for
 vulnerabilities.
 
+## Risk-based remediation targets
+
+The maintainer records a private tracking identifier, the affected versions,
+the severity and exploitability, the owner, and the remediation deadline.
+The Specification §24.6 handling process remains in force: acknowledge a
+report within seven calendar days and triage within fourteen, with exposed
+credentials and exploited vulnerabilities handled first.
+
+| Confirmed risk | Remediation target |
+|---|---|
+| Critical or actively exploited | Immediate triage; remediate within 7 calendar days |
+| High | Remediate within 30 calendar days |
+| Medium | Remediate within 90 calendar days |
+| Low | Remediate within 180 calendar days |
+
+These are risk-based engineering targets, not a service-level guarantee;
+an earlier
+deadline imposed by the incident, a stricter policy, or law takes priority.
+The owner may explicitly approve a time-limited exception with documented
+scope, rationale, compensating mitigation and expiry. Review the exception
+before expiry; it never converts failed or incomplete mandatory release
+controls into a pass. Validate the fixed revision through all applicable
+quality and security gates and coordinate disclosure under §24.6.
+
 ## Supported Versions
 
 | Version | Status |
@@ -31,13 +55,14 @@ vulnerabilities.
 
 ## Threat Model
 
-The package will carry an application's commands to a Redis or Valkey
+The package carries an application's commands to a Redis or Valkey
 server and the replies back (SPEC-001 §11). The application, its
 configuration and its Lua scripts are trusted; the values and keys it
 sends may come from users; the bytes that come back are not trusted, since
 a compromised server, a proxy or the network can send anything.
 
-The threats milestone M1 answers, in the layers that need no server:
+The threats that the encoder, the parser, the command catalog and the
+exceptions answer, without a server:
 
 - **A value read as a command.** A key or value with CRLF in it, or a
   crafted name, could end one command and start another if the client wrote
@@ -68,29 +93,67 @@ The threats milestone M1 answers, in the layers that need no server:
   correlation ID, so commands, limits and class names stay in the logs
   (CWE-209, ADR-027).
 
-Connections, TLS, credentials and their threats (credentials in logs or
-dumps, a connection reused in an unknown state, a host that does not
-answer) arrive with milestones M2 to M7, with their own controls in
-SPEC-001 §11.
+The connections and the routing add these controls:
+
+| Asset or threat | Component control | Residual obligation |
+|---|---|---|
+| TLS peer identity and confidentiality | TLS verifies both peer trust and the expected host name; disabled verification is rejected before a connection opens (RD_4603). | Require TLS where the deployment needs encryption, supply the trusted CA store, and configure server-side certificate and ACL policies. Plain TCP or a Unix socket remains an explicit configuration choice. |
+| Credentials and diagnostics | Credentials, DSNs and configuration redact secrets; authentication errors do not cause a protocol fallback. | Obtain credentials from the application's protected configuration; do not log input or raw commands. This revision has no credential provider: the credentials are the ones of the configuration. |
+| An uncertain exchange after connection failure | Incomplete, malformed or abandoned exchanges poison the connection. Unknown execution never becomes a success; retry uses the configured idempotency and execution rules (ADR-008, ADR-012). | Treat uncertain effects as uncertain and independently reconcile non-idempotent writes. |
+| A stale Sentinel resolution | The selected node is checked with `ROLE` before sending the caller's command; failed connection or primary-role changes trigger rediscovery. | Configure trusted Sentinels and network access, including TLS where required; Sentinel convergence still defines the interval in which a live old primary can accept writes. |
+| A peer that stops responding | Connection, read and operation budgets and parser limits bound configured waits and reply processing. | Set application-appropriate deadlines and resource budgets; operating-system DNS timeouts retain the documented limitations. |
+
+This revision has no cluster execution, replicas or read preference, and no
+subscriber, session handler, locks, credential providers or failover across
+endpoints. This policy claims nothing about them.
 
 ## ASVS 5.0
 
-Level 2 is the target. The controls of M1 map to these tests:
+Level 2 is the target. These are the controls of the component and
+the tests behind the scoped claim; deployment requirements remain with the
+application and the server.
 
 | Control | Test |
 |---|---|
-| Arguments are data, never commands (V1 encoding) | `EncoderTest::keepsCarriageReturnsAndLineFeedsInsideTheirBulkString`, `CommandTest::refusesNamesThatAreNotOneWord`, `ProtocolAgreementTest::roundTripsBinaryValuesAndNumbers` |
-| Input from the server validated by type and grammar (V1, V2) | `ParserTest::refusesFramesTheGrammarForbids`, `ProtocolAgreementTest::readsEveryTypeTheServerSends` |
-| Resource limits on input before it is buffered (V2, V13) | `ParserTest::refusesWhatABoundExceedsBeforeBufferingIt`, `ParserTest::usesTheDocumentedLimitsByDefault` |
-| Errors fail closed, coded, without secrets (V16) | `ExceptionsTest`, the conformance rules on named constructors and contract families, `ArfaConformanceTest::noExceptionIsAFaultOfTheCaller` |
+| V1.2.4 — arguments are data, never commands | `EncoderTest::keepsCarriageReturnsAndLineFeedsInsideTheirBulkString`, `CommandTest::refusesNamesThatAreNotOneWord`, `ProtocolAgreementTest::roundTripsBinaryValuesAndNumbers` |
+| V2.2.1 — input from the server validated by type and grammar | `ParserTest::refusesFramesTheGrammarForbids`, `ProtocolAgreementTest::readsEveryTypeTheServerSends` |
+| V2.2.1, V15.1.3 — resource limits on input before it is buffered | `ParserTest::refusesWhatABoundExceedsBeforeBufferingIt`, `ParserTest::usesTheDocumentedLimitsByDefault` |
+| V16.5.1, V16.5.3 — errors fail closed, coded, without secrets | `ExceptionsTest`, the conformance rules on named constructors and contract families, `ArfaConformanceTest::noExceptionIsAFaultOfTheCaller` |
 | Keys routed as the server reads them | `KeyExtractorTest`, `NativeKeyExtractorTest`, `KeyExtractionAgreementTest` |
 | No shared mutable state | the conformance rules on static and service state |
+| V12.1.1 — TLS protocol floor | `ClientConfigTest::buildsTheTlsContextOfAConnection`, `StreamTransportTest::negotiatesTlsAndVerifiesTheServer` |
+| V12.3.2, V12.3.4 — peer and host name verification, configured trust store | `ClientConfigTest::refusesToDisableTlsVerification`, `DsnTest::refusesAParameterValueOutOfRange`, `StreamTransportTest::negotiatesTlsAndVerifiesTheServer`, `StreamTransportTest::refusesAServerItCannotVerify`, `StreamTransportTest::refusesACertificateForAnotherName` |
+| V16.5.1 — redaction and authentication failure | `DsnTest::neverRepeatsTheSecret`, `ConnectionTest::failsWrongCredentialsWithoutFallingBack`, `ConnectionTest::namesTheCommandAndItsSubcommandButNeverAnArgument` |
+| V16.5.2, V16.5.3 — secure recovery and rejection of unknown outcome | `ConnectionTest::failsAReadThatTimesOutAndNeverReadsItsBytesAgain`, `ConnectionTest::discardsTheConnectionWhenAReplyBreaksTheGrammar`, `DefaultRetryPolicyTest::neverRetriesWhatMayHaveRunOrWillFailAgain`, `SentinelRouterTest::failsWithTheRoleMismatchWhenTheDeadlineComesBeforeThePause`, `SentinelTest::writesToTheNewPrimaryAfterAFailover` |
+| V15.1.1 — risk-based dependency remediation | See the owner-approved risk-based targets above. |
+| V15.1.2 — inventory and dependency audits | committed locks, `kcode sbom`, `composer security` |
 | No secrets committed | `kcode secret:scan` and its self-test |
+
+ASVS V12.3.1 (encryption of deployed service connections), V12.1.2
+(cipher-suite policy), V12.1.3 (server-side verification of client certificates),
+V13.3.1–V13.3.2 (application secrets management and least privilege), and
+business authorization are integration obligations. This client neither sets
+the server's TLS and authorization policy nor supplies an application vault.
+The level that `composer.json` declares is the target of this component. It is
+not the result of an independent audit, and it does not say that an application
+that uses the client satisfies ASVS.
+
+## Fail-closed verification
+
+Run `kcode test --group=fail-closed` to execute the existing controls for
+malformed frames, rejected limits, command-name injection, line breaks inside
+a value, commands the client does not send, keys outside the prefix, handshake
+refusals and interrupted or invalid replies, using the recorded transport fault
+fixtures. TLS configuration rejection and retry/Sentinel refusal controls are
+also selected, and `composer security` runs the group; real TLS and Sentinel
+integration cases remain in the full suite.
 
 ## Supply Chain
 
 - Runtime dependencies are `kariricode/contract` and `kariricode/exception`;
-  nothing outside the ecosystem. No file, process or network access in M1.
+  nothing outside the ecosystem. The package opens network connections only to
+  the endpoints of the configuration and to the primary that its Sentinels
+  name, and starts no process.
 - The command catalog is generated from the official metadata at pinned
   tags; the generator records the commit and a SHA-256 of the files it read,
   and the conformance suite fails when the committed table differs from
@@ -99,18 +162,23 @@ Level 2 is the target. The controls of M1 map to these tests:
 - `composer.lock` is committed, resolved from Packagist, with no path
   repository and no `require-dev`.
 - `composer security` validates the manifest and the lock, audits the lock
-  and the toolchain lock (`.kcode/composer.lock`) for advisories, and scans
-  the tree for secrets (`kcode secret:scan`).
+  and the toolchain lock (`.kcode/composer.lock`) for advisories, scans the
+  tree for secrets (`kcode secret:scan`) and runs the `fail-closed` group.
 - `composer sbom` writes a CycloneDX 1.5 document (`kcode sbom`); CI keeps
   it as a build artifact.
 - The toolchain is pinned in `devkit.php` and `devkit.lock`; CI installs
-  kcode 1.9.2 with a verified SHA-256, pins every action by its full commit
-  SHA, builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
+  the signed and attested DevKit release that `.github/workflows/ci.yml` names,
+  with a verified SHA-256, pins every action by its full commit SHA,
+  builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
   checked, and runs the dependency review on pull requests.
-- Release tags are created and signed by the maintainer (Specification 4.8.1
+- Release tags are created and signed by the maintainer (Specification 4.11.0
   §32.2).
 
 ## Hardening checklist for applications
+
+- Require TLS for protected service connections and use the correct trusted
+  CA and expected server name. Do not disable verification; such
+  configurations are refused.
 
 - Keep `ParserLimits` at their defaults, or lower them to what your
   commands return; raise one only for a reply you expect.

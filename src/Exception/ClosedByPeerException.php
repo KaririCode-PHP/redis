@@ -25,11 +25,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (ClosedByPeerException $e) {
- *         $e->diagnostics->execution; // Execution::Unknown
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\ClosedByPeerException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Read, execution: Execution::Unknown, command: 'SET', bytesWritten: 24);
+ * $error = ClosedByPeerException::whileReplyDue($observed);
+ * assert($error->errorCode === RedisCode::ClosedByPeer);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::Unknown);
+ * assert($error->diagnostics->phase === Phase::Read);
+ * ```
  *
  * References: ADR-007; ADR-008; ADR-009; ADR-027; SPEC-001 §6, §8.5, §9.1, §9.3.
  *

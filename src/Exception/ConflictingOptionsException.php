@@ -21,7 +21,20 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     new TlsOptions(keyFile: '/etc/redis/client.key'); // throws ConflictingOptionsException
+ * ```php
+ * use KaririCode\Redis\Exception\ConflictingOptionsException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Configuration\TlsOptions;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * try {
+ *     new ClientConfig(endpoint: Endpoint::unix('/run/redis.sock'), tls: new TlsOptions(enabled: true));
+ *     assert(false);
+ * } catch (ConflictingOptionsException $error) {
+ *     assert($error->errorCode === RedisCode::OptionsConflict);
+ * }
+ * ```
  *
  * References: ADR-016; ADR-027; SPEC-001 §9.1, §10.
  *

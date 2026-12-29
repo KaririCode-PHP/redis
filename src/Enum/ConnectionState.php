@@ -17,7 +17,16 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `$lifecycle->state === ConnectionState::Ready`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\ConnectionState;
+ * use KaririCode\Redis\Core\Connection\Lifecycle;
+ * use KaririCode\Redis\Enum\ConnectionEvent;
+ *
+ * // The internal lifecycle below illustrates the state, not a consumer extension point.
+ * $state = Lifecycle::closed()->after(ConnectionEvent::Open)->after(ConnectionEvent::SocketReady)->after(ConnectionEvent::HandshakeDone);
+ * assert($state->state === ConnectionState::Ready && $state->pending === 0);
+ * ```
  *
  * References: ADR-008; SPEC-001 §6.1.
  *

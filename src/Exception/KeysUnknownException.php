@@ -25,8 +25,15 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     $prefixed->execute(Command::of('MYMODULE.GET', 'doc:1')); // throws KeysUnknownException
- *     $prefixed->execute(Command::of('MYMODULE.GET', Key::of('doc:1'))); // sends "app:doc:1"
+ * ```php
+ * use KaririCode\Redis\Exception\KeysUnknownException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ *
+ * // The caller must mark keys for a module command under a key prefix.
+ * $error = KeysUnknownException::withoutMarks('MYMODULE.GET');
+ * assert($error->errorCode === RedisCode::KeysUnknown);
+ * assert(str_contains($error->getMessage(), 'mark them with Key'));
+ * ```
  *
  * References: ADR-006; ADR-011; ADR-015; ADR-027; SPEC-001 §5.3, §9.1, §13.6.
  *

@@ -1,14 +1,14 @@
 # Contributing to KaririCode Redis
 
 Part of the KaririCode Framework. Contributions follow **ARFA 1.3 (Level 1)**
-and the **KaririCode Specification 4.8.1**. A pull request is mergeable only
+and the **KaririCode Specification 4.11.0**. A pull request is mergeable only
 when `composer check` passes.
 
 ## Requirements
 
 - PHP 8.4+ and Composer 2
-- [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit) (`kcode`)
-  1.9.2, checked against its published SHA-256; pcov or Xdebug for mutation
+- [KaririCode Devkit](https://github.com/KaririCode-PHP/devkit): the `kcode`
+  release that `.github/workflows/ci.yml` pins by version and SHA-256; pcov or Xdebug for mutation
   testing
 - For the integration suite, a Redis and a Valkey server at the versions the
   catalog describes (below)

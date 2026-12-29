@@ -18,8 +18,20 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `$e->diagnostics->execution === Execution::NotSent` allows a
- * retry of any command.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\Exception\ReadTimedOutException;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * $policy = new DefaultRetryPolicy();
+ * $failure = ReadTimedOutException::withinBudget(new Diagnostics(node: 'cache.internal:6379', phase: Phase::Read, execution: Execution::Unknown, command: 'INCR'));
+ * assert(!$policy->shouldRetry($failure, attempt: 1));
+ * $read = ReadTimedOutException::withinBudget(new Diagnostics(node: 'cache.internal:6379', phase: Phase::Read, execution: Execution::Unknown, idempotent: true, command: 'GET'));
+ * assert($policy->shouldRetry($read, attempt: 1));
+ * ```
  *
  * References: ADR-012; SPEC-001 §8.5, §9.3.
  *

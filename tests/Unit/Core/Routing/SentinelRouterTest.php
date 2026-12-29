@@ -33,6 +33,7 @@ use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\IoFailure;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -167,6 +168,7 @@ final class SentinelRouterTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function failsWithTheRoleMismatchWhenTheDeadlineComesBeforeThePause(): void
     {
         $network = new ScriptedNetwork([
@@ -215,6 +217,7 @@ final class SentinelRouterTest extends TestCase
      */
     #[Test]
     #[DataProvider('servicesNoSentinelKnows')]
+    #[Group('fail-closed')]
     public function failsWhenEverySentinelThatAnsweredKnowsNoSuchService(array $sockets): void
     {
         $this->expectException(SentinelMasterUnknownException::class);
@@ -276,6 +279,7 @@ final class SentinelRouterTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
     public function endsTheSearchWhenASentinelAnswersAnotherShape(): void
     {
         $network = new ScriptedNetwork([

@@ -25,12 +25,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->set('greeting', 'hello');
- *     } catch (RoleMismatchException $e) {
- *         $e->diagnostics->node;        // the address the Sentinels kept naming
- *         $e->diagnostics->serverError; // 'slave'
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\RoleMismatchException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Handshake, execution: Execution::NotSent, command: 'ROLE', bytesRead: 20);
+ * $error = RoleMismatchException::notPrimary($observed);
+ * assert($error->errorCode === RedisCode::RoleMismatch);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::NotSent);
+ * assert($error->diagnostics->phase === Phase::Handshake);
+ * ```
  *
  * References: ADR-010; ADR-027; SPEC-001 §7.2, §9.1; redis.io "Sentinel
  * client spec", step 3.

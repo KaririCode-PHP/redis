@@ -21,7 +21,14 @@ use KaririCode\Redis\Enum\IoFault;
  * Side effects: none.
  *
  * Example:
- *     new IoFailure(fault: IoFault::Refused, detail: 'Connection refused');
+ * ```php
+ * use KaririCode\Redis\ValueObject\IoFailure;
+ * use KaririCode\Redis\Enum\IoFault;
+ *
+ * $failure = new IoFailure(fault: IoFault::Refused, detail: 'Connection refused');
+ * assert($failure->fault === IoFault::Refused);
+ * assert($failure->detail === 'Connection refused');
+ * ```
  *
  * References: ADR-003; SPEC-001 §9.3.
  *

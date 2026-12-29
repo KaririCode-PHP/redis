@@ -21,11 +21,19 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->execute(Command::of('INCR', 'hits'));
- *     } catch (ExchangeFailure $e) {
- *         $e->diagnostics->execution; // Execution::Unknown: the increment may have run
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\ExchangeFailure;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ * use KaririCode\Redis\Exception\ReadTimedOutException;
+ *
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Read, execution: Execution::Unknown, command: 'INCR', bytesWritten: 24);
+ * $error = ReadTimedOutException::withinBudget($observed);
+ * assert($error instanceof ExchangeFailure && $error->diagnostics->execution === Execution::Unknown);
+ * assert($error->diagnostics->command === 'INCR');
+ * ```
  *
  * References: ADR-007; ADR-012; SPEC-001 §8.5, §9.3.
  *

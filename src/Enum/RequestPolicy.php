@@ -17,7 +17,13 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `RequestPolicy::from('multi_shard') === RequestPolicy::MultiShard`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\RequestPolicy;
+ *
+ * assert(RequestPolicy::from('multi_shard') === RequestPolicy::MultiShard);
+ * assert(RequestPolicy::tryFrom('unknown') === null);
+ * ```
  *
  * References: redis.io "Command tips" (request_policy); ADR-011.
  *

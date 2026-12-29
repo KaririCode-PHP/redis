@@ -18,7 +18,13 @@ use KaririCode\Redis\Contract\FindKeys;
  *
  * Side effects: none.
  *
- * Example: `(new RangeKeys(-1, 2, 0))->bounds(['MSET', 'a', '1', 'b', '2'], 1)?->positions() === [1, 3]`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\RangeKeys;
+ *
+ * $range = new RangeKeys(-1, 2, 0);
+ * assert($range->bounds(['MSET', 'a', '1', 'b', '2'], 1)?->positions() === [1, 3]);
+ * ```
  *
  * References: redis.io "Command key specifications" (range); redis/redis
  * `src/db.c` (`getKeysUsingKeySpecs`); ADR-006.

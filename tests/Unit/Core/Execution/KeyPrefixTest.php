@@ -16,6 +16,7 @@ use KaririCode\Redis\ValueObject\Key;
 use KaririCode\Redis\ValueObject\Reply\Map;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -104,6 +105,7 @@ final class KeyPrefixTest extends TestCase
         yield 'KEYS' => [Command::of('KEYS', '*')];
     }
 
+    #[Group('fail-closed')]
     #[Test]
     #[DataProvider('beyondThePrefix')]
     public function refusesWhatReachesBeyondThePrefix(Command $command): void
@@ -116,6 +118,7 @@ final class KeyPrefixTest extends TestCase
         }
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function refusesACommandWhoseKeysItCannotFind(): void
     {
@@ -164,6 +167,7 @@ final class KeyPrefixTest extends TestCase
         self::assertSame($reply, new KeyPrefix('app:')->strip(Command::of('HGETALL', 'app:h'), $reply, '127.0.0.1:6379'), 'a map that names no key');
     }
 
+    #[Group('fail-closed')]
     #[Test]
     public function reportsAKeyOutsideThePrefixAsAnUnexpectedReply(): void
     {

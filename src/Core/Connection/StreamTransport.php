@@ -47,9 +47,36 @@ use KaririCode\Redis\ValueObject\IoFailure;
  * Side effects: network I/O; it reads the monotonic clock.
  *
  * Example:
- *     $transport = new StreamTransport();
- *     $failure = $transport->open(Endpoint::tcp('127.0.0.1'), new TlsOptions(), Deadline::in(1_000));
- *     // null once connected; an IoFailure otherwise
+ * ```php
+ * use KaririCode\Redis\Core\Connection\StreamTransport;
+ * use KaririCode\Redis\Configuration\TlsOptions;
+ * use KaririCode\Redis\ValueObject\Deadline;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * $listener = stream_socket_server('tcp://127.0.0.1:0');
+ * assert(is_resource($listener));
+ * $address = stream_socket_get_name($listener, false);
+ * assert(is_string($address));
+ * $port = (int) substr(strrchr($address, ':'), 1);
+ * $transport = new StreamTransport();
+ * try {
+ *     $deadline = Deadline::in(1000);
+ *     assert($transport->open(Endpoint::tcp('127.0.0.1', $port), new TlsOptions(), $deadline) === null);
+ *     $peer = stream_socket_accept($listener, 1);
+ *     assert(is_resource($peer));
+ *     try {
+ *         assert($transport->send("PING\r\n", $deadline) === 6);
+ *         assert(fgets($peer) === "PING\r\n");
+ *         fwrite($peer, "+PONG\r\n");
+ *         assert($transport->receive($deadline) === "+PONG\r\n");
+ *     } finally {
+ *         fclose($peer);
+ *     }
+ * } finally {
+ *     $transport->close();
+ *     fclose($listener);
+ * }
+ * ```
  *
  * References: ADR-003; ADR-008; ADR-009; ADR-016; SPEC-001 §6.2, §6.3; PHP
  * manual, stream_socket_client() (STREAM_CLIENT_PERSISTENT), pfsockopen(),

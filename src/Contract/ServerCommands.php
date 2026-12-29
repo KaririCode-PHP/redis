@@ -24,9 +24,23 @@ use KaririCode\Redis\Exception\RedisException;
  * change the server.
  *
  * Example:
- *     $client->ping();                                    // 'PONG'
- *     $client->info('server')['server']['redis_version']; // '8.12.2'
- *     $client->configGet('maxmemory*');                   // ['maxmemory' => '0', ...]
+ * ```php
+ * use KaririCode\Redis\Contract\ServerCommands;
+ * use KaririCode\Redis\Client;
+ * use KaririCode\Redis\Configuration\ClientConfig;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\Core\Protocol\Encoder;
+ * use KaririCode\Redis\ValueObject\Command;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * // Recorded protocol replies; no server or application data is touched.
+ * $transport = new RecordedTransport(incoming: ["%1\r\n+proto\r\n:3\r\n+OK\r\n+OK\r\n", "+PONG\r\n"]);
+ * $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+ * assert($client instanceof ServerCommands && $client->ping() === 'PONG');
+ * $expected = new Encoder()->encode(Command::of('PING'));
+ * assert(str_ends_with($transport->written, $expected));
+ * $client->close();
+ * ```
  *
  * References: redis.io "Server" and "Connection" commands; ADR-015;
  * ADR-026; SPEC-001 §8.1, §13.6.

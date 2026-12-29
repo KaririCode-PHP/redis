@@ -39,6 +39,7 @@ use KaririCode\Redis\ValueObject\Endpoint;
 use KaririCode\Redis\ValueObject\IoFailure;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
 
@@ -95,6 +96,7 @@ final class ClientTest extends TestCase
         yield 'client reply skip' => [Command::of('client', 'reply', 'skip'), 'it changes how many replies the server sends'];
     }
 
+    #[Group('fail-closed')]
     #[Test]
     #[DataProvider('refusedCommands')]
     public function refusesBeforeSendingWhatExecuteDoesNotRun(Command $command, string $rule): void
@@ -565,6 +567,7 @@ final class ClientTest extends TestCase
     }
 
     /** A reply that names a key outside the prefix ends the call: the command ran, so it never runs again. */
+    #[Group('fail-closed')]
     #[Test]
     public function neverRepeatsACallWhoseReplyNamedAKeyOutsideThePrefix(): void
     {

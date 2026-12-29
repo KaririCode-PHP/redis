@@ -26,11 +26,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (TlsHandshakeFailedException $e) {
- *         $e->diagnostics->systemError; // '... error:0A000086:SSL routines::certificate verify failed'
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\TlsHandshakeFailedException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Handshake, execution: Execution::NotSent, command: '', systemError: 'TLS handshake failed');
+ * $error = TlsHandshakeFailedException::withNode($observed);
+ * assert($error->errorCode === RedisCode::TlsHandshakeFailed);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::NotSent);
+ * assert($error->diagnostics->phase === Phase::Handshake);
+ * ```
  *
  * References: ADR-007; ADR-008; ADR-009; ADR-027; SPEC-001 §6, §8.5, §9.1, §9.3.
  *

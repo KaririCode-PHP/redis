@@ -18,7 +18,22 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `new IoFailure(fault: IoFault::TimedOut)`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\IoFault;
+ * use KaririCode\Redis\Configuration\TlsOptions;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\ValueObject\Deadline;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ * use KaririCode\Redis\ValueObject\IoFailure;
+ *
+ * $transport = new RecordedTransport(incoming: [new IoFailure(IoFault::TimedOut)]);
+ * $deadline = Deadline::in(100);
+ * assert($transport->open(Endpoint::tcp('127.0.0.1'), new TlsOptions(), $deadline) === null);
+ * $failure = $transport->receive($deadline);
+ * assert($failure instanceof IoFailure && $failure->fault === IoFault::TimedOut);
+ * $transport->close();
+ * ```
  *
  * References: ADR-003; ADR-008; SPEC-001 §9.1.
  *

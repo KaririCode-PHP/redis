@@ -18,7 +18,15 @@ namespace KaririCode\Redis\ValueObject;
  *
  * Side effects: none.
  *
- * Example: `Command::of('MYMODULE.GET', Key::of('doc:1'))`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\ValueObject\Key;
+ * use KaririCode\Redis\ValueObject\Command;
+ *
+ * $command = Command::of('MYMODULE.GET', Key::of('doc:1'));
+ * assert($command->words() === ['MYMODULE.GET', 'doc:1']);
+ * assert($command->markedKeys() === [1]);
+ * ```
  *
  * References: ADR-006; ADR-015; SPEC-001 §5.3.
  *

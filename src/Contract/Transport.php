@@ -34,9 +34,22 @@ use KaririCode\Redis\ValueObject\IoFailure;
  * Side effects: network I/O, bounded by each call's deadline.
  *
  * Example:
- *     $failure = $transport->open($endpoint, $tls, Deadline::in(1_000));
- *     $written = $transport->send("*1\r\n$4\r\nPING\r\n", Deadline::in(2_000));
- *     $bytes = $transport->receive(Deadline::in(2_000)); // "+PONG\r\n", or an IoFailure
+ * ```php
+ * use KaririCode\Redis\Contract\Transport;
+ * use KaririCode\Redis\Configuration\TlsOptions;
+ * use KaririCode\Redis\Core\Connection\RecordedTransport;
+ * use KaririCode\Redis\ValueObject\Deadline;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * $transport = new RecordedTransport(incoming: ["+PONG\r\n"]);
+ * assert($transport instanceof Transport);
+ * $deadline = Deadline::in(1000);
+ * assert($transport->open(Endpoint::tcp('127.0.0.1'), new TlsOptions(), $deadline) === null);
+ * $bytes = "*1\r\n$4\r\nPING\r\n";
+ * assert($transport->send($bytes, $deadline) === strlen($bytes));
+ * assert($transport->written === $bytes && $transport->receive($deadline) === "+PONG\r\n");
+ * $transport->close();
+ * ```
  *
  * References: ADR-003; ADR-008; ADR-009; SPEC-001 §3.1, §6.2, §6.4.
  *

@@ -24,13 +24,15 @@ use KaririCode\Redis\Enum\Phase;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (ReadTimedOutException $e) {
- *         $e->diagnostics->node;      // 'cache.internal:6380'
- *         $e->diagnostics->elapsedMs; // 2001
- *         $e->diagnostics->execution; // Execution::Unknown
- *     }
+ * ```php
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ *
+ * $observed = new Diagnostics(node: 'cache.internal:6380', phase: Phase::Read, execution: Execution::Unknown, elapsedMs: 2001, limitMs: 2000, command: 'SET', bytesWritten: 24);
+ * assert($observed->execution === Execution::Unknown && !$observed->idempotent);
+ * assert($observed->elapsedMs > $observed->limitMs && $observed->command === 'SET');
+ * ```
  *
  * References: ADR-007; ADR-009; ADR-012; SPEC-001 §8.5, §9.3.
  *

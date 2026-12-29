@@ -26,11 +26,20 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('session:42');
- *     } catch (SentinelUnreachableException $e) {
- *         $e->diagnostics->node; // '10.0.0.1:26379,10.0.0.2:26379/cache'
- *     }
+ * ```php
+ * use KaririCode\Redis\Exception\SentinelUnreachableException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: 'cache.internal:6379', phase: Phase::Connect, execution: Execution::NotSent, command: '', elapsedMs: 250, limitMs: 250);
+ * $error = SentinelUnreachableException::noneAnswered($observed);
+ * assert($error->errorCode === RedisCode::SentinelUnreachable);
+ * assert($error->diagnostics === $observed && $error->diagnostics->execution === Execution::NotSent);
+ * assert($error->diagnostics->phase === Phase::Connect);
+ * ```
  *
  * References: ADR-010; ADR-027; SPEC-001 §7.2, §9.1; redis.io "Sentinel
  * client spec", error reporting.

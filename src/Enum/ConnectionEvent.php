@@ -17,7 +17,17 @@ namespace KaririCode\Redis\Enum;
  *
  * Side effects: none.
  *
- * Example: `$lifecycle->after(ConnectionEvent::Replied)`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Enum\ConnectionEvent;
+ * use KaririCode\Redis\Core\Connection\Lifecycle;
+ * use KaririCode\Redis\Enum\ConnectionState;
+ *
+ * // Inspect the internal transition without opening a connection.
+ * $state = Lifecycle::closed()->after(ConnectionEvent::Open);
+ * assert($state->state === ConnectionState::Connecting);
+ * assert($state->after(ConnectionEvent::ConnectFailed)->state === ConnectionState::Closed);
+ * ```
  *
  * References: ADR-008; SPEC-001 §6.1, §6.2.
  *

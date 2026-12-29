@@ -251,8 +251,14 @@ final class ArfaConformanceTest extends TestCase
 
         foreach (self::sourceFiles() as $relative => $code) {
             $type = self::reflect($relative);
-            $named += self::checkMethodNames($type);
-            $named += self::checkPropertyNames($type);
+            $named += self::assertMethodNames($type);
+
+            foreach ($type->getProperties() as $property) {
+                if (preg_match('/^(is|has)[A-Z]/', $property->getName()) === 1) {
+                    ++$named;
+                    self::assertSame('bool', (string) $property->getType(), $type->getName() . '::$' . $property->getName() . ': a boolean name holds a bool');
+                }
+            }
         }
 
         self::assertGreaterThan(10, $named, 'the rule saw the names it checks');
@@ -262,9 +268,10 @@ final class ArfaConformanceTest extends TestCase
     }
 
     /** @param ReflectionClass<object> $type */
-    private static function checkMethodNames(ReflectionClass $type): int
+    private static function assertMethodNames(ReflectionClass $type): int
     {
         $named = 0;
+
         foreach ($type->getMethods() as $method) {
             $returns = (string) $method->getReturnType();
             $name = $type->getName() . '::' . $method->getName();
@@ -285,20 +292,6 @@ final class ArfaConformanceTest extends TestCase
             if (preg_match('/^set[A-Z]/', $method->getName()) === 1) {
                 ++$named;
                 self::assertContains($returns, ['void', 'self', 'static', $type->getName()], $name . ': a setter returns nothing or itself');
-            }
-        }
-
-        return $named;
-    }
-
-    /** @param ReflectionClass<object> $type */
-    private static function checkPropertyNames(ReflectionClass $type): int
-    {
-        $named = 0;
-        foreach ($type->getProperties() as $property) {
-            if (preg_match('/^(is|has)[A-Z]/', $property->getName()) === 1) {
-                ++$named;
-                self::assertSame('bool', (string) $property->getType(), $type->getName() . '::$' . $property->getName() . ': a boolean name holds a bool');
             }
         }
 
@@ -460,7 +453,7 @@ final class ArfaConformanceTest extends TestCase
 
                 ++$checked;
 
-                if (array_any($call->getArgs(), static fn(Node\Arg $argument): bool => $argument->name === null && !$argument->unpack)) {
+                if (self::hasUnnamedArgument($call)) {
                     $offenders[] = sprintf('%s:%d', $relative, $call->getStartLine());
                 }
             }
@@ -468,6 +461,17 @@ final class ArfaConformanceTest extends TestCase
 
         self::assertGreaterThan(0, $checked);
         self::assertSame([], $offenders, 'Spec 4.8.1 §30: name the arguments of every call with three or more.');
+    }
+
+    private static function hasUnnamedArgument(Node\Expr\CallLike $call): bool
+    {
+        foreach ($call->getArgs() as $argument) {
+            if ($argument->name === null && !$argument->unpack) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     #[Test]
@@ -721,14 +725,14 @@ final class ArfaConformanceTest extends TestCase
         $composer = self::composer();
 
         self::assertSame(
-            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.8.1', 'error-code-range' => 'RD 4600–4799'],
+            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.11.0', 'error-code-range' => 'RD 4600–4799'],
             self::at($composer, 'extra', 'kariricode'),
         );
 
         // Spec 4.8.1 §31: PHP and the integrator packages; the exceptions
         // are kariricode/exception's, whose families callers catch through
         // kariricode/contract. No runtime dependency beyond them (ADR-002).
-        self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^2.1.11'], self::at($composer, 'require'));
+        self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^3.0'], self::at($composer, 'require'));
         self::assertNull(self::at($composer, 'require-dev'), 'the toolchain comes from devkit.php');
         self::assertSame(['ext-openssl'], array_keys((array) self::at($composer, 'suggest')));
     }
