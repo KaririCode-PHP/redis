@@ -13,12 +13,14 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * Runs a suite against the server REDIS_ENDPOINT or VALKEY_ENDPOINT names
- * (`tcp://127.0.0.1:6379`, `unix:///tmp/redis.sock`), or the Sentinel
- * group REDIS_SENTINEL_DSN or VALKEY_SENTINEL_DSN names
+ * (`tcp://127.0.0.1:6379`, `unix:///tmp/redis.sock`), the Sentinel group
+ * REDIS_SENTINEL_DSN or VALKEY_SENTINEL_DSN names
  * (`redis+sentinel://127.0.0.1:26381,127.0.0.1:26382/redis-group`, which
- * tools/sentinel/group.sh starts), and skips, naming the variable, when it
- * is not set. The server answers what the specification only describes:
- * it is the final source of truth (ADR-001, ADR-025).
+ * tools/sentinel/group.sh starts), or the cluster REDIS_CLUSTER_DSN or
+ * VALKEY_CLUSTER_DSN names (`redis+cluster://127.0.0.1:7001,127.0.0.1:7002`,
+ * which tools/cluster/group.sh starts), and skips, naming the variable,
+ * when it is not set. The server answers what the specification only
+ * describes: it is the final source of truth (ADR-001, ADR-025).
  */
 abstract class ServerTestCase extends TestCase
 {
@@ -109,13 +111,67 @@ abstract class ServerTestCase extends TestCase
     /** The Sentinel DSN of a family's group, or a skipped test when the family has none. */
     final protected static function sentinelDsn(ServerFamily $family): string
     {
-        $variable = $family === ServerFamily::Valkey ? 'VALKEY_SENTINEL_DSN' : 'REDIS_SENTINEL_DSN';
+        return self::dsnNamed(variable: $family === ServerFamily::Valkey ? 'VALKEY_SENTINEL_DSN' : 'REDIS_SENTINEL_DSN', what: 'Sentinel group');
+    }
+
+    /** The cluster DSN of a family, or a skipped test when the family has none. */
+    final protected static function clusterDsn(ServerFamily $family): string
+    {
+        return self::dsnNamed(variable: $family === ServerFamily::Valkey ? 'VALKEY_CLUSTER_DSN' : 'REDIS_CLUSTER_DSN', what: 'cluster');
+    }
+
+    private static function dsnNamed(string $variable, string $what): string
+    {
         $value = getenv($variable);
         if (!is_string($value) || $value === '') {
-            self::markTestSkipped($variable . ' names no Sentinel group.');
+            self::markTestSkipped($variable . ' names no ' . $what . '.');
         }
 
         return $value;
+    }
+
+    /**
+     * The first value $probe returns that is not null, asked every 100 ms
+     * for at most $seconds, for what the servers do in their own time.
+     *
+     * @template T
+     *
+     * @param \Closure(): (T|null) $probe
+     *
+     * @return T
+     */
+    final protected static function eventually(\Closure $probe, string $what, int $seconds = 60): mixed
+    {
+        $until = microtime(true) + $seconds;
+        do {
+            $value = $probe();
+            if ($value !== null) {
+                return $value;
+            }
+
+            usleep(100_000);
+        } while (microtime(true) < $until);
+
+        self::fail($what . ' within ' . $seconds . ' s.');
+    }
+
+    /**
+     * Asserts that the server itself flags each of these commands, a line
+     * of words each, as one that only reads.
+     *
+     * @param list<string> $commands
+     */
+    final protected static function assertOnlyReads(ServerConnection $server, array $commands): void
+    {
+        $names = array_values(array_unique(array_map(static fn(string $command): string => explode(' ', $command)[0], $commands)));
+        self::assertNotSame([], $names);
+        foreach ($names as $name) {
+            $info = $server->call('COMMAND', 'INFO', $name);
+            self::assertIsArray($info);
+            self::assertIsArray($info[0] ?? null);
+            self::assertIsArray($info[0][2] ?? null, 'name, arity, flags');
+            self::assertContains('readonly', $info[0][2], $name . ' went to a replica');
+        }
     }
 
     /** The server version, from the `HELLO` reply. */
