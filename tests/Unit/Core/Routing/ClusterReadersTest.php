@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Tests\Unit\Core\Routing;
 
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Routing\ClusterRouter;
@@ -20,6 +21,7 @@ use KaririCode\Redis\Tests\Support\SimulatedServers;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
 use KaririCode\Redis\ValueObject\Diagnostics;
+use KaririCode\Redis\ValueObject\Endpoint;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -103,6 +105,42 @@ final class ClusterReadersTest extends TestCase
 
         self::assertSame($reader, self::reader($router));
         self::assertSame(ConnectionState::Ready, $reader->state());
+    }
+
+    /** The clients of a cluster do not all ask its first node for the map: each asks one that it talks to. */
+    #[Test]
+    public function readsTheMapFromANodeItIsConnectedTo(): void
+    {
+        $servers = SimulatedServers::cluster();
+        $router = $this->router($servers, seed: '10.0.0.3');
+        self::reader($router, slot: 16_383);
+        $opened = $servers->opened;
+        $this->now += 10 * self::SECOND;
+
+        self::reader($router, slot: 16_383);
+
+        self::assertSame([$opened, 2], [$servers->opened, $servers->questions]);
+    }
+
+    /** A client that runs for months holds no connection to a node that is gone; the seeds stay, to read the map from. */
+    #[Test]
+    public function closesTheConnectionsToNodesThatLeftTheCluster(): void
+    {
+        $servers = SimulatedServers::cluster();
+        $router = $this->router($servers);
+        $reader = self::reader($router);
+        $primary = $router->primary(self::soon(), new Attempt(), slot: self::SLOT);
+        $servers->health = [self::REPLICA => 'fail'];
+        $this->now += 10 * self::SECOND;
+
+        self::assertSame($primary, self::reader($router));
+        self::assertSame([ConnectionState::Closed, ConnectionState::Ready], [$reader->state(), $primary->state()]);
+
+        $servers->health = [];
+        $this->now += 10 * self::SECOND;
+        $again = self::reader($router);
+        self::assertSame(self::REPLICA, $again->node());
+        self::assertNotSame($reader, $again, 'a new one when it is back');
     }
 
     /** With no node that opens, the map is read again at once, unless it is 100 ms young, and its nodes are asked. */
@@ -215,10 +253,10 @@ final class ClusterReadersTest extends TestCase
         self::assertSame(ConnectionState::Closed, $reader->state());
     }
 
-    private function router(SimulatedServers $servers, string $zone = ''): ClusterRouter
+    private function router(SimulatedServers $servers, string $zone = '', string $seed = '10.0.0.1'): ClusterRouter
     {
         return new ClusterRouter(
-            config: new ClientConfig(endpoint: $servers->endpoint(), zone: $zone),
+            config: new ClientConfig(endpoint: new ClusterSeeds([Endpoint::tcp($seed, 7000)]), zone: $zone),
             transports: $servers->transports(),
             random: static fn(int $min, int $max): int => $min,
             clock: fn(): int => $this->now,

@@ -437,6 +437,7 @@ final class ClusterRouter implements Router
                 $this->readers = [];
                 $this->stale = false;
                 $this->readAt = $this->now();
+                $this->leaveAllBut([...$map->nodes(), ...$this->seeds->seeds]);
 
                 return true;
             }
@@ -473,9 +474,28 @@ final class ClusterRouter implements Router
     }
 
     /**
+     * Closes the connections to any other node and drops them, so a client
+     * that runs for months holds none to a node that is gone.
+     *
+     * @param list<Endpoint> $nodes the nodes of the map, and the seeds
+     */
+    private function leaveAllBut(array $nodes): void
+    {
+        $known = array_flip(array_map(static fn(Endpoint $node): string => $node->label(), $nodes));
+        foreach ($this->connections as $name => $connection) {
+            if (!isset($known[$connection->node()])) {
+                $connection->close();
+                unset($this->connections[$name]);
+            }
+        }
+    }
+
+    /**
      * The nodes to read the map from, each once: those of the map, then the
-     * seeds, shuffled; a node that failed a moment ago after the others,
-     * since it may hang, or hold an old map when the others left it.
+     * seeds, shuffled. One with an open connection goes before the others,
+     * so the clients do not all ask the first node of the map; one that
+     * failed a moment ago goes last, since it may hang, or hold an old map
+     * when the others left it.
      *
      * @return list<Endpoint>
      */
@@ -492,9 +512,19 @@ final class ClusterRouter implements Router
             $sources[$node->label()] = $node;
         }
 
-        usort($sources, fn(Endpoint $one, Endpoint $other): int => $this->order->isAvoided($one->label()) <=> $this->order->isAvoided($other->label()));
+        usort($sources, fn(Endpoint $one, Endpoint $other): int => $this->place($one->label()) <=> $this->place($other->label()));
 
         return $sources;
+    }
+
+    /** Where a node goes among those to read the map from: 0 with an open connection, 2 when it failed a moment ago, else 1. */
+    private function place(string $node): int
+    {
+        return match (true) {
+            $this->order->isAvoided($node) => 2,
+            ($this->connections[$node] ?? null)?->session() !== null => 0,
+            default => 1,
+        };
     }
 
     /** A whole number from 0 to $most, at random. */
