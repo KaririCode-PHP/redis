@@ -39,6 +39,7 @@ use KaririCode\Redis\Exception\MalformedFrameException;
 use KaririCode\Redis\Exception\MasterDownException;
 use KaririCode\Redis\Exception\MaxClientsReachedException;
 use KaririCode\Redis\Exception\NoPermissionException;
+use KaririCode\Redis\Exception\NoReplicaAvailableException;
 use KaririCode\Redis\Exception\NotAuthenticatedException;
 use KaririCode\Redis\Exception\NotEnoughReplicasException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
@@ -122,6 +123,7 @@ use Throwable;
 #[CoversClass(ServerErrorException::class)]
 #[CoversClass(CommandRejectedException::class)]
 #[CoversClass(WrongTypeException::class)]
+#[CoversClass(NoReplicaAvailableException::class)]
 #[CoversClass(NotAuthenticatedException::class)]
 #[CoversClass(WrongCredentialsException::class)]
 #[CoversClass(NoPermissionException::class)]
@@ -350,6 +352,8 @@ final class ExceptionsTest extends TestCase
             'connect timed out' => [static fn(): Throwable => ConnectTimedOutException::withinBudget($diagnostics), RedisCode::ConnectTimedOut, DeadlineFailure::class, 'The connection was not established within the connect budget; nothing was sent.'],
             'TLS handshake' => [static fn(): Throwable => TlsHandshakeFailedException::withNode($diagnostics), RedisCode::TlsHandshakeFailed, RuntimeFailure::class, 'The TLS handshake with the node failed: its certificate, its name or the protocol version was refused; nothing was sent.'],
             'redirect limit' => [static fn(): Throwable => RedirectLimitExceededException::afterFive($diagnostics), RedisCode::RedirectLimitExceeded, RuntimeFailure::class, 'The cluster redirected one operation more than 5 times: its slots are still moving.'],
+            'no replica' => [static fn(): Throwable => NoReplicaAvailableException::ofThePrimary($diagnostics), RedisCode::NoReplicaAvailable, RuntimeFailure::class, 'The read preference Replica has no replica that is available: none is healthy, or none answered.'],
+            'no node in the zone' => [static fn(): Throwable => NoReplicaAvailableException::inTheZone($diagnostics), RedisCode::NoReplicaAvailable, RuntimeFailure::class, "The read preference SameZoneOnly has no node available in the client's zone: none is healthy there, or none answered."],
             'slot unassigned' => [static fn(): Throwable => SlotUnassignedException::afterRefresh($diagnostics), RedisCode::SlotUnassigned, RuntimeFailure::class, 'No node serves the slot of the keys, even after the slot map was read again: the cluster is missing slots.'],
             'topology unavailable' => [static fn(): Throwable => TopologyUnavailableException::noNodeAnswered($diagnostics), RedisCode::TopologyUnavailable, RuntimeFailure::class, 'No seed or known node of the cluster answered: the client has no slot map.'],
             'no Sentinel answered' => [static fn(): Throwable => SentinelUnreachableException::noneAnswered($diagnostics), RedisCode::SentinelUnreachable, RuntimeFailure::class, 'No Sentinel answered: Redis Sentinel is unreachable.'],
@@ -413,6 +417,8 @@ final class ExceptionsTest extends TestCase
             TlsHandshakeFailedException::withNode($diagnostics)->diagnostics,
             SentinelUnreachableException::noneAnswered($diagnostics)->diagnostics,
             RedirectLimitExceededException::afterFive($diagnostics)->diagnostics,
+            NoReplicaAvailableException::ofThePrimary($diagnostics)->diagnostics,
+            NoReplicaAvailableException::inTheZone($diagnostics)->diagnostics,
             SlotUnassignedException::afterRefresh($diagnostics)->diagnostics,
             TopologyUnavailableException::noNodeAnswered($diagnostics)->diagnostics,
             RoleMismatchException::notPrimary($diagnostics)->diagnostics,

@@ -18,6 +18,7 @@ use KaririCode\Redis\Contract\StringCommands;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Catalog\BlockTime;
 use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Catalog\ReplicaReads;
 use KaririCode\Redis\Core\Command\HashMethods;
 use KaririCode\Redis\Core\Command\KeyMethods;
 use KaririCode\Redis\Core\Command\ListMethods;
@@ -30,17 +31,19 @@ use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
 use KaririCode\Redis\Core\Connection\StreamTransport;
 use KaririCode\Redis\Core\Execution\KeyPrefix;
+use KaririCode\Redis\Core\Execution\Script;
+use KaririCode\Redis\Core\Execution\WatchScope;
 use KaririCode\Redis\Core\Routing\ClusterDispatcher;
 use KaririCode\Redis\Core\Routing\ClusterRouter;
 use KaririCode\Redis\Core\Routing\Router;
 use KaririCode\Redis\Core\Routing\SentinelRouter;
 use KaririCode\Redis\Core\Routing\SlotFinder;
 use KaririCode\Redis\Core\Routing\StandaloneRouter;
-use KaririCode\Redis\Core\Execution\Script;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\FrameKind;
 use KaririCode\Redis\Enum\Idempotent;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
@@ -91,6 +94,12 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  * again (ADR-010). The failure that ends a call is the last one, its
  * diagnostics counting the attempts.
  *
+ * In a cluster, the configuration's `ReadPreference` lets replicas answer
+ * the commands that only read (ADR-013); a replica's value can be older
+ * than the last write. Every other command goes to the primary, and with
+ * it a batch it belongs to, so a batch reads its own writes; and so do the
+ * reads of a `transaction()` that watches keys, while it is built.
+ *
  * With a key prefix (ADR-015), every key a command names takes it and
  * every key a reply names loses it; `SCAN` lists only the prefix's keys,
  * and a command the catalog does not know needs its keys marked with `Key`.
@@ -140,8 +149,8 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  * ```
  *
  * References: ADR-004; ADR-007; ADR-008; ADR-009; ADR-010; ADR-012;
- * ADR-014; ADR-015; ADR-018; ADR-026; SPEC-001 §6.3, §7.1, §7.2, §8.1,
- * §8.2, §8.3, §8.5, §8.6, §13.6.
+ * ADR-013; ADR-014; ADR-015; ADR-018; ADR-026; SPEC-001 §6.3, §7.1, §7.2,
+ * §7.3, §8.1, §8.2, §8.3, §8.5, §8.6, §13.6.
  *
  * @api
  */
@@ -186,6 +195,11 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
     private CommandCatalog $catalog;
 
+    private ReplicaReads $replicaReads;
+
+    /** Open while a transaction that watches keys is built, when no replica is read. */
+    private WatchScope $watches;
+
     private ?KeyPrefix $prefix;
 
     private ReplyShape $shape;
@@ -210,6 +224,8 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         };
         $this->blockTimes = new BlockTime();
         $this->catalog = new CommandCatalog();
+        $this->replicaReads = new ReplicaReads($this->catalog);
+        $this->watches = new WatchScope();
         $this->cluster = $cluster === null ? null : new ClusterDispatcher(router: $cluster, catalog: $this->catalog, slots: new SlotFinder($this->catalog));
         $this->prefix = $config->prefix === '' ? null : new KeyPrefix($config->prefix);
         $this->shape = new ReplyShape($config->endpoint->label());
@@ -253,7 +269,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $sent = $this->prefix?->apply(command: $command, family: $this->family()) ?? $command;
         $operation = $deadline ?? Deadline::in(min($this->config->timeouts->operationMs + ($block ?? 0), Deadline::LONGEST_MS));
         $readBudgets = $this->readBudgets($block);
-        $attempt = new Attempt(idempotent: $idempotent === Idempotent::Yes || $this->readsOnly($sent));
+        $attempt = new Attempt(idempotent: $idempotent === Idempotent::Yes || $this->readsOnly($sent), preference: $this->preferenceFor([$sent]));
 
         return $this->retrying(
             exchange: function (Attempt $attempt) use ($sent, $operation, $readBudgets): mixed {
@@ -272,7 +288,9 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      * reply is read, and a refused command is a `Reply\ErrorReply` at its
      * position while the others run (ADR-007). The batch has one deadline,
      * the operation budget, and runs again as `execute()` would, when the
-     * server ran none of it or every command only reads (§8.5).
+     * server ran none of it or every command only reads (§8.5). A batch
+     * that only reads goes where the read preference says, and to the next
+     * node when one is not ready to serve; any other goes to the primary.
      *
      * @throws CommandNotAllowedException for a command execute() refuses, one of transaction()'s, or a blocking one
      * @throws KeysUnknownException when a key prefix is set and the keys of a command cannot be found
@@ -337,7 +355,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $session = $watching === [] ? null : $this->watched($watching[0]);
         $built = false;
         try {
-            $queued = $this->queued($build());
+            $queued = $watching === [] ? $this->queued($build()) : $this->watches->during(fn(): array => $this->queued($build()));
             $this->cluster?->slotOf([...$watching, ...$queued]);
             $built = true;
         } finally {
@@ -457,9 +475,10 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
     /**
      * Sends the commands and returns the reply to each with the connection
-     * that read it: to the primary, in one round trip; in a cluster, where
-     * the policies of SPEC-001 §8.4 send them, every node's commands written
-     * before any reply is read.
+     * that read it: to the primary, or the node the attempt's preference
+     * names, in one round trip; in a cluster, where the policies of
+     * SPEC-001 §8.4 send them, every node's commands written before any
+     * reply is read.
      *
      * @param non-empty-list<Command> $commands
      * @param array<int, int|null> $readBudgets as Connection::exchange() takes them
@@ -474,7 +493,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
             return $this->cluster->exchange(commands: $commands, operation: $operation, readBudgets: $readBudgets, attempt: $attempt);
         }
 
-        $connection = $this->router->primary($operation, $attempt);
+        $connection = $this->router->reader($operation, $attempt);
 
         return array_map(static fn(Frame $frame): array => [$connection, $frame], $connection->exchange(commands: $commands, operation: $operation, readBudgets: $readBudgets, attempt: $attempt));
     }
@@ -520,14 +539,60 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $sent = array_map(fn(Command $command): Command => $this->prefix?->apply(command: $command, family: $this->family()) ?? $command, $commands);
         $operation = $deadline ?? Deadline::in(min($this->config->timeouts->operationMs + array_sum($blocks), Deadline::LONGEST_MS));
         $readBudgets = array_map(fn(int $block): ?int => $this->readBudgets($block)[0], $blocks);
-        $attempt = new Attempt(idempotent: array_all($sent, fn(Command $command): bool => $this->readsOnly($command)));
-        $replies = $this->retrying(
-            exchange: fn(Attempt $attempt): array => $this->sent(commands: $sent, operation: $operation, readBudgets: $readBudgets, attempt: $attempt),
-            operation: $operation,
-            attempt: $attempt,
-        );
+        $attempt = new Attempt(idempotent: array_all($sent, fn(Command $command): bool => $this->readsOnly($command)), preference: $this->preferenceFor($sent));
+        do {
+            $replies = $this->retrying(
+                exchange: fn(Attempt $attempt): array => $this->sent(commands: $sent, operation: $operation, readBudgets: $readBudgets, attempt: $attempt),
+                operation: $operation,
+                attempt: $attempt,
+            );
+            $attempt = $this->afterRefusals(commands: $sent, replies: $replies, attempt: $attempt, operation: $operation);
+        } while ($attempt !== null);
 
         return $this->results(commands: $sent, replies: $replies);
+    }
+
+    /**
+     * The attempt that runs a batch of reads again after a node refused
+     * some of them for its own state, once the policy's delay has passed:
+     * the router hears of each such node, so another one is asked. Null
+     * when the replies stand: no node refused, the policy says no, or the
+     * batch went to the primary, whose refusals keep their positions
+     * (SPEC-001 §8.2).
+     *
+     * @param list<Command> $commands as sent
+     * @param list<array{Connection, Frame}> $replies the reply to each, with the connection that read it
+     */
+    private function afterRefusals(array $commands, array $replies, Attempt $attempt, Deadline $operation): ?Attempt
+    {
+        $delay = null;
+        foreach ($attempt->preference === ReadPreference::Primary ? [] : $replies as $index => [$connection, $reply]) {
+            if (!self::isRefusalOfTheNode($reply)) {
+                continue;
+            }
+
+            try {
+                $connection->valueOf($commands[$index], $reply);
+            } catch (ExchangeFailure $refusal) {
+                $this->router->failed($refusal);
+                $delay = $this->delayBeforeRetry($refusal, $operation);
+                $attempt = new Attempt(number: $refusal->diagnostics->attempt + 1, idempotent: $attempt->idempotent, preference: $attempt->preference);
+            }
+        }
+
+        if ($delay === null) {
+            return null;
+        }
+
+        usleep($delay * 1_000);
+
+        return $attempt;
+    }
+
+    /** Whether a reply refuses the command for the state of the node, which another node, or this one later, would take. */
+    private static function isRefusalOfTheNode(Frame $reply): bool
+    {
+        return $reply->value instanceof ErrorReply && in_array(needle: $reply->value->code(), haystack: self::NODE_REFUSALS, strict: true);
     }
 
     /**
@@ -743,7 +808,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
                 continue;
             }
 
-            if (in_array(needle: $frame->value->code(), haystack: self::NODE_REFUSALS, strict: true)) {
+            if (self::isRefusalOfTheNode($frame)) {
                 $connection->valueOf($batch[$index], $frame);
             }
 
@@ -772,6 +837,25 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     private function readsOnly(Command $command): bool
     {
         return $this->catalog->resolve(argv: $command->words(), family: $this->family())?->isReadOnly() === true;
+    }
+
+    /**
+     * The nodes that may answer these commands, sent as one: those of the
+     * configuration's preference when a replica may answer every one of
+     * them (ReplicaReads), else the primary, so a batch that writes reads
+     * its own writes, and so does a transaction that watches keys while it
+     * is built (ADR-013).
+     *
+     * @param list<Command> $commands as sent
+     */
+    private function preferenceFor(array $commands): ReadPreference
+    {
+        $preference = $this->config->readPreference;
+        if ($preference === ReadPreference::Primary || $this->watches->isOpen()) {
+            return ReadPreference::Primary;
+        }
+
+        return array_all($commands, fn(Command $command): bool => $this->replicaReads->allows($command)) ? $preference : ReadPreference::Primary;
     }
 
     /** The family the server named in the handshake, whose catalog names its commands; Redis before the first. */

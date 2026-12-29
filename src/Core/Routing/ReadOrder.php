@@ -5,10 +5,15 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Core\Routing;
 
 use Closure;
+use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
+use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\ExchangeFailure;
+use KaririCode\Redis\Exception\NoReplicaAvailableException;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\ValueObject\Diagnostics;
 use KaririCode\Redis\ValueObject\Endpoint;
 
 /**
@@ -130,6 +135,39 @@ final class ReadOrder
         }
 
         return $last;
+    }
+
+    /**
+     * Ends a search in which no node opened: with the last node's failure
+     * when the preference leads to the primary in the end, and with RD_4705
+     * when it does not, since the primary was not asked.
+     *
+     * @param ExchangeFailure|null $last what firstThatOpens() returned
+     * @param string $asked the primary whose replicas were asked, or the Sentinel service
+     *
+     * @throws NoReplicaAvailableException for Replica and SameZoneOnly
+     * @throws ExchangeFailure
+     */
+    public static function noneOpened(?ExchangeFailure $last, string $asked, Attempt $attempt): never
+    {
+        $failure = $last?->diagnostics;
+        $diagnostics = new Diagnostics(
+            node: $asked,
+            phase: $failure->phase ?? Phase::Connect,
+            execution: Execution::NotSent,
+            idempotent: $attempt->idempotent,
+            elapsedMs: $failure->elapsedMs ?? 0,
+            limitMs: $failure?->limitMs,
+            attempt: $attempt->number,
+            systemError: $failure->systemError ?? '',
+            serverError: $failure->serverError ?? '',
+        );
+
+        throw match (true) {
+            $attempt->preference === ReadPreference::Replica => NoReplicaAvailableException::ofThePrimary($diagnostics),
+            $attempt->preference === ReadPreference::SameZoneOnly || $last === null => NoReplicaAvailableException::inTheZone($diagnostics),
+            default => $last,
+        };
     }
 
     /** Puts a node that failed last for ten seconds. */

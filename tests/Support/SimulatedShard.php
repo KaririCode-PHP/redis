@@ -46,11 +46,13 @@ final class SimulatedShard
 
         return match ($name) {
             'SET' => $this->write(key: $key, value: $words[2] ?? '', reply: 'OK'),
+            'MSET' => $this->writeAll(array_chunk(array: array_slice(array: $words, offset: 1), length: 2)),
             'INCR' => $this->increment($key),
             'DEL' => count(array_filter(array_slice(array: $words, offset: 1), $this->delete(...))),
             'GET' => $this->values[$key] ?? null,
             'MGET' => array_map(fn(string $each): ?string => $this->values[$each] ?? null, array_slice(array: $words, offset: 1)),
             'DBSIZE' => count($this->values),
+            'SCAN' => ['0', array_map(strval(...), array_keys($this->values))],
             'LPOP' => ErrorReply::parse('WRONGTYPE Operation against a key holding the wrong kind of value'),
             default => 'OK',
         };
@@ -62,6 +64,16 @@ final class SimulatedShard
         $this->writes[$key] = ($this->writes[$key] ?? 0) + 1;
 
         return $reply;
+    }
+
+    /** @param list<list<string>> $pairs */
+    private function writeAll(array $pairs): string
+    {
+        foreach ($pairs as $pair) {
+            $this->write(key: $pair[0], value: $pair[1] ?? '', reply: 'OK');
+        }
+
+        return 'OK';
     }
 
     private function increment(string $key): mixed

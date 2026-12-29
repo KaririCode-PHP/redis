@@ -151,6 +151,12 @@ final class SentinelRouter implements Router
         }
     }
 
+    #[\Override]
+    public function reader(Deadline $operation, Attempt $attempt): Connection
+    {
+        return $this->primary($operation, $attempt);
+    }
+
     /** Closes the connection on `READONLY`, `LOADING` or `MASTERDOWN`, so the next attempt asks the Sentinels again. */
     #[\Override]
     public function failed(ExchangeFailure $failure): void

@@ -36,12 +36,16 @@ use Throwable;
  * node, their replies merged by the response policy; `SCAN` to one primary
  * after another, its cursor naming the primary; any other command of the
  * policy `special`, refused; any other command without keys, to a primary
- * at random. Every node's commands are written before any reply is read,
- * and a `MOVED` or `ASK` sends again only the command that got it, up to
- * five times (§7.3). A transaction and its `WATCH` go whole to one node,
- * and whole to the node a redirect names (§8.3).
+ * at random. For an attempt whose preference allows replicas, a node the
+ * preference names stands for each primary, except in a `SCAN` (ADR-013).
+ * Every node's commands are written before any reply is read, and a
+ * `MOVED` or `ASK` sends again only the command that got it, up to five
+ * times (§7.3). A transaction and its `WATCH` go whole to one primary, and
+ * whole to the node a redirect names (§8.3).
  *
- * Preconditions: the commands are checked and carry the key prefix.
+ * Preconditions: the commands are checked and carry the key prefix; an
+ * attempt has another preference than the primary only when a replica may
+ * answer them all (ReplicaReads).
  *
  * Thread-safety: holds no state of its own; its router holds the map and
  * the connections. One per client.
@@ -69,8 +73,8 @@ use Throwable;
  * assert($reply->value === 'OK' && $connection->node() === '10.0.0.1:7000');
  * ```
  *
- * References: ADR-011; SPEC-001 §7.3, §8.2, §8.3, §8.4; redis.io "Redis
- * cluster specification", "Redis command tips".
+ * References: ADR-011; ADR-013; SPEC-001 §7.3, §8.2, §8.3, §8.4; redis.io
+ * "Redis cluster specification", "Redis command tips".
  *
  * @internal
  */
@@ -221,17 +225,17 @@ final readonly class ClusterDispatcher
 
         $slots = $this->slots->slots($command, $family);
         if (self::fansOut(policy: $policy, slots: $slots)) {
-            $nodes = $this->router->shards(operation: $operation, attempt: $attempt, replicas: $policy === RequestPolicy::AllNodes);
+            $nodes = $policy === RequestPolicy::AllNodes ? $this->router->nodes($operation, $attempt) : $this->router->shards($operation, $attempt);
 
             return [array_map(static fn(Connection $node): array => [$command, $node], $nodes), Merge::byPolicy(policy: $spec?->responsePolicy, command: $command->name)];
         }
 
         $parts = count($slots) > 1 && $policy === RequestPolicy::MultiShard && $spec !== null ? KeySplit::bySlot($spec, $command) : null;
         if ($parts !== null) {
-            return [array_map(fn(array $part): array => [$part[1], $this->router->primary(operation: $operation, attempt: $attempt, slot: $part[0])], $parts), self::mergeOfSplit(response: $spec?->responsePolicy, command: $command, parts: $parts)];
+            return [array_map(fn(array $part): array => [$part[1], $this->router->reader(operation: $operation, attempt: $attempt, slot: $part[0])], $parts), self::mergeOfSplit(response: $spec?->responsePolicy, command: $command, parts: $parts)];
         }
 
-        return [[[$command, $this->router->primary(operation: $operation, attempt: $attempt, slot: self::single(command: $command, slots: $slots))]], Merge::one()];
+        return [[[$command, $this->router->reader(operation: $operation, attempt: $attempt, slot: self::single(command: $command, slots: $slots))]], Merge::one()];
     }
 
     /**
@@ -310,7 +314,7 @@ final readonly class ClusterDispatcher
     {
         $groups = [];
         foreach ($parts as $index => [, $connection]) {
-            $groups[$connection->node()][] = $index;
+            $groups[spl_object_id($connection)][] = $index;
         }
 
         $dispatched = false;
@@ -345,7 +349,7 @@ final readonly class ClusterDispatcher
 
     /**
      * @param list<array{Command, Connection, array<int, int|null>}> $parts
-     * @param array<string, non-empty-list<int>> $groups
+     * @param array<int, non-empty-list<int>> $groups the positions of the parts each connection was sent
      * @return list<array{Connection, Frame}>
      */
     private function collected(array $parts, array $groups, Deadline $operation): array

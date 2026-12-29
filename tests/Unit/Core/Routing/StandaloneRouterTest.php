@@ -11,6 +11,7 @@ use KaririCode\Redis\Core\Routing\StandaloneRouter;
 use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\Phase;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Deadline;
@@ -42,6 +43,7 @@ final class StandaloneRouterTest extends TestCase
         $router->failed(ReadOnlyReplicaException::byServer(new Diagnostics(node: 'cache.internal:6380', phase: Phase::Read, execution: Execution::Rejected)));
 
         self::assertSame($connection, $router->primary(Deadline::in(1_000), new Attempt(number: 2)));
+        self::assertSame($connection, $router->reader(Deadline::in(1_000), new Attempt(preference: ReadPreference::PreferReplica)));
         self::assertSame('cache.internal:6380', $connection->node());
         self::assertSame('8.12.2', $router->server()?->version);
         self::assertFalse($router->canFindAnotherPrimary());

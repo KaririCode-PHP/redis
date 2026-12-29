@@ -151,21 +151,6 @@ final readonly class SlotMap
     }
 
     /**
-     * The primaries, each once, in the order of their first slots.
-     *
-     * @return list<Endpoint>
-     */
-    public function primaries(): array
-    {
-        $primaries = [];
-        foreach ($this->ranges as $range) {
-            $primaries[$range->primary->label()] = $range->primary;
-        }
-
-        return array_values($primaries);
-    }
-
-    /**
      * The first slot of each primary, in order: what names a primary in
      * the cursor of a scan across the cluster.
      *

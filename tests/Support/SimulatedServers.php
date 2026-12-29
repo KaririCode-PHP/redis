@@ -50,7 +50,10 @@ final class SimulatedServers
     /** @var list<string> the address of each socket opened, in order */
     public private(set) array $opened = [];
 
-    /** @var list<array{string, bool, non-empty-list<string>}> each command received: its node, whether that was a replica, its words */
+    /** How many times a node was asked for the slot map, or a Sentinel for the nodes of the service. */
+    public private(set) int $questions = 0;
+
+    /** @var list<array{string, bool, non-empty-list<string>, bool}> each command received: its node, whether that was a replica, its words, and whether its connection had asked to read from a replica */
     private array $received = [];
 
     /** @var array<int, int> the shard of each slot that moved */
@@ -179,22 +182,30 @@ final class SimulatedServers
     }
 
     /**
-     * The commands sent to a node while it was a replica that are not
-     * read-only for the catalog, each with its node: a client never sends one.
+     * The commands that are not reads for the catalog and came on a
+     * connection that asked to read from a replica (`READONLY`), each with
+     * its node: a client never sends one, however old its map is. On any
+     * other connection a replica of a cluster answers `MOVED`.
      *
      * @return list<string>
      */
-    public function writesSentToReplicas(): array
+    public function writesForReplicas(): array
     {
-        $writes = array_filter($this->received, fn(array $entry): bool => $entry[1] && $this->catalog->resolve($entry[2])?->isReadOnly() !== true);
+        $writes = array_filter($this->received, fn(array $entry): bool => $entry[3] && $this->catalog->resolve($entry[2])?->isReadOnly() !== true);
 
         return array_values(array_map(static fn(array $entry): string => $entry[0] . ': ' . implode(' ', $entry[2]), $writes));
     }
 
-    /** @return int how many commands were sent to a node while it was a replica */
+    /** How many commands were sent to a node while it was a replica, on any connection. */
     public function sentToReplicas(): int
     {
         return count(array_filter($this->received, static fn(array $entry): bool => $entry[1]));
+    }
+
+    /** How many commands came on a connection that asked to read from a replica. */
+    public function readsForReplicas(): int
+    {
+        return count(array_filter($this->received, static fn(array $entry): bool => $entry[3])) - count($this->writesForReplicas());
     }
 
     public function isDown(string $node): bool
@@ -224,7 +235,7 @@ final class SimulatedServers
 
         $reply = $this->setup($socket, $words);
         if ($reply === null) {
-            $this->received[] = [$socket->node, $this->isReplica($socket->node), $words];
+            $this->received[] = [$socket->node, $this->isReplica($socket->node), $words, $socket->isReadOnly];
             $reply = [$this->command($socket, $words)];
         }
 
@@ -249,6 +260,7 @@ final class SimulatedServers
     private function setup(SimulatedSocket $socket, array $words): ?array
     {
         $socket->isReadOnly = $words[0] === 'READONLY' || $socket->isReadOnly;
+        $this->questions += in_array(needle: $words[0], haystack: ['CLUSTER', 'SENTINEL'], strict: true) ? 1 : 0;
 
         return match (true) {
             $words[0] === 'HELLO' => [Map::fromPairs(['server', 'redis', 'version', '8.12.2', 'proto', 3, 'id', 1, 'mode', $this->sentinels === [] ? 'cluster' : 'standalone', 'role', 'master', 'modules', []])],
@@ -466,15 +478,18 @@ final class SimulatedServers
     /** @return list<int> the first and last slot of each range of a shard */
     private function ranges(int $shard): array
     {
+        $count = count($this->shards);
+        $starts = array_map(static fn(int $number): int => intdiv(($number - 1) * self::SLOTS + $count - 1, $count), array_keys($this->shards));
+        foreach (array_keys($this->moved) as $slot) {
+            array_push($starts, $slot, $slot + 1);
+        }
+
+        sort($starts);
+        $starts = array_values(array_unique(array_filter($starts, static fn(int $slot): bool => $slot < self::SLOTS)));
         $ranges = [];
-        $start = null;
-        for ($slot = 0; $slot <= self::SLOTS; ++$slot) {
-            $owns = $slot < self::SLOTS && $this->owner($slot) === $shard;
-            if ($owns && $start === null) {
-                $start = $slot;
-            } elseif (!$owns && $start !== null) {
-                array_push($ranges, $start, $slot - 1);
-                $start = null;
+        foreach ($starts as $index => $start) {
+            if ($this->owner($start) === $shard) {
+                array_push($ranges, $start, ($starts[$index + 1] ?? self::SLOTS) - 1);
             }
         }
 
@@ -489,7 +504,7 @@ final class SimulatedServers
     private function carry(string $key, int $to): void
     {
         $from = $this->shardOf($key);
-        if (isset($from->values[$key])) {
+        if ($from !== $this->shards[$to] && isset($from->values[$key])) {
             $this->shards[$to]->values[$key] = $from->values[$key];
             unset($from->values[$key]);
         }

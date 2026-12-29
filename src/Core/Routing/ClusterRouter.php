@@ -10,12 +10,16 @@ use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Connection\Attempt;
 use KaririCode\Redis\Core\Connection\Connection;
+use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
+use KaririCode\Redis\Enum\NodeRole;
 use KaririCode\Redis\Enum\Phase;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\ClusterDownException;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\MasterDownException;
+use KaririCode\Redis\Exception\NoReplicaAvailableException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
@@ -42,8 +46,16 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * connection (§7.4), at most once per 100 ms, and a read that fails keeps
  * the map it had.
  *
- * Preconditions: ClusterDispatcher gives primary() the slot of each command
- * with keys, and the client gives each failure to failed() (Router).
+ * A read goes to the node of the slot's shard that the attempt's
+ * preference puts first and that opens (ReadOrder): a replica of the map,
+ * on a connection of its own that sends `READONLY` in its handshake, or
+ * the primary. That node answers the shard's reads until it fails or the
+ * map is read again, which reads from replicas ask for every ten seconds:
+ * a replica that joined, left or fell behind gives no signal of its own.
+ *
+ * Preconditions: ClusterDispatcher gives primary() and reader() the slot of
+ * each command with keys, and the client gives each failure to failed()
+ * (Router).
  *
  * Thread-safety: holds a connection per node and the map; one per process
  * and caller, as its client.
@@ -67,8 +79,9 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * assert($router->primary(Deadline::in(1_000), new Attempt(), slot: 42)->node() === '10.0.0.1:7000');
  * ```
  *
- * References: ADR-010; ADR-011; SPEC-001 §7.3, §7.4, §8.4, §9.1 (RD_4700
- * to RD_4702); redis.io "Redis cluster specification", `CLUSTER SHARDS`.
+ * References: ADR-010; ADR-011; ADR-013; SPEC-001 §7.3, §7.4, §8.4, §9.1
+ * (RD_4700 to RD_4702, RD_4705); redis.io "Redis cluster specification",
+ * `CLUSTER SHARDS`, "Scaling reads using replica nodes".
  *
  * @internal
  */
@@ -76,6 +89,9 @@ final class ClusterRouter implements Router
 {
     /** The shortest time between two reads of the map (SPEC-001 §7.3). */
     private const int REFRESH_INTERVAL_NS = 100_000_000;
+
+    /** How old the map may be for a read from a replica (ADR-013). */
+    private const int TRUSTED_NS = 10_000_000_000;
 
     /** After this many `MOVED` in one attempt, the map is read before the next hop (SPEC-001 §7.4). */
     private const int MOVED_BEFORE_REFRESH = 3;
@@ -86,13 +102,18 @@ final class ClusterRouter implements Router
     /** The nodes the client was given, read when the map's nodes do not answer. */
     private readonly ClusterSeeds $seeds;
 
+    private readonly ReadOrder $order;
+
     private SlotMap $map;
 
-    /** @var array<string, Connection> the connection to each node, by its label */
+    /** @var array<string, Connection> the connection to each node, by its label, a replica's for reads with the role before it */
     private array $connections = [];
 
     /** @var array<string, Endpoint> each node a connection reaches, by its label */
     private array $endpoints = [];
+
+    /** @var array<string, Connection> the node that answers the reads of each shard, by the preference and the primary's label */
+    private array $readers = [];
 
     /** True when the map must be read before the next attempt. */
     private bool $stale = true;
@@ -107,7 +128,7 @@ final class ClusterRouter implements Router
      * @param ClientConfig $config the client's configuration: its seeds, and the options each node's connection takes
      * @param Closure(): Transport $transports makes the transport of each socket
      * @param (Closure(int, int): int)|null $random picks a whole number from its first argument to its second:
-     *                                       random_int() unless a test fixes the order of the seeds
+     *                                       random_int() unless a test fixes the order of the seeds and replicas
      * @param (Closure(): int)|null $clock the monotonic time in nanoseconds: hrtime(true) unless a test moves it
      *
      * @throws InvalidOptionException when the configuration names no cluster
@@ -120,6 +141,7 @@ final class ClusterRouter implements Router
     ) {
         $this->seeds = $config->endpoint instanceof ClusterSeeds ? $config->endpoint : throw InvalidOptionException::noSeed();
         $this->map = SlotMap::empty();
+        $this->order = new ReadOrder(zone: $config->zone, nodeZones: $config->nodeZones, random: $random, clock: $clock);
     }
 
     /**
@@ -133,27 +155,41 @@ final class ClusterRouter implements Router
     #[\Override]
     public function primary(Deadline $operation, Attempt $attempt, ?int $slot = null): Connection
     {
-        $this->moved = 0;
-        $this->freshen($operation, $attempt);
-        if ($slot === null) {
-            $primaries = $this->map->primaries();
+        return $this->connectionTo($this->range(operation: $operation, attempt: $attempt, slot: $slot)->primary);
+    }
 
-            return $this->connectionTo($primaries[$this->pick(count($primaries) - 1)]);
+    /**
+     * The node that answers the reads of $slot by the attempt's
+     * preference, or those of a random shard for a read without keys. When
+     * no node of the shard opens, the map is read again and its nodes are
+     * asked once more.
+     *
+     * @throws NoReplicaAvailableException for Replica and SameZoneOnly, when no node that may answer opens
+     * @throws TopologyUnavailableException when no node answered and the client has no map
+     * @throws SlotUnassignedException when no node serves the slot after the map was read again
+     * @throws RedisException a node's error reply, or the failure to open the last node that may answer
+     */
+    #[\Override]
+    public function reader(Deadline $operation, Attempt $attempt, ?int $slot = null): Connection
+    {
+        if ($attempt->preference === ReadPreference::Primary) {
+            return $this->primary(operation: $operation, attempt: $attempt, slot: $slot);
         }
 
-        $range = $this->map->rangeOf($slot);
-        if ($range === null) {
-            $this->refresh($operation, $attempt);
-            $range = $this->map->rangeOf($slot) ?? throw SlotUnassignedException::afterRefresh(new Diagnostics(
-                node: $this->seeds->label(),
-                phase: Phase::Connect,
-                execution: Execution::NotSent,
-                idempotent: $attempt->idempotent,
-                attempt: $attempt->number,
-            ));
+        $this->stale = $this->stale || $this->now() - $this->readAt >= self::TRUSTED_NS;
+        $range = $this->range(operation: $operation, attempt: $attempt, slot: $slot);
+        $reader = $this->readers[self::readerOf($range, $attempt)] ?? null;
+        if ($reader !== null && $reader->tidy() === ConnectionState::Ready) {
+            return $reader;
         }
 
-        return $this->connectionTo($range->primary);
+        $reader = $this->firstReader(range: $range, operation: $operation, attempt: $attempt);
+        if (!$reader instanceof Connection && $this->refresh($operation, $attempt)) {
+            $range = $this->map->rangeOf($range->start) ?? $range;
+            $reader = $this->firstReader(range: $range, operation: $operation, attempt: $attempt);
+        }
+
+        return $this->readers[self::readerOf($range, $attempt)] = $reader instanceof Connection ? $reader : ReadOrder::noneOpened(last: $reader, asked: $range->primary->label(), attempt: $attempt);
     }
 
     /**
@@ -190,19 +226,39 @@ final class ClusterRouter implements Router
     }
 
     /**
-     * A connection to every primary, and to every replica too with
-     * $replicas: where a command of the policy `all_shards` or `all_nodes`
-     * goes (SPEC-001 §8.4).
+     * A connection to a node of each shard, the one reader() gives, where a
+     * command of the policy `all_shards` goes (SPEC-001 §8.4). When the map
+     * changes on the way, the nodes are taken again from the new one, so
+     * each shard is asked once.
+     *
+     * @return list<Connection>
+     *
+     * @throws RedisException as reader()
+     */
+    public function shards(Deadline $operation, Attempt $attempt): array
+    {
+        $this->freshen($operation, $attempt);
+        do {
+            $map = $this->map;
+            $nodes = array_map(fn(int $slot): Connection => $this->reader(operation: $operation, attempt: $attempt, slot: $slot), $map->firstSlots());
+        } while ($map !== $this->map);
+
+        return $nodes;
+    }
+
+    /**
+     * A connection to every primary and every replica: where a command of
+     * the policy `all_nodes` goes (SPEC-001 §8.4).
      *
      * @return list<Connection>
      *
      * @throws TopologyUnavailableException|RedisException when the map must be read and cannot be
      */
-    public function shards(Deadline $operation, Attempt $attempt, bool $replicas = false): array
+    public function nodes(Deadline $operation, Attempt $attempt): array
     {
         $this->freshen($operation, $attempt);
 
-        return array_map($this->connectionTo(...), $replicas ? $this->map->nodes() : $this->map->primaries());
+        return array_map(fn(Endpoint $node): Connection => $this->connectionTo($node), $this->map->nodes());
     }
 
     /**
@@ -220,13 +276,23 @@ final class ClusterRouter implements Router
         return $this->map->firstSlots();
     }
 
-    /** Reads the map again before the next attempt after a signal of §7.4: a reply above, or a failed connection. */
+    /**
+     * Reads the map again before the next attempt after a signal of §7.4: a
+     * reply above, or a failed connection. The node that failed is asked
+     * for reads after the others for a while; RD_4705 names none.
+     */
     #[\Override]
     public function failed(ExchangeFailure $failure): void
     {
         $execution = $failure->diagnostics->execution;
-        if (in_array(needle: $failure::class, haystack: self::REFRESHING, strict: true) || $execution !== Execution::Rejected && $execution !== Execution::Executed) {
-            $this->stale = true;
+        if (!in_array(needle: $failure::class, haystack: self::REFRESHING, strict: true) && ($execution === Execution::Rejected || $execution === Execution::Executed)) {
+            return;
+        }
+
+        $this->stale = true;
+        $this->readers = [];
+        if (!$failure instanceof NoReplicaAvailableException) {
+            $this->order->avoid($failure->diagnostics->node);
         }
     }
 
@@ -268,6 +334,64 @@ final class ClusterRouter implements Router
     }
 
     /**
+     * The slots with their nodes: the range of $slot, or, without one, the
+     * first of a shard at random; the map is read first when it must be,
+     * and again when no node serves the slot.
+     *
+     * @throws SlotUnassignedException when no node serves the slot after the map was read again
+     * @throws TopologyUnavailableException|RedisException
+     */
+    private function range(Deadline $operation, Attempt $attempt, ?int $slot): SlotRange
+    {
+        $this->moved = 0;
+        $this->freshen($operation, $attempt);
+        if ($slot === null) {
+            $firsts = $this->map->firstSlots();
+            $slot = $firsts[$this->pick(count($firsts) - 1)];
+        }
+
+        $range = $this->map->rangeOf($slot);
+        if ($range !== null) {
+            return $range;
+        }
+
+        $this->refresh($operation, $attempt);
+
+        return $this->map->rangeOf($slot) ?? throw SlotUnassignedException::afterRefresh(new Diagnostics(
+            node: $this->seeds->label(),
+            phase: Phase::Connect,
+            execution: Execution::NotSent,
+            idempotent: $attempt->idempotent,
+            attempt: $attempt->number,
+        ));
+    }
+
+    /**
+     * The first node of a shard that opens, in the order of the attempt's
+     * preference, or how the last one failed; null when the preference
+     * leaves none to ask.
+     *
+     * @throws RedisException a failure that another node would not mend
+     */
+    private function firstReader(SlotRange $range, Deadline $operation, Attempt $attempt): Connection|ExchangeFailure|null
+    {
+        $nodes = $this->order->nodes(preference: $attempt->preference, primary: $range->primary, replicas: $range->replicas, zones: $this->map->zones);
+
+        return $this->order->firstThatOpens($nodes, function (Endpoint $node, bool $isReplica) use ($operation, $attempt): Connection {
+            $connection = $this->connectionTo($node, $isReplica ? NodeRole::ClusterReplica : NodeRole::Any);
+            $connection->ready($operation, $attempt);
+
+            return $connection;
+        });
+    }
+
+    /** The name of a shard's reader for the attempt's preference. */
+    private static function readerOf(SlotRange $range, Attempt $attempt): string
+    {
+        return $attempt->preference->name . ' ' . $range->primary->label();
+    }
+
+    /**
      * Reads the map when it must be: before the first call, and after a
      * signal that it changed.
      *
@@ -286,12 +410,14 @@ final class ClusterRouter implements Router
      * 100 ms; when no node answers, the old map stays, or, with none,
      * RD_4702 ends the call.
      *
+     * @return bool whether a node gave a map now
+     *
      * @throws TopologyUnavailableException|RedisException
      */
-    private function refresh(Deadline $operation, Attempt $attempt): void
+    private function refresh(Deadline $operation, Attempt $attempt): bool
     {
         if (!$this->map->isEmpty() && $this->now() - $this->readAt < self::REFRESH_INTERVAL_NS) {
-            return;
+            return false;
         }
 
         $silence = null;
@@ -306,10 +432,11 @@ final class ClusterRouter implements Router
 
             if (!$map->isEmpty()) {
                 $this->map = $map;
+                $this->readers = [];
                 $this->stale = false;
                 $this->readAt = $this->now();
 
-                return;
+                return true;
             }
         }
 
@@ -318,6 +445,8 @@ final class ClusterRouter implements Router
         }
 
         $this->readAt = $this->now();
+
+        return false;
     }
 
     /**
@@ -375,16 +504,17 @@ final class ClusterRouter implements Router
         return $this->clock === null ? hrtime(true) : ($this->clock)();
     }
 
-    /** The connection to $node, made the first time it is needed. */
-    private function connectionTo(Endpoint $node): Connection
+    /** The connection to $node in a role, made the first time it is needed. */
+    private function connectionTo(Endpoint $node, NodeRole $role = NodeRole::Any): Connection
     {
         $label = $node->label();
-        if (!isset($this->connections[$label])) {
-            $this->connections[$label] = new Connection($this->config->atNode($node), $this->transports);
+        $name = $role === NodeRole::Any ? $label : $role->name . ' ' . $label;
+        if (!isset($this->connections[$name])) {
+            $this->connections[$name] = Connection::inRole(role: $role, config: $this->config->atNode($node), transports: $this->transports);
             $this->endpoints[$label] = $node;
         }
 
-        return $this->connections[$label];
+        return $this->connections[$name];
     }
 
     /**

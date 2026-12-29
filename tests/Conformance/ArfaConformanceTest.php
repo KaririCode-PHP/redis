@@ -62,7 +62,7 @@ final class ArfaConformanceTest extends TestCase
         'GroupNotFoundException', 'HostUnresolvedException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
         'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysSpanSlotsException', 'KeysUnknownException', 'MalformedDsnException',
         'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
-        'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
+        'NoReplicaAvailableException', 'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
         'PartialClusterExchangeException', 'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
         'ReadTimedOutException', 'RedirectLimitExceededException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
         'ScriptBusyException', 'ScriptNotFoundException', 'SentinelMasterUnknownException', 'SentinelUnreachableException',
@@ -83,8 +83,10 @@ final class ArfaConformanceTest extends TestCase
      * the exchange in progress (ADR-008), and the routers: the primary and
      * the Sentinels the Sentinel router found, and the slot map of the
      * cluster router, its connection to each node, when it read the map and
-     * the redirects of the attempt in progress (ADR-010, ADR-011), and the
-     * nodes that failed a read a moment ago (ADR-013).
+     * the redirects of the attempt in progress (ADR-010, ADR-011), and, for
+     * the reads from replicas (ADR-013), the node that answers each shard's,
+     * the nodes that failed a moment ago and whether a transaction that
+     * watches keys is open.
      */
     private const array MUTABLE_STATE = [
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
@@ -108,6 +110,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Connection\RecordedTransport::$written',
         'KaririCode\Redis\Core\Connection\ShutdownGuard::$watched',
         'KaririCode\Redis\Core\Connection\StreamTransport::$socket',
+        'KaririCode\Redis\Core\Execution\WatchScope::$open',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$items',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$remaining',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$text',
@@ -122,6 +125,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Routing\ClusterRouter::$map',
         'KaririCode\Redis\Core\Routing\ClusterRouter::$moved',
         'KaririCode\Redis\Core\Routing\ClusterRouter::$readAt',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$readers',
         'KaririCode\Redis\Core\Routing\ClusterRouter::$stale',
         'KaririCode\Redis\Core\Routing\ReadOrder::$avoided',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',

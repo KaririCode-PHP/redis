@@ -100,7 +100,6 @@ final class SlotMapTest extends TestCase
             new SlotRange(start: 100, end: 199, primary: $first),
         ]);
 
-        self::assertSame([$second, $first], $map->primaries());
         self::assertSame([$second, $first, $replica], $map->nodes());
         self::assertSame([], SlotMap::empty()->nodes());
     }
