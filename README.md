@@ -149,7 +149,7 @@ and a dead-letter queue, use
 - PHP ^8.4
 - [kariricode/contract](https://github.com/KaririCode-PHP/contract) ^2.16
   and [kariricode/exception](https://github.com/KaririCode-PHP/exception)
-  ^2.1.11
+  ^3.0
 - ext-openssl, suggested, for TLS connections
 - A Redis or Valkey server for everything but the protocol, the catalog and the
   recorded transport. The integration suite runs on Redis 8.12.2 and Valkey 9.2.2;
@@ -602,7 +602,7 @@ The other classes name what the server or the connection did, such as
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.8.1, ARFA 1.3 level 1 and ASVS 5.0 level 2 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V4103-COMPLIANCE](docs/quality/QD-V4103-COMPLIANCE.md).
+This revision declares KaririCode Specification 4.11.0, ARFA 1.3 level 1 and ASVS 5.0 level 2 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md).
 
 The conformance suite checks the rules it can measure (`tests/Conformance`), and
 [SECURITY.md](SECURITY.md) maps the ASVS requirements to tests. The records of earlier

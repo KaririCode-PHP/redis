@@ -30,7 +30,13 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Adopt signed and attested KaririCode DevKit 1.14.0 and its first-party cognitive complexity rule, preserving the ceiling of 15 and all other locked tools.
+- **`kariricode/exception` ^3.0 is required.** 2.x is no longer accepted, because its
+  support ends. No class, family, code or message of the exceptions of this package
+  changes with it.
+- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its
+  quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs
+  the gates with KaririCode DevKit 1.15.0, pinned by version and SHA-256, and its own
+  cognitive complexity rule, with the same ceiling of 15.
 
 ### Fixed
 

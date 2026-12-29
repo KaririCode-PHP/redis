@@ -715,14 +715,14 @@ final class ArfaConformanceTest extends TestCase
         $composer = self::composer();
 
         self::assertSame(
-            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.8.1', 'error-code-range' => 'RD 4600–4799'],
+            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.11.0', 'error-code-range' => 'RD 4600–4799'],
             self::at($composer, 'extra', 'kariricode'),
         );
 
         // Spec 4.8.1 §31: PHP and the integrator packages; the exceptions
         // are kariricode/exception's, whose families callers catch through
         // kariricode/contract. No runtime dependency beyond them (ADR-002).
-        self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^2.1.11'], self::at($composer, 'require'));
+        self::assertSame(['php' => '^8.4', 'kariricode/contract' => '^2.16', 'kariricode/exception' => '^3.0'], self::at($composer, 'require'));
         self::assertNull(self::at($composer, 'require-dev'), 'the toolchain comes from devkit.php');
         self::assertSame(['ext-openssl'], array_keys((array) self::at($composer, 'suggest')));
     }

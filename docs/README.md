@@ -14,6 +14,8 @@ the client does, and read an ADR when you need to know why.
 
 ## Quality record
 
+- [QD-V4110-COMPLIANCE](quality/QD-V4110-COMPLIANCE.md): the development
+  branch through milestone M3 against Specification 4.11.0. No version is released yet.
 - [QD-V4103-COMPLIANCE](quality/QD-V4103-COMPLIANCE.md): the review of the
   development branch through milestone M3 against Specification 4.10.3, and what
   is still open.

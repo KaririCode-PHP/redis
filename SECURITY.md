@@ -2,7 +2,7 @@
 
 Part of the KaririCode Framework. Security baseline: OWASP ASVS 5.0, target
 level 2 (`extra.kariricode.asvs` in `composer.json`), KaririCode
-Specification 4.8.1 §12, §20–§24 and §32.
+Specification 4.11.0 §12, §20–§24 and §32.
 
 ## Policy boundaries
 
@@ -171,7 +171,7 @@ integration cases remain in the full suite.
   with a verified SHA-256, pins every action by its full commit SHA,
   builds Redis 8.12.2 and Valkey 9.2.2 from their tags with the commit
   checked, and runs the dependency review on pull requests.
-- Release tags are created and signed by the maintainer (Specification 4.8.1
+- Release tags are created and signed by the maintainer (Specification 4.11.0
   §32.2).
 
 ## Hardening checklist for applications

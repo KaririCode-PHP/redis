@@ -1,7 +1,7 @@
 # Contributing to KaririCode Redis
 
 Part of the KaririCode Framework. Contributions follow **ARFA 1.3 (Level 1)**
-and the **KaririCode Specification 4.8.1**. A pull request is mergeable only
+and the **KaririCode Specification 4.11.0**. A pull request is mergeable only
 when `composer check` passes.
 
 ## Requirements
