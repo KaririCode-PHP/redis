@@ -12,11 +12,13 @@ use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\Tests\Support\TracingJit;
 use KaririCode\Redis\ValueObject\Endpoint;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -119,6 +121,29 @@ final class DsnTest extends TestCase
         self::assertSame(['app', self::SECRET], [$dsn->credentials?->username, $dsn->credentials?->secret]);
         self::assertSame([0, true, ['read_timeout' => '500']], [$dsn->database, $dsn->tls, $dsn->parameters]);
         self::assertFalse(Dsn::parse('redis+cluster://h')->tls);
+    }
+
+    /**
+     * Before PHP 8.4.29 and 8.5.14 the JIT lost what `preg_match()` had found
+     * once it had compiled the method (php-src GH-25359): a valid DSN was then
+     * refused, for its scheme or for the host of a seed.
+     */
+    #[Test]
+    #[TestWith(['redis://%s:6380/2'])]
+    #[TestWith(['redis+cluster://%s:7000'])]
+    public function readsEveryHostInAWorkerWithTheTracingJit(string $dsn): void
+    {
+        $script = strtr(<<<'PHP'
+            for ($i = 0; $i < 300; ++$i) {
+                $host = "cache{$i}.example";
+                if (!str_contains(print_r(KaririCode\Redis\Configuration\Dsn::parse(sprintf('{dsn}', $host)), true), $host)) {
+                    exit("the host of DSN {$i} is lost");
+                }
+            }
+            echo 'every host is read';
+            PHP, ['{dsn}' => $dsn]);
+
+        self::assertSame('every host is read', TracingJit::output($script));
     }
 
     /** The Sentinels' credentials come from their own parameters, which the parameters then leave out. */

@@ -33,12 +33,19 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **`kariricode/exception` ^3.0 is required.** 2.x is no longer accepted, because its
   support ends. No class, family, code or message of the exceptions of this package
   changes with it.
-- The package declares KaririCode Specification 4.11.0 (`extra.kariricode.spec`), and its
-  quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md). CI runs
+- The package declares KaririCode Specification 4.11.1 (`extra.kariricode.spec`). Its
+  quality record, [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md), was
+  written against 4.11.0, whose rules for a library 4.11.1 does not change. CI runs
   the gates with KaririCode DevKit 1.15.0, pinned by version and SHA-256, and its own
   cognitive complexity rule, with the same ceiling of 15.
 
 ### Fixed
+
+- **A long-running process with the tracing JIT reads its DSNs and cursors.** On PHP
+  before 8.4.29, and 8.5 before 8.5.14, a valid DSN was refused with RD_4601 or RD_4603
+  once the process had read more than about 127 of them, and a `SCAN` over a cluster
+  began again at slot 0. The JIT lost what `preg_match()` had found (php-src GH-25359).
+  It is off by default: only `opcache.jit=tracing` is affected.
 
 - The parser's malformed-frame errors report the line that found the
   fault: a private helper built them, so all fifteen reported the helper's

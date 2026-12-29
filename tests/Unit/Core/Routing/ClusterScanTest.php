@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Tests\Unit\Core\Routing;
 
 use KaririCode\Redis\Core\Routing\ClusterScan;
+use KaririCode\Redis\Tests\Support\TracingJit;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\Attributes\TestWith;
@@ -49,5 +50,26 @@ final class ClusterScanTest extends TestCase
     public function readsNoOtherText(string $cursor): void
     {
         self::assertNull(ClusterScan::parse($cursor));
+    }
+
+    /**
+     * Before PHP 8.4.29 and 8.5.14 the JIT lost what `preg_match()` had found
+     * once it had compiled the method (php-src GH-25359): the scan then began
+     * again at slot 0.
+     */
+    #[Test]
+    public function readsEveryCursorInAWorkerWithTheTracingJit(): void
+    {
+        $output = TracingJit::output(<<<'PHP'
+            for ($i = 1; $i <= 300; ++$i) {
+                $cursor = KaririCode\Redis\Core\Routing\ClusterScan::at(slot: $i, node: '10.0.0.1:7000', cursor: '17')->text();
+                if (KaririCode\Redis\Core\Routing\ClusterScan::parse($cursor)?->text() !== $cursor) {
+                    exit("cursor {$i} is lost");
+                }
+            }
+            echo 'every cursor is read';
+            PHP);
+
+        self::assertSame('every cursor is read', $output);
     }
 }

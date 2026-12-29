@@ -602,7 +602,7 @@ The other classes name what the server or the connection did, such as
 
 ## Conformance
 
-This revision declares KaririCode Specification 4.11.0, ARFA 1.3 level 1 and ASVS 5.0 level 2 (`composer.json`, `extra.kariricode`). Its quality record is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md).
+This revision declares KaririCode Specification 4.11.1, ARFA 1.3 level 1 and ASVS 5.0 level 2 (`composer.json`, `extra.kariricode`). Its quality record, written against Specification 4.11.0, is [QD-V4110-COMPLIANCE](docs/quality/QD-V4110-COMPLIANCE.md).
 
 The conformance suite checks the rules it can measure (`tests/Conformance`), and
 [SECURITY.md](SECURITY.md) maps the ASVS requirements to tests. The records of earlier

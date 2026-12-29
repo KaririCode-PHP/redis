@@ -60,7 +60,8 @@ final readonly class ClusterScan
     /** The place a cursor names; null for a text the client did not return. */
     public static function parse(string $text): ?self
     {
-        if (preg_match(pattern: self::CURSOR, subject: $text, matches: $match) !== 1) {
+        // The backslash is needed: without it, the tracing JIT of PHP before 8.4.29 and 8.5.14 loses $match (php-src GH-25359).
+        if (\preg_match(pattern: self::CURSOR, subject: $text, matches: $match) !== 1) {
             return null;
         }
 

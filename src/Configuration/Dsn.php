@@ -89,7 +89,8 @@ final readonly class Dsn
      */
     public static function parse(#[\SensitiveParameter] string $dsn): self
     {
-        if (preg_match(pattern: '/\A([A-Za-z][A-Za-z0-9+.-]*):\/\/([^#]*)\z/', subject: $dsn, matches: $parts) !== 1) {
+        // The backslash is needed: without it, the tracing JIT of PHP before 8.4.29 and 8.5.14 loses $parts (php-src GH-25359).
+        if (\preg_match(pattern: '/\A([A-Za-z][A-Za-z0-9+.-]*):\/\/([^#]*)\z/', subject: $dsn, matches: $parts) !== 1) {
             throw MalformedDsnException::withoutScheme();
         }
 
@@ -208,7 +209,8 @@ final readonly class Dsn
      */
     private static function listed(string $text, int $defaultPort): Endpoint
     {
-        preg_match(pattern: '/\A' . self::HOST_AND_PORT . '\z/', subject: $text, matches: $part);
+        // The backslash is needed: without it, the tracing JIT of PHP before 8.4.29 and 8.5.14 loses $part (php-src GH-25359).
+        \preg_match(pattern: '/\A' . self::HOST_AND_PORT . '\z/', subject: $text, matches: $part);
 
         return self::endpoint(host: $part[1] ?? '', port: $part[2] ?? '', defaultPort: $defaultPort);
     }
