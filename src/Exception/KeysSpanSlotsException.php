@@ -24,8 +24,15 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * Side effects: none.
  *
  * Example:
- *     $client->transaction(fn() => [Command::of('INCR', 'a'), Command::of('INCR', 'b')]);
- *     // KeysSpanSlotsException: give the keys one hash tag, such as {cart:42}
+ * ```php
+ * use KaririCode\Redis\Exception\KeysSpanSlotsException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ *
+ * // A transaction with the keys "a" and "b": give them one hash tag, such as {cart:42}.
+ * $error = KeysSpanSlotsException::inATransaction([15495, 3300]);
+ * assert($error->errorCode === RedisCode::KeysSpanSlots);
+ * assert($error->slots === [15495, 3300]);
+ * ```
  *
  * References: ADR-011; ADR-027; SPEC-001 §8.3, §8.4, §9.1; redis.io "Redis
  * cluster specification", hash tags.

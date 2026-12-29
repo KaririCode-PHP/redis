@@ -22,11 +22,19 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('cart:42');
- *     } catch (SlotUnassignedException $e) {
- *         $e->diagnostics->node; // the seeds the client knows
- *     }
+ * ```php
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Exception\SlotUnassignedException;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; the node names the seeds that the client knows.
+ * $observed = new Diagnostics(node: '10.0.0.1:7000,10.0.0.2:7000', phase: Phase::Connect, execution: Execution::NotSent, command: 'GET');
+ * $error = SlotUnassignedException::afterRefresh($observed);
+ * assert($error->errorCode === RedisCode::SlotUnassigned);
+ * assert($error->diagnostics->execution === Execution::NotSent);
+ * ```
  *
  * References: ADR-011; ADR-027; SPEC-001 §7.3, §9.1; redis.io "Redis
  * cluster specification".

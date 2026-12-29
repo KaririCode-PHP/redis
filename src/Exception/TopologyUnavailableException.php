@@ -24,11 +24,19 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('cart:42');
- *     } catch (TopologyUnavailableException $e) {
- *         $e->diagnostics->node; // '10.0.0.1:7000,10.0.0.2:7000'
- *     }
+ * ```php
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\Exception\TopologyUnavailableException;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; the node names every seed that was asked.
+ * $observed = new Diagnostics(node: '10.0.0.1:7000,10.0.0.2:7000', phase: Phase::Connect, execution: Execution::NotSent);
+ * $error = TopologyUnavailableException::noNodeAnswered($observed);
+ * assert($error->errorCode === RedisCode::TopologyUnavailable);
+ * assert($error->diagnostics === $observed);
+ * ```
  *
  * References: ADR-011; ADR-027; SPEC-001 §7.3, §9.1.
  *

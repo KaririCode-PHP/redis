@@ -21,8 +21,19 @@ use KaririCode\Redis\Exception\OperationDeadlineExceededException;
  *
  * Side effects: none.
  *
- * Example: `Unanswered::is($connectionRefused)` is true;
- * `Unanswered::is($wrongCredentials)` is false.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Core\Routing\Unanswered;
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\Exception\ConnectionRefusedException;
+ * use KaririCode\Redis\Exception\OperationDeadlineExceededException;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * $node = new Diagnostics(node: '10.0.0.1:7000', phase: Phase::Connect, execution: Execution::NotSent);
+ * assert(Unanswered::is(ConnectionRefusedException::byNode($node)));
+ * assert(!Unanswered::is(OperationDeadlineExceededException::beforeItEnded($node)));
+ * ```
  *
  * References: ADR-010; SPEC-001 §7.2, §7.3.
  *

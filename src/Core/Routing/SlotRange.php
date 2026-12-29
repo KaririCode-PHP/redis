@@ -17,7 +17,15 @@ use KaririCode\Redis\ValueObject\Endpoint;
  *
  * Side effects: none.
  *
- * Example: `new SlotRange(start: 0, end: 5460, primary: Endpoint::tcp('10.0.0.1', 7000))`.
+ * Example:
+ * ```php
+ * use KaririCode\Redis\Core\Routing\SlotRange;
+ * use KaririCode\Redis\ValueObject\Endpoint;
+ *
+ * $range = new SlotRange(start: 0, end: 5460, primary: Endpoint::tcp('10.0.0.1', 7000));
+ * assert($range->holds(5460) && !$range->holds(5461));
+ * assert($range->replicas === []);
+ * ```
  *
  * References: ADR-011; SPEC-001 §7.3.
  *

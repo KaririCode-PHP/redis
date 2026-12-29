@@ -22,11 +22,19 @@ use KaririCode\Redis\ValueObject\Diagnostics;
  * Side effects: none.
  *
  * Example:
- *     try {
- *         $client->get('cart:42');
- *     } catch (RedirectLimitExceededException $e) {
- *         $e->diagnostics->redirects; // 6
- *     }
+ * ```php
+ * use KaririCode\Redis\Enum\Execution;
+ * use KaririCode\Redis\Enum\Phase;
+ * use KaririCode\Redis\Exception\RedirectLimitExceededException;
+ * use KaririCode\Redis\Exception\RedisCode;
+ * use KaririCode\Redis\ValueObject\Diagnostics;
+ *
+ * // A recorded failure; constructing its exception performs no network I/O.
+ * $observed = new Diagnostics(node: '10.0.0.2:7000', phase: Phase::Read, execution: Execution::Rejected, command: 'GET', redirects: 6);
+ * $error = RedirectLimitExceededException::afterFive($observed);
+ * assert($error->errorCode === RedisCode::RedirectLimitExceeded);
+ * assert($error->diagnostics->redirects === 6);
+ * ```
  *
  * References: ADR-011; ADR-027; SPEC-001 §7.3, §9.1; redis.io "Redis
  * cluster specification", redirection.
