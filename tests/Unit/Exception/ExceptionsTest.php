@@ -242,6 +242,12 @@ final class ExceptionsTest extends TestCase
             ConfigurationFailure::class,
             '[RD_4762] "SELECT" was not sent: it changes what the client keeps for its connection (the database, the user, the protocol); set that in ClientConfig.',
         ];
+        yield 'a command that chooses the node' => [
+            static fn(): Throwable => CommandNotAllowedException::choosesTheNode('READONLY'),
+            RedisCode::CommandNotAllowed,
+            ConfigurationFailure::class,
+            '[RD_4762] "READONLY" was not sent: it changes which commands a cluster node takes on the connection, and the client sends it itself, to read from a replica or to follow a redirect.',
+        ];
         yield 'a command that changes the replies' => [
             static fn(): Throwable => CommandNotAllowedException::changesTheReplies('MONITOR'),
             RedisCode::CommandNotAllowed,

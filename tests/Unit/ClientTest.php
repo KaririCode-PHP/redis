@@ -88,6 +88,10 @@ final class ClientTest extends TestCase
             yield $name => [Command::of($name, '1'), 'it changes what the client keeps for its connection'];
         }
 
+        foreach (['READONLY', 'READWRITE', 'ASKING'] as $name) {
+            yield $name => [Command::of($name), 'it changes which commands a cluster node takes on the connection'];
+        }
+
         foreach (['MONITOR', 'SYNC', 'PSYNC'] as $name) {
             yield $name => [Command::of($name), 'it changes how many replies the server sends'];
         }

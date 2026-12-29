@@ -106,11 +106,13 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  * Pub/Sub (it holds a connection of its own, ADR-018), the commands that
  * change what the client keeps for its connection (`SELECT`, `AUTH`,
  * `HELLO`, `RESET`, `QUIT`: set them in `ClientConfig`), those that change
- * how many replies the server sends (`MONITOR`, `SYNC`, `PSYNC`, `CLIENT
- * REPLY`), and those `transaction()` sends itself (`MULTI`, `EXEC`,
- * `DISCARD`, `WATCH`, `UNWATCH`); under a prefix, those that reach beyond
- * it (`FLUSHDB`, `FLUSHALL`, `DBSIZE`, `KEYS`, `RANDOMKEY`). A batch also
- * refuses a blocking command, which `blockingPipeline()` takes.
+ * what a cluster node takes (`READONLY`, `READWRITE`, `ASKING`: the client
+ * sends them), those that change how many replies the server sends
+ * (`MONITOR`, `SYNC`, `PSYNC`, `CLIENT REPLY`), and those `transaction()`
+ * sends itself (`MULTI`, `EXEC`, `DISCARD`, `WATCH`, `UNWATCH`); under a
+ * prefix, those that reach beyond it (`FLUSHDB`, `FLUSHALL`, `DBSIZE`,
+ * `KEYS`, `RANDOMKEY`). A batch also refuses a blocking command, which
+ * `blockingPipeline()` takes.
  *
  * Thread-safety: one per process and caller; after `fork()` the child's
  * first call opens a connection of its own (ADR-008).
@@ -158,6 +160,9 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
     /** Commands that change what the client keeps for its connection, which the handshake sets. */
     private const array CONNECTION_STATE = ['SELECT', 'AUTH', 'HELLO', 'RESET', 'QUIT'];
+
+    /** Commands that change which commands a cluster node takes, which the client sends with a replica's handshake or a redirect. */
+    private const array NODE_CHOICE = ['READONLY', 'READWRITE', 'ASKING'];
 
     /** Commands after which the server no longer sends one reply per command. */
     private const array REPLY_COUNT = ['MONITOR', 'SYNC', 'PSYNC'];
@@ -784,6 +789,10 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
 
         if (in_array(needle: $command->name, haystack: self::CONNECTION_STATE, strict: true)) {
             throw CommandNotAllowedException::changesTheConnection($command->name);
+        }
+
+        if (in_array(needle: $command->name, haystack: self::NODE_CHOICE, strict: true)) {
+            throw CommandNotAllowedException::choosesTheNode($command->name);
         }
 
         if (in_array(needle: $command->name, haystack: self::REPLY_COUNT, strict: true) || $command->name === 'CLIENT' && strtoupper($command->words()[1] ?? '') === 'REPLY') {
