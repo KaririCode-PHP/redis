@@ -40,7 +40,9 @@ final readonly class KeyBounds
     }
 
     /**
-     * The indexes of the span, in order.
+     * The indexes of the span, in order: `last` is one only when a whole
+     * number of steps reaches it. In `MSET key value` the span holds two
+     * arguments, its step is 2, and the one key is `first`.
      *
      * @return list<int>
      */
@@ -50,6 +52,9 @@ final readonly class KeyBounds
             return [];
         }
 
-        return range(start: $this->first, end: $this->last, step: max(1, $this->step));
+        $step = max(1, $this->step);
+        $steps = intdiv($this->last - $this->first, $step);
+
+        return range(start: $this->first, end: $this->first + $steps * $step, step: $step);
     }
 }
