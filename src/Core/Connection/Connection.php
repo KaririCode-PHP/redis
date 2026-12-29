@@ -292,6 +292,26 @@ final class Connection
     }
 
     /**
+     * Opens the connection now, when it is not open and idle, as its next
+     * exchange would: for a router that must know whether a node answers,
+     * and in its role, before it chooses the node (SPEC-001 §7.2).
+     *
+     * @param Attempt $attempt the attempt this opening serves, which the diagnostics of a failure record
+     *
+     * @throws RedisException as open()
+     */
+    public function ready(Deadline $operation, Attempt $attempt = new Attempt()): void
+    {
+        if ($this->tidy() === ConnectionState::Ready) {
+            return;
+        }
+
+        $this->guard?->watch($this);
+        $this->open($operation, $attempt);
+        $this->guard?->release();
+    }
+
+    /**
      * Writes the commands as one batch and reads a reply for each, opening
      * the connection first when it is closed.
      *

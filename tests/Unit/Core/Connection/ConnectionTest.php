@@ -1018,6 +1018,52 @@ final class ConnectionTest extends TestCase
         self::assertNull($freed->get(), 'a socket of its own closes with the connection');
     }
 
+    /** A router opens a node to know whether it answers, before it chooses it: once, and again after the server closed it. */
+    #[Test]
+    public function getsReadyWithoutACommandAndOnlyWhenItIsNot(): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE, self::HANDSHAKE, "+PONG\r\n"]);
+        $connection = new Connection(new ClientConfig(Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => $transport);
+
+        $connection->ready(Deadline::in(5_000));
+        $connection->ready(Deadline::in(5_000));
+        self::assertSame([ConnectionState::Ready, 1], [$connection->state(), substr_count($transport->written, 'HELLO')]);
+
+        $transport->closeByPeer();
+        $connection->ready(Deadline::in(5_000), new Attempt(number: 2));
+        self::assertSame([ConnectionState::Ready, 2], [$connection->state(), substr_count($transport->written, 'HELLO')]);
+        self::assertSame('PONG', $connection->exchange([Command::of('PING')], Deadline::in(5_000))[0]->value);
+        self::assertSame(2, substr_count($transport->written, 'HELLO'), 'the exchange takes the socket that is ready');
+    }
+
+    /** The replies of a handshake that a fatal error broke off would be read by the next request, as an exchange's would. */
+    #[Test]
+    public function holdsAPersistentConnectionForTheShutdownWhileItGetsReady(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $busy = new Connection($config, static fn(): RecordedTransport => new RecordedTransport(incoming: ["+RESET\r\n>2\r\n+message\r\n+news\r\n"]), pushes: static function (Frame $frame): void {
+            throw new \RuntimeException('the listener failed');
+        });
+        try {
+            $busy->ready(Deadline::in(5_000));
+        } catch (\RuntimeException) {
+        }
+        $held = \WeakReference::create($busy);
+        unset($busy);
+        gc_collect_cycles();
+
+        self::assertSame(ConnectionState::Handshaking, $held->get()?->state(), 'held for the shutdown function, which closes its socket');
+        $held->get()->closeUnlessIdle();
+
+        $idle = new Connection($config, static fn(): RecordedTransport => new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE]));
+        $idle->ready(Deadline::in(5_000));
+        $released = \WeakReference::create($idle);
+        unset($idle);
+        gc_collect_cycles();
+
+        self::assertNull($released->get(), 'an idle connection is not kept alive');
+    }
+
     #[Test]
     public function closesOnlyASocketThatIsNotIdleAndOnlyInItsOwnProcess(): void
     {

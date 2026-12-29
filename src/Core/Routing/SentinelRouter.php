@@ -142,7 +142,7 @@ final class SentinelRouter implements Router
         while (true) {
             $connection = $this->connectionTo($this->address($operation, $attempt));
             try {
-                $connection->open($operation, $attempt);
+                $connection->ready($operation, $attempt);
 
                 return $connection;
             } catch (RoleMismatchException $mismatch) {
