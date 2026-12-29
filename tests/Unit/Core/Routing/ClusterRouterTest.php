@@ -142,6 +142,7 @@ final class ClusterRouterTest extends TestCase
         $router->primary(Deadline::in(1_000), new Attempt(), slot: 0);
     }
 
+    /** Scenario S16: a slot the map gives no node is looked up once more, then the call fails with nothing sent. */
     #[Test]
     public function readsTheMapAgainOnceForASlotNoNodeServesThenFailsWithRd4701(): void
     {
