@@ -88,9 +88,11 @@ final class ArfaConformanceTest extends TestCase
      * when, its connection to each and whether they may have changed, the
      * node that answers the reads of each shard or service, the nodes that
      * failed a moment ago and whether a transaction that watches keys is
-     * open.
+     * open. The client's configuration is set once more, on the copy that
+     * `withReadPreference()` returns, before the copy has a caller.
      */
     private const array MUTABLE_STATE = [
+        'KaririCode\Redis\Client::$config',
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
         'KaririCode\Redis\Core\Connection\Connection::$attempt',
         'KaririCode\Redis\Core\Connection\Connection::$lifecycle',

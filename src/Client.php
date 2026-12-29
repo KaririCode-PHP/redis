@@ -47,6 +47,7 @@ use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
+use KaririCode\Redis\Exception\ConflictingOptionsException;
 use KaririCode\Redis\Exception\ExchangeFailure;
 use KaririCode\Redis\Exception\KeysUnknownException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
@@ -94,10 +95,11 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  *
  * In a cluster and under Sentinel, the configuration's `ReadPreference`
  * lets replicas answer the commands that only read (ADR-013); a replica's
- * value can be older than the last write. Every other command goes to the
- * primary, and with it a batch it belongs to, so a batch reads its own
- * writes; and so do the reads of a `transaction()` that watches keys, while
- * it is built.
+ * value can be older than the last write. `withReadPreference()` returns a
+ * view of the client that reads by another preference, for some calls.
+ * Every other command goes to the primary, and with it a batch it belongs
+ * to, so a batch reads its own writes; and so do the reads of a
+ * `transaction()` that watches keys, while it is built.
  *
  * With a key prefix (ADR-015), every key a command names takes it and
  * every key a reply names loses it; `SCAN` lists only the prefix's keys,
@@ -153,7 +155,7 @@ use KaririCode\Redis\ValueObject\TransactionResult;
  *
  * @api
  */
-final readonly class Client implements StringCommands, KeyCommands, HashCommands, ListCommands, SetCommands, SortedSetCommands, ServerCommands
+final class Client implements StringCommands, KeyCommands, HashCommands, ListCommands, SetCommands, SortedSetCommands, ServerCommands
 {
     use StringMethods;
     use KeyMethods;
@@ -188,23 +190,23 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         RedisCode::TryAgain,
     ];
 
-    private Router $router;
+    private readonly Router $router;
 
-    private BlockTime $blockTimes;
+    private readonly BlockTime $blockTimes;
 
-    private CommandCatalog $catalog;
+    private readonly CommandCatalog $catalog;
 
-    private ReplicaReads $replicaReads;
+    private readonly ReplicaReads $replicaReads;
 
     /** Open while a transaction that watches keys is built, when no replica is read. */
-    private WatchScope $watches;
+    private readonly WatchScope $watches;
 
-    private ?KeyPrefix $prefix;
+    private readonly ?KeyPrefix $prefix;
 
-    private ReplyShape $shape;
+    private readonly ReplyShape $shape;
 
     /** The sender of a cluster's commands; null outside a cluster. */
-    private ?ClusterDispatcher $cluster;
+    private readonly ?ClusterDispatcher $cluster;
 
     /**
      * @param (Closure(): Transport)|null $transports makes the transport of each connection; a StreamTransport by default
@@ -238,6 +240,24 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     public static function fromDsn(#[\SensitiveParameter] string $dsn): self
     {
         return new self(ClientConfig::fromDsn($dsn));
+    }
+
+    /**
+     * This client with another read preference, for the calls that need one:
+     * `$client->withReadPreference(ReadPreference::PreferReplica)->get($key)`.
+     * The two share the connections and what the client knows of the
+     * topology, so the view costs no connection of its own and `close()` on
+     * either closes both; this client keeps its preference.
+     *
+     * @throws ConflictingOptionsException when the preference needs a zone, or replicas, that the configuration lacks
+     */
+    public function withReadPreference(ReadPreference $preference): self
+    {
+        $config = $this->config->withReadPreference($preference);
+        $view = clone $this;
+        $view->config = $config;
+
+        return $view;
     }
 
     /**

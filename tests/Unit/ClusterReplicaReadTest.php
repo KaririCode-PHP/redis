@@ -187,25 +187,28 @@ final class ClusterReplicaReadTest extends TestCase
     /**
      * A watched value read from a replica could be old while `EXEC` still
      * succeeds, so the reads between `WATCH` and `EXEC` go to the primary,
-     * those of a build that runs as its commands are taken too.
+     * those of a build that runs as its commands are taken, and of a view
+     * with a preference of its own, too.
      */
     #[Group('fail-closed')]
     #[Test]
-    #[TestWith([false])]
-    #[TestWith([true])]
-    public function readsFromThePrimaryBetweenWatchAndExec(bool $isLazy): void
+    #[TestWith(['a list'])]
+    #[TestWith(['a generator'])]
+    #[TestWith(['a view'])]
+    public function readsFromThePrimaryBetweenWatchAndExec(string $build): void
     {
         $servers = SimulatedServers::cluster();
         $client = self::client($servers, ReadPreference::Replica);
         $client->set('cart:1', '5');
-        $eager = static fn(): array => [Command::of('SET', 'cart:1', (string) ((int) $client->get('cart:1') - 1)), Command::of('GET', 'cart:1')];
-        $lazy = static function () use ($client): Generator {
+        $reader = $build === 'a view' ? $client->withReadPreference(ReadPreference::PreferReplica) : $client;
+        $list = static fn(): array => [Command::of('SET', 'cart:1', (string) ((int) $reader->get('cart:1') - 1)), Command::of('GET', 'cart:1')];
+        $generator = static function () use ($client): Generator {
             $left = $client->pipeline(Command::of('GET', 'cart:1'))->values()[0];
             yield Command::of('SET', 'cart:1', is_string($left) ? (string) ((int) $left - 1) : '');
             yield Command::of('GET', 'cart:1');
         };
 
-        $result = $client->transaction($isLazy ? $lazy : $eager, watch: ['cart:1']);
+        $result = $client->transaction($build === 'a generator' ? $generator : $list, watch: ['cart:1']);
 
         self::assertSame(['OK', '4'], $result->replies()->values());
         self::assertSame(0, $servers->sentToReplicas());
@@ -231,6 +234,26 @@ final class ClusterReplicaReadTest extends TestCase
         $client->transaction(static fn(): array => [Command::of('SET', 'cart:1', $client->get('cart:1') ?? 'none')]);
         self::assertSame(['GET cart:1', 'GET cart:1'], $servers->sentTo(self::REPLICA));
         self::assertSame('none', $servers->shardOf('cart:1')->values['cart:1']);
+    }
+
+    /** A view reads by a preference of its own, over the client's connections; the client keeps the one it has. */
+    #[Test]
+    public function readsByThePreferenceOfAView(): void
+    {
+        $servers = SimulatedServers::cluster();
+        $client = self::client($servers, ReadPreference::Primary);
+        $reports = $client->withReadPreference(ReadPreference::Replica);
+
+        $reports->set('cart:1', 'ana');
+        self::assertSame(['ana', 'ana', 'ana'], [$reports->get('cart:1'), $client->get('cart:1'), $reports->withReadPreference(ReadPreference::Primary)->get('cart:1')]);
+
+        self::assertSame(['GET cart:1'], $servers->sentTo(self::REPLICA));
+        self::assertSame(['SET cart:1 ana', 'GET cart:1', 'GET cart:1'], $servers->sentTo(self::PRIMARY));
+        self::assertSame([self::PRIMARY, self::REPLICA], $servers->opened);
+
+        $reports->close();
+        $client->get('cart:1');
+        self::assertSame([self::PRIMARY, self::REPLICA, self::PRIMARY], $servers->opened, 'closing one closes both');
     }
 
     /** A script that only reads runs on the replica, its source sent there when that node lacks it (SPEC-001 §8.6). */

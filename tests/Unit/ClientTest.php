@@ -18,9 +18,11 @@ use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\Enum\IoFault;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
+use KaririCode\Redis\Exception\ConflictingOptionsException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
 use KaririCode\Redis\Exception\KeysSpanSlotsException;
@@ -41,6 +43,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -198,6 +201,20 @@ final class ClientTest extends TestCase
 
         self::assertFalse($transport->recorded->isOpen());
         self::assertSame('PONG', $client->execute(Command::of('PING')), 'the next call opens a new connection');
+    }
+
+    /** A preference the topology cannot serve is refused when the view is made, not at its first read. */
+    #[Group('fail-closed')]
+    #[Test]
+    #[TestWith([ReadPreference::Replica])]
+    #[TestWith([ReadPreference::PreferSameZone])]
+    public function refusesAViewWithAPreferenceItsConfigurationCannotServe(ReadPreference $preference): void
+    {
+        $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => new RecordedTransport());
+
+        $this->expectException(ConflictingOptionsException::class);
+
+        $client->withReadPreference($preference);
     }
 
     #[Test]
