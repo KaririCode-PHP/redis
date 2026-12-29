@@ -69,10 +69,10 @@ final readonly class SlotMapReader
                 $ranges[] = $this->range(command: 'CLUSTER SHARDS', start: $slots[$index], end: $slots[$index + 1], nodes: $nodes);
             }
 
-            $known = [...$known, ...$nodes];
+            $known[] = $nodes;
         }
 
-        return SlotMap::of(array_values(array_filter($ranges)), self::zones($known));
+        return SlotMap::of(array_values(array_filter($ranges)), self::zones(array_merge(...$known)));
     }
 
     /**
@@ -89,10 +89,10 @@ final readonly class SlotMapReader
             $nodes = array_slice(array: $entry, offset: 2);
             $nodes = array_map(fn(mixed $node, int $position): ClusterNode => $this->slotNode($node, isPrimary: $position === 0), $nodes, array_keys($nodes));
             $ranges[] = $this->range(command: 'CLUSTER SLOTS', start: $entry[0] ?? null, end: $entry[1] ?? null, nodes: $nodes) ?? $this->unreadable('CLUSTER SLOTS');
-            $known = [...$known, ...$nodes];
+            $known[] = $nodes;
         }
 
-        return SlotMap::of($ranges, self::zones($known));
+        return SlotMap::of($ranges, self::zones(array_merge(...$known)));
     }
 
     /**
