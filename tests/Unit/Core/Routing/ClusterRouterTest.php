@@ -286,6 +286,40 @@ final class ClusterRouterTest extends TestCase
         self::assertSame(2, substr_count($seed->written, 'SHARDS'), 'it tried');
     }
 
+    /**
+     * A node that hangs costs a read budget each time it is asked, so one
+     * that failed, or that gave no map, is asked for the map last for ten
+     * seconds.
+     */
+    #[Test]
+    public function asksTheNodesThatFailedForTheMapLast(): void
+    {
+        $shards = self::shards([0, 8191, '10.0.0.1'], [8192, 16383, '10.0.0.2']);
+        $silence = new IoFailure(fault: IoFault::TimedOut);
+        $first = self::node($shards, $silence, self::HELLO, $shards);
+        $second = self::node($shards, $shards, $shards);
+        $router = $this->router(new ScriptedNetwork(['10.0.0.1:7000' => [$first], '10.0.0.2:7000' => [$second]]));
+        $questions = static fn(): array => [substr_count($first->written, 'SHARDS'), substr_count($second->written, 'SHARDS')];
+        $refresh = function (ExchangeFailure $failure) use ($router): void {
+            $router->failed($failure);
+            $this->now += self::INTERVAL;
+            $router->primary(Deadline::in(10_000), new Attempt(), slot: 9000);
+        };
+        $down = static fn(string $node): ExchangeFailure => ClusterDownException::byServer(new Diagnostics(node: $node, phase: Phase::Read, execution: Execution::Rejected));
+        $router->primary(Deadline::in(1_000), new Attempt(), slot: 5);
+        self::assertSame([1, 0], $questions());
+
+        $refresh($down('10.0.0.1:7000'));
+        self::assertSame([1, 1], $questions(), 'the second node, since the first one failed');
+
+        $this->now += 100 * self::INTERVAL;
+        $refresh($down('10.0.0.9:7000'));
+        self::assertSame([2, 2], $questions(), 'the first one again after ten seconds, and the second when it gives no map');
+
+        $refresh($down('10.0.0.9:7000'));
+        self::assertSame([2, 3], $questions(), 'the first one gave no map a moment ago');
+    }
+
     #[Test]
     public function aConfigurationWithoutSeedsHasNoCluster(): void
     {

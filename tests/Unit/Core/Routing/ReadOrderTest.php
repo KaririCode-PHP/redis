@@ -140,6 +140,7 @@ final class ReadOrderTest extends TestCase
         self::assertSame([$before[2], $before[3], self::PRIMARY, $before[0], $before[1]], $labels(ReadPreference::PreferReplica));
         ++$now;
         self::assertSame([$before[0], $before[2], $before[3], self::PRIMARY, $before[1]], $labels(ReadPreference::PreferReplica), 'back in its place');
+        self::assertSame([false, true], [$order->isAvoided($before[0]), $order->isAvoided($before[1])]);
     }
 
     #[Test]

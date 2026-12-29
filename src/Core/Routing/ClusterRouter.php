@@ -279,7 +279,8 @@ final class ClusterRouter implements Router
     /**
      * Reads the map again before the next attempt after a signal of §7.4: a
      * reply above, or a failed connection. The node that failed is asked
-     * for reads after the others for a while; RD_4705 names none.
+     * after the others for a while, for reads and for the map; RD_4705
+     * names none.
      */
     #[\Override]
     public function failed(ExchangeFailure $failure): void
@@ -426,6 +427,7 @@ final class ClusterRouter implements Router
                 $map = $this->read(node: $source, operation: $operation, attempt: $attempt);
             } catch (ExchangeFailure $failure) {
                 $silence = Unanswered::is($failure) ? $failure : throw $failure;
+                $this->order->avoid($source->label());
 
                 continue;
             }
@@ -472,7 +474,8 @@ final class ClusterRouter implements Router
 
     /**
      * The nodes to read the map from, each once: those of the map, then the
-     * seeds, shuffled.
+     * seeds, shuffled; a node that failed a moment ago after the others,
+     * since it may hang, or hold an old map when the others left it.
      *
      * @return list<Endpoint>
      */
@@ -489,7 +492,9 @@ final class ClusterRouter implements Router
             $sources[$node->label()] = $node;
         }
 
-        return array_values($sources);
+        usort($sources, fn(Endpoint $one, Endpoint $other): int => $this->order->isAvoided($one->label()) <=> $this->order->isAvoided($other->label()));
+
+        return $sources;
     }
 
     /** A whole number from 0 to $most, at random. */

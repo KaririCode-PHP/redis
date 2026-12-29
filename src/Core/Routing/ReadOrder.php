@@ -178,6 +178,12 @@ final class ReadOrder
         $this->avoided[$node] = $now + self::AVOIDED_NS;
     }
 
+    /** Whether a node failed less than ten seconds ago. */
+    public function isAvoided(string $node): bool
+    {
+        return ($this->avoided[$node] ?? 0) > $this->now();
+    }
+
     /**
      * The same nodes, those avoided after the others.
      *
@@ -191,8 +197,7 @@ final class ReadOrder
             return $nodes;
         }
 
-        $now = $this->now();
-        $failed = array_filter($nodes, fn(array $node): bool => ($this->avoided[$node[0]->label()] ?? 0) > $now);
+        $failed = array_filter($nodes, fn(array $node): bool => $this->isAvoided($node[0]->label()));
 
         return [...array_diff_key($nodes, $failed), ...$failed];
     }
