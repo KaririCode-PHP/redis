@@ -47,6 +47,29 @@ final class SlotMapReaderTest extends TestCase
         }
     }
 
+    /**
+     * After the second failover of a shard, both servers name two masters
+     * in it until the dead one returns, in either order. Its slots are the
+     * healthy one's; the first healthy one's while both answer.
+     */
+    #[Test]
+    public function givesTheSlotsOfAShardWithTwoPrimariesToTheHealthyOne(): void
+    {
+        $promoted = self::node(role: 'master', port: 7002, endpoint: '10.0.0.2', health: 'online');
+        $dead = self::node(role: 'master', port: 7005, endpoint: '10.0.0.5', health: 'fail');
+        $returned = self::node(role: 'master', port: 7005, endpoint: '10.0.0.5', health: 'online');
+        $reader = new SlotMapReader(Endpoint::tcp('10.0.0.1', 7001), tls: false);
+
+        foreach ([[$promoted, $dead], [$dead, $promoted], [$promoted, $returned]] as $nodes) {
+            $map = $reader->shards([self::shard([5461, 10922], $nodes)]);
+
+            self::assertSame('10.0.0.2:7002', $map->rangeOf(5461)?->primary->label());
+            self::assertSame([], self::replicasAt($map, 5461), 'the other one is no replica yet');
+        }
+
+        self::assertSame('10.0.0.5:7005', $reader->shards([self::shard([5461, 10922], [$dead])])->rangeOf(5461)?->primary->label(), 'alone, the dead one still owns them');
+    }
+
     #[Test]
     public function takesTheIpWithoutAnEndpointAndTheTlsPortUnderTls(): void
     {

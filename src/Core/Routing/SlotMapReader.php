@@ -17,9 +17,10 @@ use KaririCode\Redis\ValueObject\Reply\Map;
  * SLOTS` (before), in RESP3 or RESP2 (SPEC-001 §7.3). A node's address is
  * its preferred endpoint, or its IP; an empty or unknown one (`?`, null)
  * is the host of the node that answered. Under TLS a node's `tls-port`
- * comes first. A replica that is not `online` is left out; a primary is
+ * comes first. A replica that is not `online` is left out. A primary is
  * kept whatever its health, since it owns its slots until a replica takes
- * them.
+ * them; when a shard names two, after a failover, the first `online` one
+ * is its primary.
  *
  * Preconditions: $answered is the node that sent the reply.
  *
@@ -85,21 +86,7 @@ final readonly class SlotMapReader
      */
     private function shardRanges(Map $shard): array
     {
-        $primary = null;
-        $replicas = [];
-        foreach (array_map(fn(mixed $node): Map => $this->fields(command: 'CLUSTER SHARDS', value: $node), $this->list(command: 'CLUSTER SHARDS', value: $shard->get('nodes'))) as $node) {
-            $endpoint = $this->endpoint(
-                command: 'CLUSTER SHARDS',
-                host: $node->get('endpoint') ?? $node->get('ip'),
-                port: $this->tls && is_int($node->get('tls-port')) ? $node->get('tls-port') : $node->get('port'),
-            );
-            if ($node->get('role') === 'master') {
-                $primary = $endpoint;
-            } elseif ($node->get('health') === 'online') {
-                $replicas[] = $endpoint;
-            }
-        }
-
+        [$primary, $replicas] = $this->shardNodes($shard);
         $slots = $this->list(command: 'CLUSTER SHARDS', value: $shard->get('slots'));
         $ranges = [];
         for ($index = 0; $primary !== null && $index + 1 < count($slots); $index += 2) {
@@ -108,6 +95,37 @@ final readonly class SlotMapReader
         }
 
         return $ranges;
+    }
+
+    /**
+     * The primary of a shard, the first `online` one when it names two, and
+     * its `online` replicas.
+     *
+     * @return array{Endpoint|null, list<Endpoint>}
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function shardNodes(Map $shard): array
+    {
+        $online = [];
+        $others = [];
+        $replicas = [];
+        foreach (array_map(fn(mixed $node): Map => $this->fields(command: 'CLUSTER SHARDS', value: $node), $this->list(command: 'CLUSTER SHARDS', value: $shard->get('nodes'))) as $node) {
+            $endpoint = $this->endpoint(
+                command: 'CLUSTER SHARDS',
+                host: $node->get('endpoint') ?? $node->get('ip'),
+                port: $this->tls && is_int($node->get('tls-port')) ? $node->get('tls-port') : $node->get('port'),
+            );
+            $isOnline = $node->get('health') === 'online';
+            match (true) {
+                $node->get('role') === 'master' && $isOnline => $online[] = $endpoint,
+                $node->get('role') === 'master' => $others[] = $endpoint,
+                $isOnline => $replicas[] = $endpoint,
+                default => null,
+            };
+        }
+
+        return [$online[0] ?? $others[0] ?? null, $replicas];
     }
 
     /**
