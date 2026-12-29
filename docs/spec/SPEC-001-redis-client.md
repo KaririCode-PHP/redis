@@ -526,10 +526,10 @@ how the last Sentinel failed; RD_4731 when every Sentinel that answered
 said `null`; RD_4732 when `ROLE` never matched before the deadline. A
 primary at a new address gets a connection of its own; the one to the old
 address is closed already, since the router asks again only once it is
-gone. Replicas (`SENTINEL replicas <service>`, each verified with `ROLE`)
-and read preference (ADR-013) arrive with M4; until then every command goes
-to the primary. In workers, an optional listener subscribing to
-`+switch-master` arrives with the subscriber (M5).
+gone. A read that the preference sends to a replica (ADR-013) takes one of
+`SENTINEL replicas <service>`, each verified with `ROLE`: one that is still
+making its first copy is passed over. In workers, an optional listener
+subscribing to `+switch-master` arrives with the subscriber (M5).
 
 ### 7.3 Cluster
 
@@ -641,7 +641,7 @@ read budget and, with no deadline given, to the batch's default deadline; a
 block time of 0 needs `Deadline::none()`. A batch runs again by the rules of
 §8.5 when the server ran none of it, or when every command only reads. An
 empty batch sends nothing. In M2, one server: the whole batch is one write
-and one read in order. In a cluster (M4), each command goes where §8.4
+and one read in order. In a cluster, each command goes where §8.4
 sends it; one split by slot or sent to several nodes keeps one position,
 its replies merged as §8.4 says. A partial cluster operation whose aggregate
 outcome cannot be proved rejected or not sent raises RD_4707 rather than
@@ -870,7 +870,7 @@ attempt with nothing sent, no limit and no words.
 
 | Option | Default | Notes |
 | --- | --- | --- |
-| `endpoint` | required | an `Endpoint` (one node), or a `SentinelService` (§7.2): the service, its Sentinels and their credentials; cluster seeds (M4) and multiple endpoints (M7) join this union |
+| `endpoint` | required | an `Endpoint` (one node); a `SentinelService` (§7.2): the service, its Sentinels and their credentials; or `ClusterSeeds` (§7.3), the nodes a cluster is found through; multiple endpoints (M7) join this union |
 | `database` | 0 | not 0 in cluster unless the server supports it |
 | `credentials` | none | `StaticCredentials` or a `CredentialsProvider` |
 | `protocol` | `auto` | `auto` (RESP3, fall back), `resp3` (required), `resp2` |
@@ -1148,7 +1148,7 @@ per the header table.
 | M1 | protocol, catalog generator and key extraction, hash slots, error table | done (#2) |
 | M2 | connections, handshake, deadlines, standalone client, typed core commands, pipelines, transactions, scripts | done (#4) |
 | M3 | Sentinel: the primary of a service (§7.2), the idle-socket look (§6.6); replicas and read preference move to M4 | done (#6) |
-| M4 | cluster: map, redirects, policies, cross-node pipelines; replicas and read preference (ADR-013) for Sentinel and cluster | in progress (#7) |
+| M4 | cluster: map, redirects, policies, cross-node pipelines; replicas and read preference (ADR-013) for Sentinel and cluster | done (#7) |
 | M5 | Subscriber, client-side cache | planned |
 | M6 | locks and conditional writes, streams, session handler | planned |
 | M7 | credentials providers, profiles, events, multi-endpoint failover | planned |
@@ -1170,9 +1170,8 @@ Limits of parts that are not written yet (§18):
 
 Limits of the current revision, which the README's *Limits* section mirrors:
 
-- one server, or the primary of a Sentinel service: a redirect of a Redis
-  Cluster raises `ClusterRedirectUnexpectedException` until M4. Typed methods
-  cover the string, key, hash, list, set and sorted-set families and the server
+- a client of one server that gets a redirect of a Redis Cluster fails with
+  `ClusterRedirectUnexpectedException`. Typed methods cover the string, key, hash, list, set and sorted-set families and the server
   basics; `execute()` takes any other command it admits;
 - `execute()` refuses the commands that subscribe to Pub/Sub channels, `MONITOR`,
   and the ones that change the connection, such as `SELECT` and `AUTH`, which
@@ -1219,8 +1218,9 @@ Limits of the current revision, which the README's *Limits* section mirrors:
 - under a key prefix, a command the catalog does not know (a module's, or a
   newer server's) needs its keys marked with `Key` until the run-time
   completion of ADR-006 (`COMMAND INFO`) arrives;
-- under Sentinel and in a cluster, every command goes to a primary:
-  replicas and read preference arrive later in M4;
+- a replica of Redis answers nil for a key whose slot is moving to another
+  primary, and no client can tell that from a missing key; one of Valkey
+  answers `ASK`;
 - in a cluster: database 0 only, until Valkey's databases in cluster mode
   (9.0+) are supported; `CLUSTERSCAN` and `HOTKEYS` are refused; a scan
   keeps `SCAN`'s guarantees on each primary, so a key that moves to another

@@ -17,8 +17,8 @@ pass jobs through a list, update several keys in one transaction, or run a Lua
 script.
 
 It is written in PHP: it needs no Redis extension and no framework, and it talks to a
-Redis or Valkey server that you run, directly or through Sentinel. There is no
-release yet; [Status](#status) says what works.
+Redis or Valkey server that you run: one server, a Sentinel service or a Redis
+Cluster. There is no release yet; [Status](#status) says what works.
 
 ## Contents
 
@@ -46,10 +46,10 @@ release yet; [Status](#status) says what works.
 
 ## Status
 
-Not released: use the development branch to evaluate it. Against one server, or the
-primary of a Sentinel service, the commands, pipelines, transactions and scripts of
-this page work. Redis Cluster, reading from replicas, Pub/Sub, a client-side cache,
-locks, a streams consumer, a session handler and telemetry events are planned, in the
+Not released: use the development branch to evaluate it. The commands, pipelines,
+transactions and scripts of this page work against one server, a Sentinel service and
+a Redis Cluster, and reads can go to replicas. Pub/Sub, a client-side cache, locks, a
+streams consumer, a session handler and telemetry events are planned, in the
 [milestones of SPEC-001](docs/spec/SPEC-001-redis-client.md#18-milestones). No type is
 marked experimental, and [Compatibility](#compatibility) says what may change before
 1.0.0.
@@ -74,6 +74,8 @@ retries, deadlines and key prefixes.
 | change stock only if nobody else did | `transaction()` with `watch` | [Typed commands](#typed-commands-and-raw-execution) |
 | share one database between applications or tenants | a key prefix | [Key prefix](#key-prefix) |
 | go on after a primary fails | a Sentinel service | [High availability with Sentinel](#high-availability-with-sentinel) |
+| spread the keys over several servers | a Redis Cluster | [Redis Cluster](#redis-cluster) |
+| take reads off the primary, or keep them in one zone | `ReadPreference` | [Read from replicas](#read-from-replicas) |
 | test code that uses the client, with no server | `RecordedTransport` | [Test without a server](#test-without-a-server) |
 
 **Boundaries.** The client sends and returns strings and numbers: your application
@@ -106,8 +108,8 @@ and a dead-letter queue, use
 
 **Connection**
 
-- **Where to connect.** TCP, a Unix socket or TLS, to one server or to the primary of
-  a Sentinel service, from a connection string or from objects. With TLS, the
+- **Where to connect.** TCP, a Unix socket or TLS, to one server, a Sentinel service
+  or a Redis Cluster, from a connection string or from objects. With TLS, the
   certificate and the host name are always checked.
   [Connections, deadlines and TLS](#connections-deadlines-and-tls)
 - **Protocol.** RESP3 when the server has it and RESP2 when not, or the version you
@@ -126,11 +128,19 @@ and a dead-letter queue, use
 - **Retries.** Three attempts by default, only for a command that did not run or that
   only reads. You can mark a write as safe to repeat, or supply another policy.
   [Retries](#retries)
-- **Failover.** Under Sentinel, a call after a failover looks for the new primary.
-  [High availability with Sentinel](#high-availability-with-sentinel)
+- **Failover.** After a failover, a call looks for the new primary, under Sentinel and
+  in a cluster. [High availability with Sentinel](#high-availability-with-sentinel)
 - **Exceptions.** One class and one code for each cause, with the server, the command
   name, the attempt and whether the command may have run. Arguments are left out.
   [Errors](#errors)
+
+**Many servers**
+
+- **Redis Cluster.** Each command goes to the server that holds its key. A pipeline, or
+  an `MGET`, `MSET` or `DEL` over many keys, is split, and its replies come back in
+  your order. [Redis Cluster](#redis-cluster)
+- **Reads from replicas.** Choose them for the client or for one call, and prefer the
+  servers of your zone. [Read from replicas](#read-from-replicas)
 
 **Parts to use alone**
 
@@ -392,6 +402,49 @@ $client = new Client(new ClientConfig(
 $client->set('cart:42', 'ana'); // on the primary the Sentinels name, again after a failover
 ```
 
+### Redis Cluster
+
+Give one or more nodes of the cluster. The client asks one of them which server holds
+which keys, sends each command there and follows a slot that moves (SPEC-001 §7.3):
+
+```php
+// illustrative: it needs a cluster
+use KaririCode\Redis\Client;
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
+use KaririCode\Redis\ValueObject\Endpoint;
+
+$client = Client::fromDsn('redis+cluster://10.0.0.1:7000,10.0.0.2:7000');
+$client = new Client(new ClientConfig(new ClusterSeeds([Endpoint::tcp('10.0.0.1', 7000), Endpoint::tcp('10.0.0.2', 7000)])));
+
+$client->mget('cart:42', 'cart:43'); // two servers, one array in the order of the keys
+```
+
+A transaction, a script and any other command that takes several keys at once need
+them in one slot: give them the same hash tag, as in `{cart:42}:items` and
+`{cart:42}:total`. Keys in different slots are refused before anything is sent.
+
+A split `MSET` or `DEL` is not atomic. When one server failed after another may have
+run its part, the call ends with `PartialClusterExchangeException`: the client does not
+hide that a part of the write may have happened.
+
+### Read from replicas
+
+By default every command goes to a primary. A read preference sends the commands that
+only read to a replica, in a cluster and under Sentinel
+([ADR-013](docs/adr/ADR-013-read-preference-and-replicas.md)):
+
+```php
+use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Enum\ReadPreference;
+
+$config = ClientConfig::fromDsn('redis+cluster://10.0.0.1:7000?read_preference=prefer_same_zone&zone=sa-east-1a');
+assert($config->readPreference === ReadPreference::PreferSameZone);
+```
+
+A replica gets a write after its primary has answered, so a read from one can miss the
+latest writes, your own included. Ask the primary for those reads.
+
 ### Test without a server
 
 `RecordedTransport` replays bytes in place of a network, through the real client:
@@ -474,9 +527,7 @@ that part is not empty.
 
 ## Limits
 
-- The client runs one server or the primary of a Sentinel service. A Redis
-  Cluster is not supported yet (SPEC-001 §18): a redirect raises
-  `ClusterRedirectUnexpectedException`. Typed methods cover the
+- Typed methods cover the
   string, key, hash, list, set and sorted-set families and the server
   basics; `execute()` takes any other command, streams, the set operations
   and lexical ranges of sorted sets included.
@@ -491,8 +542,14 @@ that part is not empty.
 - A key prefix keeps names apart and does not control access: a script can
   still reach any key that it builds itself. Use the server's ACL rules to
   separate applications that do not trust each other.
-- Under Sentinel, every command goes to the primary: replicas and read
-  preference arrive with the cluster (M4). A client finds a new primary when
+- In a cluster there is only database 0, and `CLUSTERSCAN` and `HOTKEYS` are
+  refused. A key that moves to another server during a `SCAN` may come twice
+  or not at all. A client of one server that gets a redirect fails with
+  `ClusterRedirectUnexpectedException`: configure the cluster.
+- On Redis, a replica can answer "no such key" for a key whose slot is moving
+  to another server; Valkey answers with a redirect. The client cannot tell
+  that reply from a missing key.
+- Under Sentinel, a client finds a new primary when
   its connection fails or closes, or on `READONLY`, `LOADING` or
   `MASTERDOWN`; the `+switch-master` listener that tells a worker sooner
   arrives with the subscriber (M5). Until the Sentinels demote an old

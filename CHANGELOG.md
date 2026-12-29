@@ -96,6 +96,15 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Added
 
+- **Redis Cluster** (milestone M4). A client takes `ClusterSeeds` or a `redis+cluster://`
+  DSN, reads the slot map, sends each command to the server that holds its key and
+  follows a slot that moves. A pipeline, and an `MGET`, `MSET`, `DEL` and the like over
+  many slots, is split by server and comes back in the caller's order; `SCAN` walks
+  every primary. Keys in different slots are refused with RD_4703 where one server must
+  have them all, and a split call that failed in part ends with RD_4707.
+- **Reads from replicas**, in a cluster and under Sentinel: `ReadPreference` for the
+  client, for one call, or as `read_preference` and `zone` in a DSN. The default is the
+  primary.
 - The design: SPEC-001, the client specification, and ADR-001 to ADR-026,
   written from three studies of the PHP clients and of Redis 8 and
   Valkey 9, with the official sources as the reference (`docs/`).

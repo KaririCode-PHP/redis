@@ -101,11 +101,12 @@ The connections and the routing add these controls:
 | Credentials and diagnostics | Credentials, DSNs and configuration redact secrets; authentication errors do not cause a protocol fallback. | Obtain credentials from the application's protected configuration; do not log input or raw commands. This revision has no credential provider: the credentials are the ones of the configuration. |
 | An uncertain exchange after connection failure | Incomplete, malformed or abandoned exchanges poison the connection. Unknown execution never becomes a success; retry uses the configured idempotency and execution rules (ADR-008, ADR-012). | Treat uncertain effects as uncertain and independently reconcile non-idempotent writes. |
 | A stale Sentinel resolution | The selected node is checked with `ROLE` before sending the caller's command; failed connection or primary-role changes trigger rediscovery. | Configure trusted Sentinels and network access, including TLS where required; Sentinel convergence still defines the interval in which a live old primary can accept writes. |
+| Servers that a cluster node names | The slot map and the redirects of a node tell the client where to connect. Every such connection has the TLS checks and the credentials of the configuration, and a command that is redirected more than five times fails (RD_4700). | Trust every node of the cluster with the credentials. Restrict network access to the nodes and use TLS, so that no other server can answer in their place. |
+| A decision on an old value | Reads go to the primary unless the application chooses a replica (ADR-013). | Ask the primary for every read that decides about access, a balance or a lock: a replica may not have the last write yet. |
 | A peer that stops responding | Connection, read and operation budgets and parser limits bound configured waits and reply processing. | Set application-appropriate deadlines and resource budgets; operating-system DNS timeouts retain the documented limitations. |
 
-This revision has no cluster execution, replicas or read preference, and no
-subscriber, session handler, locks, credential providers or failover across
-endpoints. This policy claims nothing about them.
+This revision has no subscriber, session handler, locks, credential providers
+or failover across endpoints. This policy claims nothing about them.
 
 ## ASVS 5.0
 
