@@ -304,14 +304,34 @@ final class Connection
             $this->open($operation, $attempt);
         }
 
-        $replies = $this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets);
-        if (!$this->reusable) {
-            $this->close();
+        return $this->released($this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets));
+    }
+
+    /**
+     * As `exchange()`, on the socket session() numbered $session and no
+     * other: null, with nothing sent, when that one is gone, one the server
+     * closed while it was idle included. What lives on a socket, a `WATCH`,
+     * went with it, and a new socket would run the commands without it
+     * (SPEC-001 §8.3).
+     *
+     * @param non-empty-list<Command> $commands
+     *
+     * @return list<Frame>|null the replies, in the order of the commands; an error reply is a frame too
+     *
+     * @throws WriteTimedOutException|ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
+     * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
+     */
+    public function exchangeOn(int $session, array $commands, Deadline $operation): ?array
+    {
+        $this->attempt = new Attempt();
+        $this->tidy();
+        if ($this->session() !== $session) {
+            return null;
         }
 
-        $this->guard?->release();
+        $this->guard?->watch($this);
 
-        return $replies;
+        return $this->released($this->roundTrip(commands: $commands, operation: $operation));
     }
 
     /**
@@ -462,6 +482,25 @@ final class Connection
 
         $this->transport->close();
         $this->lifecycle = $this->lifecycle->after(ConnectionEvent::Close);
+    }
+
+    /**
+     * Ends an exchange whose replies were all read: closes a socket that
+     * cannot be used again and lets the shutdown function go.
+     *
+     * @param list<Frame> $replies
+     *
+     * @return list<Frame>
+     */
+    private function released(array $replies): array
+    {
+        if (!$this->reusable) {
+            $this->close();
+        }
+
+        $this->guard?->release();
+
+        return $replies;
     }
 
     /**
