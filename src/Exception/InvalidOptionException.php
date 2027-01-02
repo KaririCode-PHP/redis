@@ -35,7 +35,8 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * }
  * ```
  *
- * References: ADR-007; ADR-009; ADR-012; ADR-016; ADR-027; SPEC-001 §6.3, §8.5, §9.1, §10.
+ * References: ADR-007; ADR-009; ADR-012; ADR-013; ADR-016; ADR-027;
+ * SPEC-001 §6.3, §8.5, §9.1, §10.
  *
  * @api
  */
@@ -119,6 +120,21 @@ final class InvalidOptionException extends ConfigurationFailure implements Redis
     public static function noSentinel(): self
     {
         return new self('A Sentinel service names at least one Sentinel to ask for its primary.');
+    }
+
+    public static function noSeed(): self
+    {
+        return new self('A cluster is named by at least one of its nodes, a seed.');
+    }
+
+    public static function zoneInvalid(): self
+    {
+        return new self('An availability zone holds no control character.');
+    }
+
+    public static function nodeZoneInvalid(): self
+    {
+        return new self('The zones of the nodes are a list from a node\'s "host:port" to its zone, which is not empty and holds no control character.');
     }
 
     public static function endpointNotANode(): self

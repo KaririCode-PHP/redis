@@ -60,14 +60,14 @@ final class ArfaConformanceTest extends TestCase
         'CommandNotAllowedException', 'CommandRejectedException', 'ConflictingOptionsException', 'ConnectTimedOutException',
         'ConnectionRefusedException', 'ConnectionResetException', 'CrossSlotException', 'GroupExistsException',
         'GroupNotFoundException', 'HostUnresolvedException', 'IllegalConnectionStateException', 'InvalidCommandNameException',
-        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysUnknownException', 'MalformedDsnException',
+        'InvalidOptionException', 'InvalidPrefixException', 'KeyExistsException', 'KeysSpanSlotsException', 'KeysUnknownException', 'MalformedDsnException',
         'MalformedFrameException', 'MasterDownException', 'MaxClientsReachedException', 'NoPermissionException',
-        'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
-        'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
-        'ReadTimedOutException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
+        'NoReplicaAvailableException', 'NotAuthenticatedException', 'NotEnoughReplicasException', 'OperationDeadlineExceededException',
+        'PartialClusterExchangeException', 'PersistenceFailedException', 'ProtectedModeException', 'ProtocolUnsupportedException', 'ReadOnlyReplicaException',
+        'ReadTimedOutException', 'RedirectLimitExceededException', 'ReplyLimitExceededException', 'Resp3UnavailableException', 'RoleMismatchException',
         'ScriptBusyException', 'ScriptNotFoundException', 'SentinelMasterUnknownException', 'SentinelUnreachableException',
-        'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException',
-        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
+        'ServerErrorException', 'ServerLoadingException', 'ServerOutOfMemoryException', 'SlotUnassignedException',
+        'TlsHandshakeFailedException', 'TlsUnavailableException', 'TopologyUnavailableException', 'TransactionDiscardedException', 'TryAgainException',
         'UnexpectedReplyException', 'UnknownParameterException', 'UnsupportedSchemeException', 'WriteTimedOutException',
         'WrongCredentialsException', 'WrongTypeException',
     ];
@@ -80,15 +80,26 @@ final class ArfaConformanceTest extends TestCase
      * transports: the socket a stream transport owns, and the script and the
      * bytes written of a recorded one (ADR-003), and the connection: its
      * state, transport, parser, owner process and server, and the bytes of
-     * the exchange in progress (ADR-008).
+     * the exchange in progress (ADR-008), and the routers: the primary and
+     * the Sentinels the Sentinel router found, and the slot map of the
+     * cluster router, its connection to each node, when it read the map and
+     * the redirects of the attempt in progress (ADR-010, ADR-011), and, for
+     * the reads from replicas (ADR-013), the replicas the Sentinels named,
+     * when, its connection to each and whether they may have changed, the
+     * node that answers the reads of each shard or service, the nodes that
+     * failed a moment ago and whether a transaction that watches keys is
+     * open. The client's configuration is set once more, on the copy that
+     * `withReadPreference()` returns, before the copy has a caller.
      */
     private const array MUTABLE_STATE = [
+        'KaririCode\Redis\Client::$config',
         'KaririCode\Redis\Core\Catalog\CommandCatalog::$built',
         'KaririCode\Redis\Core\Connection\Connection::$attempt',
         'KaririCode\Redis\Core\Connection\Connection::$lifecycle',
         'KaririCode\Redis\Core\Connection\Connection::$opens',
         'KaririCode\Redis\Core\Connection\Connection::$owner',
         'KaririCode\Redis\Core\Connection\Connection::$parser',
+        'KaririCode\Redis\Core\Connection\Connection::$pending',
         'KaririCode\Redis\Core\Connection\Connection::$received',
         'KaririCode\Redis\Core\Connection\Connection::$reusable',
         'KaririCode\Redis\Core\Connection\Connection::$role',
@@ -103,6 +114,7 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Connection\RecordedTransport::$written',
         'KaririCode\Redis\Core\Connection\ShutdownGuard::$watched',
         'KaririCode\Redis\Core\Connection\StreamTransport::$socket',
+        'KaririCode\Redis\Core\Execution\WatchScope::$open',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$items',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$remaining',
         'KaririCode\Redis\Core\Protocol\OpenAggregate::$text',
@@ -112,8 +124,21 @@ final class ArfaConformanceTest extends TestCase
         'KaririCode\Redis\Core\Protocol\Parser::$lineEnd',
         'KaririCode\Redis\Core\Protocol\Parser::$offset',
         'KaririCode\Redis\Core\Protocol\Parser::$stack',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$connections',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$endpoints',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$map',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$moved',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$readAt',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$readers',
+        'KaririCode\Redis\Core\Routing\ClusterRouter::$stale',
+        'KaririCode\Redis\Core\Routing\ReadOrder::$avoided',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$askedAt',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$nodes',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$primary',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$readers',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$replicas',
         'KaririCode\Redis\Core\Routing\SentinelRouter::$sentinels',
+        'KaririCode\Redis\Core\Routing\SentinelRouter::$stale',
     ];
 
     /** ARFA 1.3 E-003: each backed enum reads values from an external contract. */
@@ -132,7 +157,7 @@ final class ArfaConformanceTest extends TestCase
     /** The enums no external contract reads. */
     private const array PURE_ENUMS = [
         'Enum/ConnectionEvent.php', 'Enum/ConnectionState.php', 'Enum/Execution.php', 'Enum/Distinct.php', 'Enum/Flush.php', 'Enum/FrameKind.php', 'Enum/Idempotent.php',
-        'Enum/ExpiryOutcome.php', 'Enum/IoFault.php', 'Enum/ListEnd.php', 'Enum/Order.php', 'Enum/Overwrite.php', 'Enum/ParseSignal.php', 'Enum/PersistOutcome.php', 'Enum/Phase.php', 'Enum/Placement.php', 'Enum/Protocol.php', 'Enum/ScoreEnd.php',
+        'Enum/ExpiryOutcome.php', 'Enum/IoFault.php', 'Enum/ListEnd.php', 'Enum/NodeRole.php', 'Enum/Order.php', 'Enum/Overwrite.php', 'Enum/ParseSignal.php', 'Enum/PersistOutcome.php', 'Enum/Phase.php', 'Enum/Placement.php', 'Enum/Protocol.php', 'Enum/ReadPreference.php', 'Enum/ScoreEnd.php',
     ];
 
     /** Spec 4.8.1 §17: the comment criteria C2 to C5 every type documents. */
@@ -225,7 +250,7 @@ final class ArfaConformanceTest extends TestCase
             }
         }
 
-        self::assertSame(37, $values);
+        self::assertSame(38, $values);
     }
 
     /**
@@ -715,7 +740,7 @@ final class ArfaConformanceTest extends TestCase
         $composer = self::composer();
 
         self::assertSame(
-            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.11.0', 'error-code-range' => 'RD 4600–4799'],
+            ['arfa' => ['version' => '1.3', 'level' => 1], 'asvs' => ['version' => '5.0', 'level' => 2], 'spec' => '4.11.1', 'error-code-range' => 'RD 4600–4799'],
             self::at($composer, 'extra', 'kariricode'),
         );
 
@@ -923,6 +948,8 @@ final class ArfaConformanceTest extends TestCase
         return match ($name) {
             'int' => 1,
             'string' => 'GET',
+            'array' => [1, 2],
+            \KaririCode\Redis\Exception\ExchangeFailure::class => \KaririCode\Redis\Exception\ConnectionRefusedException::byNode(new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Connect, execution: Execution::NotSent)),
             Diagnostics::class => new Diagnostics(node: '127.0.0.1:6379', phase: Phase::Read, execution: Execution::Unknown),
             default => self::fail($parameter->getDeclaringFunction()->getName() . '(): no sample for $' . $parameter->getName()),
         };

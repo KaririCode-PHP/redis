@@ -60,6 +60,9 @@ final readonly class ReplyShape
     /** The code of a field, or a key, that does not exist. */
     private const int MISSING_FIELD = -2;
 
+    /** The flags of a node that a Sentinel, or most of them, take for down. */
+    private const array DOWN = ['s_down', 'o_down'];
+
     /** @param string $node the node that replies, as `Endpoint::label()` writes it, for the diagnostics */
     public function __construct(
         private string $node,
@@ -119,11 +122,36 @@ final readonly class ReplyShape
         }
 
         $parts = $this->texts($command, $value);
-        if (count($parts) !== 2 || preg_match('/\A[1-9][0-9]{0,4}\z/', $parts[1]) !== 1 || !Endpoint::isTcpAddress($parts[0], (int) $parts[1])) {
+
+        return count($parts) === 2 ? $this->address(command: $command, host: $parts[0], port: $parts[1]) : $this->unreadable($command);
+    }
+
+    /**
+     * The addresses of the replicas a Sentinel lists for a service
+     * (`SENTINEL replicas`), without those it takes for down (`s_down`,
+     * `o_down`): a node that is gone for good stays listed. Its other flags
+     * and the state of each link are up to ten seconds old, so `ROLE` says
+     * the rest when the node is opened (SPEC-001 §7.2).
+     *
+     * @return list<Endpoint>
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function replicaAddresses(Command $command, mixed $value): array
+    {
+        if (!is_array($value)) {
             $this->unreadable($command);
         }
 
-        return Endpoint::tcp($parts[0], (int) $parts[1]);
+        $addresses = [];
+        foreach (array_map(fn(mixed $replica): HashFields => $this->fields($command, $replica), $value) as $replica) {
+            $flags = $replica->get('flags') ?? $this->unreadable($command);
+            if (array_intersect(self::DOWN, explode(',', $flags)) === []) {
+                $addresses[] = $this->address(command: $command, host: $replica->get('ip') ?? '', port: $replica->get('port') ?? '');
+            }
+        }
+
+        return $addresses;
     }
 
     /**
@@ -341,6 +369,19 @@ final readonly class ReplyShape
     }
 
     /**
+     * Checks that the server queued a command sent after `MULTI`: any value
+     * but `QUEUED` means that it ran it, outside a transaction.
+     *
+     * @throws UnexpectedReplyException
+     */
+    public function queued(Command $command, mixed $value): void
+    {
+        if ($value !== 'QUEUED') {
+            $this->unreadable($command);
+        }
+    }
+
+    /**
      * `EXEC`'s replies, one per queued command, or null when a watched key
      * changed and the server ran none.
      *
@@ -523,6 +564,20 @@ final readonly class ReplyShape
         if ($value !== 'OK') {
             $this->unreadable($command);
         }
+    }
+
+    /**
+     * The address a Sentinel gives as a host and a port, both strings.
+     *
+     * @throws UnexpectedReplyException
+     */
+    private function address(Command $command, string $host, string $port): Endpoint
+    {
+        if (preg_match('/\A[1-9][0-9]{0,4}\z/', $port) !== 1 || !Endpoint::isTcpAddress($host, (int) $port)) {
+            $this->unreadable($command);
+        }
+
+        return Endpoint::tcp($host, (int) $port);
     }
 
     /**

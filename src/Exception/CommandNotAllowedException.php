@@ -11,10 +11,11 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * `execute()`: Pub/Sub, which holds a connection of its own (ADR-018); the
  * commands that change what the client keeps for its connection (the
  * database, the user, the protocol), which the configuration sets and every
- * new connection's handshake restores; and those that change how many
- * replies the server sends, since a connection reads one reply per command
- * (ADR-008). Under a key prefix: the commands that reach every key of the
- * database, beyond the prefix (ADR-015).
+ * new connection's handshake restores; those that change which commands a
+ * cluster node takes, which the client sends itself (ADR-011, ADR-013); and
+ * those that change how many replies the server sends, since a connection
+ * reads one reply per command (ADR-008). Under a key prefix: the commands
+ * that reach every key of the database, beyond the prefix (ADR-015).
  *
  * A mistake of the calling code, which only a change of that code fixes:
  * the Configuration family (ADR-027).
@@ -37,7 +38,8 @@ use KaririCode\Exception\ConfigurationException as ConfigurationFailure;
  * assert(str_contains($error->getMessage(), 'SUBSCRIBE'));
  * ```
  *
- * References: ADR-008; ADR-015; ADR-018; ADR-027; SPEC-001 §8.1, §9.1, §13.6.
+ * References: ADR-008; ADR-011; ADR-013; ADR-015; ADR-018; ADR-027;
+ * SPEC-001 §8.1, §9.1, §13.6.
  *
  * @api
  */
@@ -58,6 +60,11 @@ final class CommandNotAllowedException extends ConfigurationFailure implements R
         return new self(self::quote($command) . ' was not sent: it changes what the client keeps for its connection (the database, the user, the protocol); set that in ClientConfig.');
     }
 
+    public static function choosesTheNode(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: it changes which commands a cluster node takes on the connection, and the client sends it itself, to read from a replica or to follow a redirect.');
+    }
+
     public static function changesTheReplies(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: it changes how many replies the server sends, and the connection reads one reply per command.');
@@ -71,6 +78,16 @@ final class CommandNotAllowedException extends ConfigurationFailure implements R
     public static function belongsToTheTransaction(string $command): self
     {
         return new self(self::quote($command) . ' was not sent: transaction() sends WATCH, MULTI and EXEC itself, around the commands it queues.');
+    }
+
+    public static function talksToOneNode(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent: in a cluster, it speaks to one node and the client has no rule for which; send it to a node with a standalone client.');
+    }
+
+    public static function reachesAReplica(string $command): self
+    {
+        return new self(self::quote($command) . ' was not sent to a replica: it is not one of the commands the catalog knows as reads, and a replica would refuse the write or lose it.');
     }
 
     public static function reachesBeyondThePrefix(string $command): self

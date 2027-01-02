@@ -59,6 +59,13 @@ final readonly class StandaloneRouter implements Router
         return $this->connection;
     }
 
+    /** The one node, which the configuration allows as the reader of `Primary` and of the preferences that fall back to it. */
+    #[\Override]
+    public function reader(Deadline $operation, Attempt $attempt): Connection
+    {
+        return $this->connection;
+    }
+
     #[\Override]
     public function failed(ExchangeFailure $failure): void {}
 

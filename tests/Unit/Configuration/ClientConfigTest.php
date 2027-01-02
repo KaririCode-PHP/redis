@@ -5,12 +5,14 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Tests\Unit\Configuration;
 
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Configuration\ParserLimits;
 use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Configuration\Timeouts;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Protocol;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
@@ -25,13 +27,16 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * The options of SPEC-001 §10.1 built in code: their defaults, the range of
- * each, the combinations refused (RD_4604), the prefix rule (RD_4606), and
- * a Sentinel service as the endpoint (§7.2).
+ * each, the combinations refused (RD_4604), the prefix rule (RD_4606), a
+ * Sentinel service as the endpoint (§7.2), and the read preference with the
+ * zones it reads (ADR-013).
  */
 #[CoversClass(ClientConfig::class)]
 #[CoversClass(SentinelService::class)]
+#[CoversClass(ClusterSeeds::class)]
 #[CoversClass(Timeouts::class)]
 #[CoversClass(TlsOptions::class)]
+#[CoversClass(ReadPreference::class)]
 final class ClientConfigTest extends TestCase
 {
     #[Test]
@@ -46,6 +51,7 @@ final class ClientConfigTest extends TestCase
         self::assertSame([1_000, 2_000, 5_000], [$config->timeouts->connectMs, $config->timeouts->readMs, $config->timeouts->operationMs]);
         self::assertInstanceOf(DefaultRetryPolicy::class, $config->retry);
         self::assertSame([3, 50, 1_000], [$config->retry->attempts, $config->retry->firstDelayMs, $config->retry->longestDelayMs]);
+        self::assertSame([ReadPreference::Primary, '', []], [$config->readPreference, $config->zone, $config->nodeZones]);
         self::assertFalse($config->tls->enabled);
         self::assertFalse($config->persistent);
         self::assertSame('', $config->prefix);
@@ -85,6 +91,26 @@ final class ClientConfigTest extends TestCase
             static fn(): ClientConfig => new ClientConfig(endpoint: new SentinelService('cache', [Endpoint::tcp('s1', 26379), Endpoint::unix('/run/sentinel.sock')]), tls: new TlsOptions(enabled: true)),
             RedisCode::OptionsConflict,
         ];
+        yield 'TLS on a seed\'s socket' => [
+            static fn(): ClientConfig => new ClientConfig(endpoint: new ClusterSeeds([Endpoint::tcp('h', 7000), Endpoint::unix('/run/redis.sock')]), tls: new TlsOptions(enabled: true)),
+            RedisCode::OptionsConflict,
+        ];
+        yield 'a zone with a line feed' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, zone: "zone-a\n"), RedisCode::OptionInvalid];
+        yield 'a node of a zone without a port' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, nodeZones: ['10.0.0.1' => 'zone-a']), RedisCode::OptionInvalid];
+        yield 'a node of a zone with a port out of range' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, nodeZones: ['10.0.0.1:70000' => 'zone-a']), RedisCode::OptionInvalid];
+        yield 'a node of a zone in brackets it does not take' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, nodeZones: ['[10.0.0.1]:7000' => 'zone-a']), RedisCode::OptionInvalid];
+        yield 'a node of a zone with a line feed' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, nodeZones: ["10.0.0.1:7000\n" => 'zone-a']), RedisCode::OptionInvalid];
+        yield 'a node without a zone' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, nodeZones: ['10.0.0.1:7000' => 'zone-a', '10.0.0.2:7000' => '']), RedisCode::OptionInvalid];
+        yield 'a node\'s zone with a delete' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, nodeZones: ['10.0.0.1:7000' => "zone-a\x7F"]), RedisCode::OptionInvalid];
+        yield 'the same zone, without the client\'s' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, readPreference: ReadPreference::PreferSameZone), RedisCode::OptionsConflict];
+        yield 'only the same zone, without the client\'s' => [
+            static fn(): ClientConfig => new ClientConfig(endpoint: new ClusterSeeds([Endpoint::tcp('h', 7000)]), readPreference: ReadPreference::SameZoneOnly),
+            RedisCode::OptionsConflict,
+        ];
+        yield 'replicas of one node' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, readPreference: ReadPreference::Replica), RedisCode::OptionsConflict];
+        yield 'replicas of a socket' => [static fn(): ClientConfig => new ClientConfig(endpoint: Endpoint::unix('/run/redis.sock'), readPreference: ReadPreference::Replica), RedisCode::OptionsConflict];
+        yield 'only one zone of one node' => [static fn(): ClientConfig => new ClientConfig(endpoint: $endpoint, readPreference: ReadPreference::SameZoneOnly, zone: 'zone-a'), RedisCode::OptionsConflict];
+        yield 'a cluster without seeds' => [static fn(): ClusterSeeds => new ClusterSeeds([]), RedisCode::OptionInvalid];
         yield 'an empty service name' => [static fn(): SentinelService => new SentinelService('', [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
         yield 'a service name with a line feed' => [static fn(): SentinelService => new SentinelService("cache\n", [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
         yield 'a service name with a delete' => [static fn(): SentinelService => new SentinelService("cache\x7F", [Endpoint::tcp('s1', 26379)]), RedisCode::OptionInvalid];
@@ -138,7 +164,52 @@ final class ClientConfigTest extends TestCase
         self::assertStringNotContainsString('tenant', self::refusal("tenant\x01"));
     }
 
-    private static function sentinelConfig(): ClientConfig
+    /** A preference that falls back to the primary is right for any topology; one that never does needs replicas to find. */
+    #[Test]
+    public function takesAReadPreferenceTheEndpointCanServe(): void
+    {
+        $node = Endpoint::tcp('localhost');
+        $cluster = new ClusterSeeds([Endpoint::tcp('10.0.0.1', 7000)]);
+        $service = new SentinelService('cache', [Endpoint::tcp('s1', 26379)]);
+
+        self::assertSame(ReadPreference::PreferReplica, new ClientConfig(endpoint: $node, readPreference: ReadPreference::PreferReplica)->readPreference);
+        self::assertSame(ReadPreference::PreferSameZone, new ClientConfig(endpoint: $node, readPreference: ReadPreference::PreferSameZone, zone: 'zone-a')->readPreference);
+        self::assertSame('zone-a', new ClientConfig(endpoint: $node, zone: 'zone-a')->zone, 'a zone alone changes nothing');
+
+        foreach ([$cluster, $service] as $endpoint) {
+            foreach (ReadPreference::cases() as $preference) {
+                self::assertSame($preference, new ClientConfig(endpoint: $endpoint, readPreference: $preference, zone: 'zona única 1')->readPreference);
+            }
+        }
+
+        $zones = ['10.0.0.1:7000' => 'zone-a', '[::1]:7001' => 'zone-b', 'cache-3.internal:7002' => '3'];
+        self::assertSame($zones, new ClientConfig(endpoint: $cluster, nodeZones: $zones)->nodeZones);
+    }
+
+    /** The preference of some calls, on a copy that keeps every other option and passes the same checks. */
+    #[Test]
+    public function takesAnotherReadPreference(): void
+    {
+        $config = self::sentinelConfig();
+        $reading = $config->withReadPreference(ReadPreference::SameZoneOnly);
+
+        self::assertSame(ReadPreference::SameZoneOnly, $reading->readPreference);
+        self::assertSame(ReadPreference::PreferReplica, $config->readPreference);
+        self::assertSame(['readPreference' => 'SameZoneOnly'] + $config->__debugInfo(), ['readPreference' => 'SameZoneOnly'] + $reading->__debugInfo());
+
+        $this->expectExceptionMessage('[RD_4604] A client of one node has no replicas to find: name a Sentinel service or a cluster, or prefer replicas instead of requiring them.');
+        new ClientConfig(endpoint: Endpoint::tcp('h'))->withReadPreference(ReadPreference::Replica);
+    }
+
+    #[Test]
+    public function saysThatAPreferenceByZoneNeedsTheClientsZone(): void
+    {
+        $this->expectExceptionMessage('[RD_4604] A read preference by zone compares each node\'s zone with the client\'s: set the option zone too.');
+
+        self::sentinelConfig(zone: '')->withReadPreference(ReadPreference::PreferSameZone);
+    }
+
+    private static function sentinelConfig(string $zone = 'zone-a'): ClientConfig
     {
         return new ClientConfig(
             endpoint: new SentinelService('cache', [Endpoint::tcp('s1', 26379)]),
@@ -148,6 +219,9 @@ final class ClientConfigTest extends TestCase
             clientName: 'worker',
             timeouts: new Timeouts(connectMs: 800, readMs: 700, operationMs: 9_000),
             retry: new DefaultRetryPolicy(attempts: 5),
+            readPreference: ReadPreference::PreferReplica,
+            zone: $zone,
+            nodeZones: ['10.0.0.5:6380' => 'zone-a'],
             tls: new TlsOptions(enabled: true),
             persistent: true,
             prefix: 'app:',
@@ -236,6 +310,7 @@ final class ClientConfigTest extends TestCase
             [$config->database, $config->credentials, $config->protocol, $config->clientName, $config->timeouts, $config->retry, $config->tls, $config->persistent, $config->prefix, $config->limits],
             [$node->database, $node->credentials, $node->protocol, $node->clientName, $node->timeouts, $node->retry, $node->tls, $node->persistent, $node->prefix, $node->limits],
         );
+        self::assertSame([ReadPreference::Primary, '', []], [$node->readPreference, $node->zone, $node->nodeZones], 'the router chose the node already');
     }
 
     /** SPEC-001 §7.2: a Sentinel gets 250 ms to connect, its own credentials, database 0, and nothing that is the primary's. */
@@ -248,12 +323,14 @@ final class ClientConfigTest extends TestCase
         self::assertSame('s2:26379', $sentinel->endpoint instanceof Endpoint ? $sentinel->endpoint->label() : 'a service');
         self::assertSame('watcher', $sentinel->credentials?->username);
         self::assertSame(0, $sentinel->database);
-        self::assertSame([250, 700, 9_000], [$sentinel->timeouts->connectMs, $sentinel->timeouts->readMs, $sentinel->timeouts->operationMs]);
+        self::assertSame([250, 500, 9_000], [$sentinel->timeouts->connectMs, $sentinel->timeouts->readMs, $sentinel->timeouts->operationMs]);
         self::assertFalse($sentinel->persistent);
         self::assertSame('', $sentinel->prefix);
+        self::assertSame([ReadPreference::Primary, '', []], [$sentinel->readPreference, $sentinel->zone, $sentinel->nodeZones]);
         self::assertSame([$config->protocol, $config->clientName, $config->retry, $config->tls, $config->limits], [$sentinel->protocol, $sentinel->clientName, $sentinel->retry, $sentinel->tls, $sentinel->limits]);
         self::assertNull($config->atSentinel(Endpoint::tcp('s2', 26379), null)->credentials);
-        self::assertSame(100, new ClientConfig(endpoint: Endpoint::tcp('h'), timeouts: new Timeouts(connectMs: 100))->atSentinel(Endpoint::tcp('s2', 26379), null)->timeouts->connectMs, 'a shorter budget stays');
+        $short = new ClientConfig(endpoint: Endpoint::tcp('h'), timeouts: new Timeouts(connectMs: 100, readMs: 200))->atSentinel(Endpoint::tcp('s2', 26379), null)->timeouts;
+        self::assertSame([100, 200], [$short->connectMs, $short->readMs], 'a shorter budget stays');
     }
 
     #[Test]
@@ -331,6 +408,9 @@ final class ClientConfigTest extends TestCase
             clientName: 'billing',
             timeouts: $timeouts,
             retry: $retry,
+            readPreference: ReadPreference::PreferSameZone,
+            zone: 'zone-a',
+            nodeZones: ['h:6380' => 'zone-b'],
             tls: $tls,
             persistent: true,
             prefix: 'app:',
@@ -340,7 +420,8 @@ final class ClientConfigTest extends TestCase
         self::assertSame(
             [
                 'endpoint' => 'h:6380', 'database' => 3, 'credentials' => $credentials, 'protocol' => 'Resp3', 'clientName' => 'billing',
-                'timeouts' => $timeouts, 'retry' => $retry, 'tls' => $tls, 'persistent' => true, 'prefix' => 'app:', 'limits' => $limits,
+                'timeouts' => $timeouts, 'retry' => $retry, 'readPreference' => 'PreferSameZone', 'zone' => 'zone-a', 'nodeZones' => ['h:6380' => 'zone-b'],
+                'tls' => $tls, 'persistent' => true, 'prefix' => 'app:', 'limits' => $limits,
             ],
             $config->__debugInfo(),
         );

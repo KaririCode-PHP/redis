@@ -11,9 +11,13 @@ use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Core\Routing\SentinelRouter;
 use KaririCode\Redis\Enum\Phase;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Enum\ServerFamily;
+use KaririCode\Redis\Exception\NoReplicaAvailableException;
 use KaririCode\Redis\Exception\SentinelMasterUnknownException;
 use KaririCode\Redis\Exception\SentinelUnreachableException;
+use KaririCode\Redis\Tests\Support\EveryWayToWrite;
+use KaririCode\Redis\Tests\Support\NodeTraffic;
 use KaririCode\Redis\Tests\Support\ServerConnection;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Endpoint;
@@ -26,17 +30,15 @@ use PHPUnit\Framework\Attributes\Test;
 /**
  * The Sentinel topology of SPEC-001 §7.2 against real groups: a primary, a
  * replica and three Sentinels per family, which tools/sentinel/group.sh
- * starts. The tests of the group `failover` reconfigure a group (kind F of
- * §15), so the mutation run leaves them out; the others only read it.
+ * starts, and which of the two nodes answers the reads of each preference
+ * (ADR-013). The tests of the group `failover` reconfigure a group (kind F
+ * of §15), so the mutation run leaves them out; the others only read it.
  */
 #[CoversClass(SentinelRouter::class)]
 final class SentinelTest extends ServerTestCase
 {
     /** A port nothing listens on: a connection to it is refused at once. */
     private const int DOWN = 1;
-
-    /** How long a failover may take: the promotion, then the demotion of the old primary, 8 s after the switch. */
-    private const int FAILOVER_SECONDS = 60;
 
     /** A forced failover the Sentinel gave up on (failover-timeout 5 s) is asked for again after this long. */
     private const int ASK_AGAIN_SECONDS = 12;
@@ -124,11 +126,70 @@ final class SentinelTest extends ServerTestCase
     }
 
     /**
+     * Each preference, the client being in the zone the configuration gives
+     * the replica or the primary, or in none, and which of the two answers.
+     *
+     * @return iterable<string, array{ServerFamily, ReadPreference, string, string}>
+     */
+    public static function preferences(): iterable
+    {
+        foreach (self::families() as $name => [$family]) {
+            yield $name . ': PreferReplica' => [$family, ReadPreference::PreferReplica, '', 'replica'];
+            yield $name . ': Replica' => [$family, ReadPreference::Replica, '', 'replica'];
+            yield $name . ': PreferSameZone, near the primary' => [$family, ReadPreference::PreferSameZone, 'zone-a', 'primary'];
+            yield $name . ': PreferSameZone, elsewhere' => [$family, ReadPreference::PreferSameZone, 'zone-z', 'replica'];
+            yield $name . ': SameZoneOnly, near the replica' => [$family, ReadPreference::SameZoneOnly, 'zone-b', 'replica'];
+        }
+    }
+
+    #[Test]
+    #[DataProvider('preferences')]
+    public function readsFromTheNodeThePreferenceNames(ServerFamily $family, ReadPreference $preference, string $zone, string $answers): void
+    {
+        $nodes = ['primary' => self::primaryOf($family), 'replica' => self::replicaOf($family)];
+        $traffic = new NodeTraffic();
+        $client = new Client(new ClientConfig(
+            endpoint: self::service($family),
+            readPreference: $preference,
+            zone: $zone,
+            nodeZones: [$nodes['primary']->label() => 'zone-a', $nodes['replica']->label() => 'zone-b'],
+        ), $traffic->transport(...));
+        $key = 'kariricode-near-' . bin2hex(random_bytes(4));
+        $primary = self::open($nodes['primary']);
+        self::assertSame('OK', $primary->call('SET', $key, 'copied'));
+        self::assertSame(1, $primary->call('WAIT', 1, 2_000));
+
+        self::assertSame('copied', $client->get($key));
+
+        self::assertSame(['GET ' . $key], $traffic->sentTo($nodes[$answers]->label()));
+        self::assertSame([], $traffic->sentTo($nodes[$answers === 'replica' ? 'primary' : 'replica']->label()));
+        self::assertSame(1, $client->del($key));
+    }
+
+    /** Whatever a client that reads from replicas sent the replica is a command the server itself flags as one that only reads. */
+    #[Group('fail-closed')]
+    #[Test]
+    #[DataProvider('families')]
+    public function sendsNoWriteToAReplica(ServerFamily $family): void
+    {
+        $traffic = new NodeTraffic();
+        $client = new Client(ClientConfig::fromDsn(self::sentinelDsn($family) . '?read_preference=replica'), $traffic->transport(...));
+        $key = 'kariricode-ways-' . bin2hex(random_bytes(4));
+
+        self::assertSame((string) (1 + EveryWayToWrite::INCREMENTS), EveryWayToWrite::run($client, $key, $key . ':2', $key . ':3'));
+
+        $sent = $traffic->sentTo(self::replicaOf($family)->label());
+        self::assertContains('GET ' . $key, $sent);
+        self::assertOnlyReads(self::open(self::primaryOf($family)), $sent);
+    }
+
+    /**
      * Scenario S10: a Sentinel failover during a worker's life. Once the
      * Sentinels promote the replica and turn the old primary into a
      * replica, which closes its clients, the same client writes to the new
-     * primary. A forced failover that the Sentinel abandons, or refuses
-     * while the replica still syncs after the last one, is asked for again.
+     * primary, and reads from the old one when it asks for a replica. A
+     * forced failover that the Sentinel abandons, or refuses while the
+     * replica still syncs after the last one, is asked for again.
      */
     #[Test]
     #[Group('failover')]
@@ -136,7 +197,8 @@ final class SentinelTest extends ServerTestCase
     public function writesToTheNewPrimaryAfterAFailover(ServerFamily $family): void
     {
         $service = self::service($family);
-        $client = Client::fromDsn(self::sentinelDsn($family));
+        $traffic = new NodeTraffic();
+        $client = new Client(ClientConfig::fromDsn(self::sentinelDsn($family)), $traffic->transport(...));
         $key = 'kariricode-s10-' . bin2hex(random_bytes(4));
         self::assertTrue($client->set($key, 'before'));
         $old = self::primaryOf($family);
@@ -155,10 +217,21 @@ final class SentinelTest extends ServerTestCase
             return null;
         }, 'the Sentinels name a new primary');
         self::eventually(static fn(): ?bool => self::roleOf($old) === 'slave' ? true : null, 'the old primary is a replica');
+        $written = count($traffic->sentTo($old->label()));
 
         self::assertTrue($client->set($key, 'after'));
         self::assertSame('after', $client->get($key));
         self::assertSame('after', self::open($new)->call('GET', $key), 'the write reached the new primary');
+
+        $reader = $client->withReadPreference(ReadPreference::Replica);
+        self::eventually(static function () use ($reader, $key): ?bool {
+            try {
+                return $reader->get($key) === 'after' ? true : null;
+            } catch (NoReplicaAvailableException) {
+                return null; // it is still copying the new primary
+            }
+        }, 'the old primary answers as a replica');
+        self::assertSame(['GET ' . $key], array_values(array_unique(array_slice($traffic->sentTo($old->label()), $written))));
         self::assertSame(1, $client->del($key));
     }
 
@@ -183,6 +256,19 @@ final class SentinelTest extends ServerTestCase
         return Endpoint::tcp($address[0], (int) $address[1]);
     }
 
+    /** The replica the first Sentinel of the family's group names. */
+    private static function replicaOf(ServerFamily $family): Endpoint
+    {
+        $service = self::service($family);
+        $replicas = self::open($service->sentinels[0])->call('SENTINEL', 'replicas', $service->name);
+        self::assertIsArray($replicas);
+        self::assertIsArray($replicas[0] ?? null);
+        self::assertIsString($replicas[0][3] ?? null, 'name, its value, ip, its value');
+        self::assertIsString($replicas[0][5] ?? null, 'port, its value');
+
+        return Endpoint::tcp($replicas[0][3], (int) $replicas[0][5]);
+    }
+
     private static function roleOf(Endpoint $node): string
     {
         $role = self::open($node)->call('ROLE');
@@ -199,31 +285,6 @@ final class SentinelTest extends ServerTestCase
     private static function failOver(SentinelService $service): bool
     {
         return !self::open($service->sentinels[0])->call('SENTINEL', 'FAILOVER', $service->name) instanceof ErrorReply;
-    }
-
-    /**
-     * The first value $probe returns that is not null, asked every 250 ms
-     * for at most FAILOVER_SECONDS.
-     *
-     * @template T
-     *
-     * @param \Closure(): (T|null) $probe
-     *
-     * @return T
-     */
-    private static function eventually(\Closure $probe, string $what): mixed
-    {
-        $until = microtime(true) + self::FAILOVER_SECONDS;
-        do {
-            $value = $probe();
-            if ($value !== null) {
-                return $value;
-            }
-
-            usleep(250_000);
-        } while (microtime(true) < $until);
-
-        self::fail($what . ' within ' . self::FAILOVER_SECONDS . ' s.');
     }
 
     private static function open(Endpoint $node): ServerConnection

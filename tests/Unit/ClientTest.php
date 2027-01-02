@@ -7,21 +7,28 @@ namespace KaririCode\Redis\Tests\Unit;
 use KaririCode\Contract\Resilience\RetryPolicy;
 use KaririCode\Redis\Client;
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Configuration\Timeouts;
 use KaririCode\Redis\Configuration\TlsOptions;
 use KaririCode\Redis\Contract\Transport;
+use KaririCode\Redis\Core\Catalog\HashSlot;
 use KaririCode\Redis\Core\Connection\RecordedTransport;
 use KaririCode\Redis\Core\Execution\DefaultRetryPolicy;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\Idempotent;
 use KaririCode\Redis\Enum\IoFault;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\ArgumentRefusedException;
 use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\CommandNotAllowedException;
+use KaririCode\Redis\Exception\ConflictingOptionsException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
+use KaririCode\Redis\Exception\KeysSpanSlotsException;
+use KaririCode\Redis\Exception\KeysUnknownException;
 use KaririCode\Redis\Exception\ReadOnlyReplicaException;
+use KaririCode\Redis\Exception\RedirectLimitExceededException;
 use KaririCode\Redis\Exception\ServerLoadingException;
 use KaririCode\Redis\Exception\UnexpectedReplyException;
 use KaririCode\Redis\Exception\WrongTypeException;
@@ -36,6 +43,7 @@ use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -81,6 +89,10 @@ final class ClientTest extends TestCase
 
         foreach (['SELECT', 'AUTH', 'HELLO', 'RESET', 'QUIT'] as $name) {
             yield $name => [Command::of($name, '1'), 'it changes what the client keeps for its connection'];
+        }
+
+        foreach (['READONLY', 'READWRITE', 'ASKING'] as $name) {
+            yield $name => [Command::of($name), 'it changes which commands a cluster node takes on the connection'];
         }
 
         foreach (['MONITOR', 'SYNC', 'PSYNC'] as $name) {
@@ -189,6 +201,20 @@ final class ClientTest extends TestCase
 
         self::assertFalse($transport->recorded->isOpen());
         self::assertSame('PONG', $client->execute(Command::of('PING')), 'the next call opens a new connection');
+    }
+
+    /** A preference the topology cannot serve is refused when the view is made, not at its first read. */
+    #[Group('fail-closed')]
+    #[Test]
+    #[TestWith([ReadPreference::Replica])]
+    #[TestWith([ReadPreference::PreferSameZone])]
+    public function refusesAViewWithAPreferenceItsConfigurationCannotServe(ReadPreference $preference): void
+    {
+        $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1')), static fn(): RecordedTransport => new RecordedTransport());
+
+        $this->expectException(ConflictingOptionsException::class);
+
+        $client->withReadPreference($preference);
     }
 
     #[Test]
@@ -456,6 +482,117 @@ final class ClientTest extends TestCase
         self::assertSame(['10.0.0.1:26379', '10.0.0.5:6379', '10.0.0.1:26379', '10.0.0.6:6379'], $network->opened, 'closing opens nothing');
     }
 
+    /** In a cluster, a command goes to the primary of its keys' slot and follows MOVED to the node it names (SPEC-001 §7.3). */
+    #[Test]
+    public function followsMovedToTheNodeThatServesTheSlotNow(): void
+    {
+        $slot = HashSlot::of('greeting');
+        $seed = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.1'), "-MOVED {$slot} 10.0.0.2:7000\r\n"]);
+        $owner = new RecordedTransport(incoming: [self::HANDSHAKE, "+OK\r\n"]);
+        $network = new ScriptedNetwork(['10.0.0.1:7000' => [$seed], '10.0.0.2:7000' => [$owner]]);
+        $client = new Client(self::cluster(), $network->transports());
+
+        self::assertTrue($client->set('greeting', 'hello'));
+        self::assertSame(['10.0.0.1:7000', '10.0.0.2:7000'], $network->opened);
+        self::assertStringEndsWith("*3\r\n$3\r\nSET\r\n$8\r\ngreeting\r\n$5\r\nhello\r\n", $owner->written);
+    }
+
+    /** ASK sends ASKING and the command to the node it names, in one write (SPEC-001 §7.3). */
+    #[Test]
+    public function followsAskWithAskingAndTheCommandInOneWrite(): void
+    {
+        $slot = HashSlot::of('greeting');
+        $seed = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.1'), "-ASK {$slot} 10.0.0.2:7000\r\n"]);
+        $importing = new RecordedTransport(incoming: [self::HANDSHAKE, "+OK\r\n\$5\r\nhello\r\n"]);
+        $network = new ScriptedNetwork(['10.0.0.1:7000' => [$seed], '10.0.0.2:7000' => [$importing]]);
+        $client = new Client(self::cluster(), $network->transports());
+
+        self::assertSame('hello', $client->get('greeting'));
+        self::assertStringEndsWith("*1\r\n$6\r\nASKING\r\n*2\r\n$3\r\nGET\r\n$8\r\ngreeting\r\n", $importing->written);
+    }
+
+    /** The sixth redirect of one call ends it with RD_4700, before anything more is sent (SPEC-001 §7.3). */
+    #[Test]
+    public function failsWithRd4700AtTheSixthRedirect(): void
+    {
+        $slot = HashSlot::of('greeting');
+        $toOther = "-ASK {$slot} 10.0.0.2:7000\r\n";
+        $toSeed = "-ASK {$slot} 10.0.0.1:7000\r\n";
+        $seed = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.1'), $toOther, "+OK\r\n" . $toOther, "+OK\r\n" . $toOther]);
+        $other = new RecordedTransport(incoming: [self::HANDSHAKE, "+OK\r\n" . $toSeed, "+OK\r\n" . $toSeed, "+OK\r\n" . $toSeed]);
+        $client = new Client(self::cluster(), new ScriptedNetwork(['10.0.0.1:7000' => [$seed], '10.0.0.2:7000' => [$other]])->transports());
+
+        try {
+            $client->get('greeting');
+            self::fail('RD_4700 was expected');
+        } catch (RedirectLimitExceededException $error) {
+            self::assertSame(6, $error->diagnostics->redirects);
+            self::assertSame('10.0.0.2:7000', $error->diagnostics->node);
+            self::assertSame('GET', $error->diagnostics->command);
+        }
+
+        self::assertSame(3, substr_count($other->written, 'ASKING'));
+    }
+
+    /** Keys in two slots, or a command whose keys the client cannot find, are refused before a byte is sent (ADR-011). */
+    #[Test]
+    public function refusesInAClusterACommandItCannotRouteToOneSlot(): void
+    {
+        $seed = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.1')]);
+        $client = new Client(self::cluster(), new ScriptedNetwork(['10.0.0.1:7000' => [$seed]])->transports());
+
+        try {
+            $client->execute(Command::of('RENAME', 'cart:1', 'cart:2'));
+            self::fail('RD_4703 was expected');
+        } catch (KeysSpanSlotsException $error) {
+            self::assertSame([HashSlot::of('cart:1'), HashSlot::of('cart:2')], $error->slots);
+        }
+
+        $this->expectException(KeysUnknownException::class);
+
+        try {
+            $client->execute(Command::of('MYMODULE.DO', 'thing'));
+        } finally {
+            self::assertSame('', $seed->written, 'nothing was sent');
+        }
+    }
+
+    /** A command without keys goes to a primary; its slot does not matter (SPEC-001 §8.4). */
+    #[Test]
+    public function sendsACommandWithoutKeysToAPrimaryOfTheCluster(): void
+    {
+        $seed = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.1'), "+PONG\r\n"]);
+        $client = new Client(self::cluster(), new ScriptedNetwork(['10.0.0.1:7000' => [$seed]])->transports());
+
+        self::assertSame('PONG', $client->ping());
+        self::assertStringEndsWith("*1\r\n$4\r\nPING\r\n", $seed->written);
+    }
+
+    /**
+     * `SCAN` walks the primaries. A cursor is a place in the hash table of
+     * the node that gave it, so after a failover the new primary starts
+     * again: it repeats keys rather than miss any (SPEC-001 §8.4).
+     */
+    #[Test]
+    public function scansAPrimaryAgainWhenItsCursorCameFromAnotherNode(): void
+    {
+        $old = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.1'), "*2\r\n$2\r\n17\r\n*1\r\n$1\r\na\r\n", "*2\r\n$2\r\n42\r\n*0\r\n"]);
+        $seed = new RecordedTransport(incoming: [self::HANDSHAKE, self::oneShard('10.0.0.2')]);
+        $promoted = new RecordedTransport(incoming: [self::HANDSHAKE, "*2\r\n$1\r\n0\r\n*2\r\n$1\r\nb\r\n$1\r\na\r\n"]);
+        $before = new Client(self::cluster(), new ScriptedNetwork(['10.0.0.1:7000' => [$old]])->transports());
+
+        $page = $before->execute(Command::of('SCAN', '0', 'COUNT', 1));
+        self::assertIsArray($page);
+        self::assertSame(['a'], $page[1]);
+        self::assertIsString($page[0]);
+        $before->execute(Command::of('SCAN', $page[0], 'COUNT', 1));
+        self::assertStringEndsWith("*4\r\n$4\r\nSCAN\r\n$2\r\n17\r\n$5\r\nCOUNT\r\n$1\r\n1\r\n", $old->written, 'the same node goes on');
+
+        $after = new Client(self::cluster(), new ScriptedNetwork(['10.0.0.1:7000' => [$seed], '10.0.0.2:7000' => [$promoted]])->transports());
+        self::assertSame(['0', ['b', 'a']], $after->execute(Command::of('SCAN', $page[0], 'COUNT', 1)));
+        self::assertStringEndsWith("*4\r\n$4\r\nSCAN\r\n$1\r\n0\r\n$5\r\nCOUNT\r\n$1\r\n1\r\n", $promoted->written, 'the new primary starts again');
+    }
+
     /** A key prefix goes on every key the command names and comes off every key the reply names (ADR-015). */
     #[Test]
     public function putsTheKeyPrefixOnTheCommandAndTakesItOffTheReply(): void
@@ -509,5 +646,17 @@ final class ClientTest extends TestCase
         );
 
         return [new Client($config, static fn(): WatchedTransport => $transport), $transport];
+    }
+
+    /** A client of a cluster whose one seed is 10.0.0.1:7000. */
+    private static function cluster(): ClientConfig
+    {
+        return new ClientConfig(endpoint: new ClusterSeeds([Endpoint::tcp('10.0.0.1', 7000)]));
+    }
+
+    /** A `CLUSTER SHARDS` reply: one shard, every slot on $host, port 7000. */
+    private static function oneShard(string $host): string
+    {
+        return "*1\r\n%2\r\n+slots\r\n*2\r\n:0\r\n:16383\r\n+nodes\r\n*1\r\n%3\r\n+endpoint\r\n+{$host}\r\n+port\r\n:7000\r\n+role\r\n+master\r\n";
     }
 }

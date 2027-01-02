@@ -14,6 +14,7 @@ use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Exception\ExchangeFailure;
+use KaririCode\Redis\Exception\InvalidOptionException;
 use KaririCode\Redis\Exception\MasterDownException;
 use KaririCode\Redis\Exception\NotAuthenticatedException;
 use KaririCode\Redis\Exception\OperationDeadlineExceededException;
@@ -157,7 +158,7 @@ final class SentinelRouterTest extends TestCase
             '10.0.0.6:6379' => [self::node(self::MASTER)],
         ]);
         $service = new SentinelService(name: 'cache', sentinels: [Endpoint::tcp('10.0.0.1', 26379)]);
-        $router = new SentinelRouter(new ClientConfig(endpoint: $service, database: 2), $service, $network->transports());
+        $router = new SentinelRouter(new ClientConfig(endpoint: $service, database: 2), $network->transports());
 
         $start = hrtime(true);
         $router->primary(Deadline::in(5_000), new Attempt());
@@ -181,7 +182,7 @@ final class SentinelRouterTest extends TestCase
             self::fail('a replica is not a primary');
         } catch (RoleMismatchException $mismatch) {
             self::assertSame('10.0.0.5:6379', $mismatch->diagnostics->node);
-            self::assertSame('slave', $mismatch->diagnostics->serverError);
+            self::assertSame('slave connected', $mismatch->diagnostics->serverError);
             self::assertSame(3, $mismatch->diagnostics->attempt);
             self::assertSame([], $this->pauses);
         }
@@ -296,6 +297,26 @@ final class SentinelRouterTest extends TestCase
         }
     }
 
+    /** A Sentinel that hangs costs 500 ms, not the read budget of the client's commands, and the next one is asked. */
+    #[Test]
+    public function givesASentinelHalfASecondForItsReply(): void
+    {
+        $hung = static fn(): RecordedTransport => new RecordedTransport(incoming: [self::HELLO, new IoFailure(fault: IoFault::TimedOut)]);
+        $network = new ScriptedNetwork([
+            '10.0.0.1:26379' => [$hung(), $hung()],
+            '10.0.0.2:26379' => [self::sentinel(self::named('10.0.0.5'))],
+            '10.0.0.5:6379' => [self::node(self::MASTER)],
+        ]);
+
+        self::assertSame('10.0.0.5:6379', $this->router($network, sentinels: ['10.0.0.1', '10.0.0.2'])->primary(Deadline::in(1_000), new Attempt())->node());
+        try {
+            $this->router($network)->primary(Deadline::in(1_000), new Attempt());
+            self::fail('the only Sentinel hung');
+        } catch (SentinelUnreachableException $unreachable) {
+            self::assertSame([Phase::Read, 500], [$unreachable->diagnostics->phase, $unreachable->diagnostics->limitMs]);
+        }
+    }
+
     #[Test]
     public function endsTheSearchWhenTheOperationsDeadlinePasses(): void
     {
@@ -305,7 +326,7 @@ final class SentinelRouterTest extends TestCase
         ]);
 
         try {
-            $this->router($network, sentinels: ['10.0.0.1', '10.0.0.2'])->primary(Deadline::in(1_000), new Attempt());
+            $this->router($network, sentinels: ['10.0.0.1', '10.0.0.2'])->primary(Deadline::in(400), new Attempt());
             self::fail('the operation ran out of time');
         } catch (OperationDeadlineExceededException) {
             self::assertSame(['10.0.0.1:26379'], $network->opened);
@@ -407,6 +428,15 @@ final class SentinelRouterTest extends TestCase
         self::assertNull($router->server());
     }
 
+    #[Test]
+    #[Group('fail-closed')]
+    public function refusesAConfigurationThatNamesNoSentinel(): void
+    {
+        $this->expectException(InvalidOptionException::class);
+
+        new SentinelRouter(new ClientConfig(endpoint: Endpoint::tcp('10.0.0.1')), new ScriptedNetwork([])->transports());
+    }
+
     /**
      * @param list<string> $sentinels the Sentinels' hosts, each on port 26379
      */
@@ -416,7 +446,6 @@ final class SentinelRouterTest extends TestCase
 
         return new SentinelRouter(
             config: new ClientConfig(endpoint: $service, database: 2, credentials: new Credentials('app', 'app-secret')),
-            service: $service,
             transports: $network->transports(),
             pause: function (int $milliseconds): void {
                 $this->pauses[] = $milliseconds;

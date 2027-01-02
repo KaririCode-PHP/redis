@@ -7,6 +7,7 @@ namespace KaririCode\Redis\Tests\Unit\Core\Connection;
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Core\Connection\Handshake;
 use KaririCode\Redis\Enum\FrameKind;
+use KaririCode\Redis\Enum\NodeRole;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\ValueObject\Command;
 use KaririCode\Redis\ValueObject\Credentials;
@@ -54,18 +55,61 @@ final class HandshakeTest extends TestCase
         ], self::words($plan->commands()));
     }
 
-    /** SPEC-001 §7.2: a node a Sentinel named answers ROLE last, in the same round trip, in either plan. */
+    /** SPEC-001 §4.5: what a node's role adds comes last, in the same round trip, in either plan. */
     #[Test]
-    public function asksTheRoleLastWhenOneIsChecked(): void
+    #[TestWith([NodeRole::Primary, 'ROLE'])]
+    #[TestWith([NodeRole::Replica, 'ROLE'])]
+    #[TestWith([NodeRole::ClusterReplica, 'READONLY'])]
+    public function endsWithWhatTheNodesRoleNeeds(NodeRole $role, string $last): void
     {
-        $plan = new Handshake(self::config(database: 2), role: 'master');
+        $plan = new Handshake(self::config(database: 2), $role);
 
-        self::assertSame('master', $plan->role());
-        self::assertSame(['SELECT', '2'], self::words($plan->commands())[3]);
-        self::assertSame(['ROLE'], self::words($plan->commands())[4]);
-        self::assertSame(['ROLE'], self::words($plan->fallback())[3]);
-        self::assertNull((new Handshake(self::config()))->role());
-        self::assertNotContains(['ROLE'], self::words((new Handshake(self::config()))->commands()));
+        self::assertSame([['SELECT', '2'], [$last]], array_slice(self::words($plan->commands()), 3));
+        self::assertSame([['SELECT', '2'], [$last]], array_slice(self::words($plan->fallback()), 2));
+
+        $persistent = new Handshake(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true), $role);
+        self::assertSame([['RESET'], [$last]], [self::words($persistent->commands())[0], self::words($persistent->commands())[4]], 'RESET ends READONLY too, so each handshake sends it again');
+    }
+
+    #[Test]
+    public function asksNothingOfANodeOfAnyRole(): void
+    {
+        $sent = array_merge(...self::words((new Handshake(self::config()))->commands()));
+
+        self::assertNotContains('ROLE', $sent);
+        self::assertNotContains('READONLY', $sent);
+    }
+
+    /**
+     * The words of `ROLE` a node of each role answers. A replica still
+     * making its copy (`handshake`, `sync`) answers reads from an empty or
+     * an old data set, so it is no replica to read from; one whose primary
+     * went away (`connect`) keeps the copy it has.
+     *
+     * @return iterable<string, array{NodeRole, string, string, bool}>
+     */
+    public static function answersToRole(): iterable
+    {
+        yield 'a primary as a primary' => [NodeRole::Primary, 'master', '', true];
+        yield 'a replica as a primary' => [NodeRole::Primary, 'slave', 'connected', false];
+        yield 'a Sentinel as a primary' => [NodeRole::Primary, 'sentinel', '', false];
+        yield 'nothing as a primary' => [NodeRole::Primary, '', '', false];
+        yield 'a replica' => [NodeRole::Replica, 'slave', 'connected', true];
+        yield 'a replica whose primary went away' => [NodeRole::Replica, 'slave', 'connect', true];
+        yield 'a replica reaching for its primary' => [NodeRole::Replica, 'slave', 'connecting', true];
+        yield 'a replica before its copy' => [NodeRole::Replica, 'slave', 'handshake', false];
+        yield 'a replica during its copy' => [NodeRole::Replica, 'slave', 'sync', false];
+        yield 'a replica in a state no server names' => [NodeRole::Replica, 'slave', 'unknown', false];
+        yield 'a replica that names no state' => [NodeRole::Replica, 'slave', '', false];
+        yield 'a primary as a replica' => [NodeRole::Replica, 'master', '', false];
+        yield 'a primary with a replica\'s state' => [NodeRole::Replica, 'master', 'connected', false];
+    }
+
+    #[Test]
+    #[DataProvider('answersToRole')]
+    public function readsWhetherTheNodeHasTheRole(NodeRole $role, string $name, string $link, bool $has): void
+    {
+        self::assertSame($has, (new Handshake(self::config(), $role))->isAnsweredBy(role: $name, link: $link));
     }
 
     /** Scenario S06: a persistent socket may be one an earlier request used, so RESET goes first, in the same round trip. */

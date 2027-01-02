@@ -16,6 +16,7 @@ use KaririCode\Redis\ValueObject\UnknownSearch;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -133,6 +134,27 @@ final class KeySpecTest extends TestCase
 
         self::assertSame($positions, $fits ? $bounds->positions() : null);
         self::assertTrue($rule->isKnown());
+    }
+
+    /**
+     * The last argument of a span is a key only when a whole number of
+     * steps reaches it, as the value of the one key of `MSET key value` is not.
+     *
+     * @param list<int> $positions
+     */
+    #[Test]
+    #[TestWith([1, 1, 2, [1]])]
+    #[TestWith([1, 2, 2, [1]])]
+    #[TestWith([1, 3, 2, [1, 3]])]
+    #[TestWith([1, 4, 2, [1, 3]])]
+    #[TestWith([1, 3, 3, [1]])]
+    #[TestWith([1, 4, 3, [1, 4]])]
+    #[TestWith([2, 4, 1, [2, 3, 4]])]
+    #[TestWith([2, 1, 1, []])]
+    #[TestWith([1, 3, 0, [1, 2, 3]])]
+    public function countsTheIndexesOfASpanByItsStep(int $first, int $last, int $step, array $positions): void
+    {
+        self::assertSame($positions, (new KeyBounds(first: $first, last: $last, step: $step))->positions());
     }
 
     #[Test]

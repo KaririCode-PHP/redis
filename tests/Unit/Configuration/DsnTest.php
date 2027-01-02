@@ -5,16 +5,20 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Tests\Unit\Configuration;
 
 use KaririCode\Redis\Configuration\ClientConfig;
+use KaririCode\Redis\Configuration\ClusterSeeds;
 use KaririCode\Redis\Configuration\Dsn;
 use KaririCode\Redis\Configuration\SentinelService;
 use KaririCode\Redis\Enum\Protocol;
+use KaririCode\Redis\Enum\ReadPreference;
 use KaririCode\Redis\Exception\RedisCode;
 use KaririCode\Redis\Exception\RedisException;
+use KaririCode\Redis\Tests\Support\TracingJit;
 use KaririCode\Redis\ValueObject\Endpoint;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Group;
 use PHPUnit\Framework\Attributes\Test;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 /**
@@ -106,6 +110,42 @@ final class DsnTest extends TestCase
         self::assertSame('s1:26379/cache', self::serviceOf($plain)->label());
     }
 
+    #[Test]
+    public function readsTheSeedsOfAClusterDsn(): void
+    {
+        $dsn = Dsn::parse('rediss+cluster://app:' . rawurlencode(self::SECRET) . '@10.0.0.1:7000,cache-2.internal,[::1]:7002?read_timeout=500');
+        $seeds = $dsn->endpoint;
+
+        self::assertInstanceOf(ClusterSeeds::class, $seeds);
+        self::assertSame(['10.0.0.1:7000', 'cache-2.internal:6379', '[::1]:7002'], array_map(static fn(Endpoint $seed): string => $seed->label(), $seeds->seeds));
+        self::assertSame(['app', self::SECRET], [$dsn->credentials?->username, $dsn->credentials?->secret]);
+        self::assertSame([0, true, ['read_timeout' => '500']], [$dsn->database, $dsn->tls, $dsn->parameters]);
+        self::assertFalse(Dsn::parse('redis+cluster://h')->tls);
+    }
+
+    /**
+     * Before PHP 8.4.29 and 8.5.14 the JIT lost what `preg_match()` had found
+     * once it had compiled the method (php-src GH-25359): a valid DSN was then
+     * refused, for its scheme or for the host of a seed.
+     */
+    #[Test]
+    #[TestWith(['redis://%s:6380/2'])]
+    #[TestWith(['redis+cluster://%s:7000'])]
+    public function readsEveryHostInAWorkerWithTheTracingJit(string $dsn): void
+    {
+        $script = strtr(<<<'PHP'
+            for ($i = 0; $i < 300; ++$i) {
+                $host = "cache{$i}.example";
+                if (!str_contains(print_r(KaririCode\Redis\Configuration\Dsn::parse(sprintf('{dsn}', $host)), true), $host)) {
+                    exit("the host of DSN {$i} is lost");
+                }
+            }
+            echo 'every host is read';
+            PHP, ['{dsn}' => $dsn]);
+
+        self::assertSame('every host is read', TracingJit::output($script));
+    }
+
     /** The Sentinels' credentials come from their own parameters, which the parameters then leave out. */
     #[Test]
     public function takesTheSentinelsCredentialsFromTheirParameters(): void
@@ -135,7 +175,11 @@ final class DsnTest extends TestCase
         yield 'a fragment' => ['redis://h#x', RedisCode::DsnMalformed];
         yield 'upper-case scheme' => ['REDIS://h', RedisCode::DsnSchemeUnsupported];
         yield 'another scheme' => ['http://h', RedisCode::DsnSchemeUnsupported];
-        yield 'cluster, later' => ['redis+cluster://a,b', RedisCode::DsnSchemeUnsupported];
+        yield 'a cluster DSN with a path' => ['redis+cluster://a,b/0', RedisCode::DsnMalformed];
+        yield 'a cluster DSN with an empty seed' => ['redis+cluster://a,,b', RedisCode::DsnMalformed];
+        yield 'db on a cluster DSN' => ['redis+cluster://a?db=1', RedisCode::DsnMalformed];
+        yield 'a seed port out of range' => ['redis+cluster://a:70000', RedisCode::OptionInvalid];
+        yield 'Sentinel credentials on a cluster' => ['redis+cluster://a?sentinel_username=w', RedisCode::DsnMalformed];
         yield 'a Sentinel DSN without a service' => ['redis+sentinel://s1,s2', RedisCode::DsnMalformed];
         yield 'a Sentinel DSN with an empty service' => ['redis+sentinel://s1//1', RedisCode::DsnMalformed];
         yield 'a Sentinel DSN with an empty Sentinel' => ['redis+sentinel://s1,,s2/cache', RedisCode::DsnMalformed];
@@ -155,7 +199,7 @@ final class DsnTest extends TestCase
         yield 'db that is not a number' => ['unix:///s?db=x', RedisCode::DsnMalformed];
         yield 'a relative socket' => ['unix://redis.sock', RedisCode::OptionInvalid];
         yield 'an unknown parameter' => ['redis://h?timeout=1', RedisCode::DsnParameterUnknown];
-        yield 'a parameter of a later milestone' => ['redis://h?zone=a', RedisCode::DsnParameterUnknown];
+        yield 'a parameter of a later milestone' => ['redis://h?profile=elasticache', RedisCode::DsnParameterUnknown];
         yield 'a repeated parameter' => ['redis://h?read_timeout=1&read_timeout=2', RedisCode::DsnMalformed];
         yield 'a parameter without a value' => ['redis://h?persistent', RedisCode::DsnMalformed];
     }
@@ -179,14 +223,14 @@ final class DsnTest extends TestCase
         self::assertSame('[RD_4602] A DSN parameter is not in the closed list of SPEC-001 §10.3.', self::refusal('redis://h?Bad=1'));
         self::assertSame(
             '[RD_4602] A DSN parameter belongs to a feature of a later milestone (SPEC-001 §18), which this version does not have yet.',
-            self::refusal('redis://h?zone=1'),
+            self::refusal('redis://h?profile=elasticache'),
         );
         self::assertSame(
-            '[RD_4601] A DSN scheme is "redis", "rediss", "redis+sentinel", "rediss+sentinel" or "unix"; the cluster forms arrive with their milestone (SPEC-001 §18).',
+            '[RD_4601] A DSN scheme is "redis", "rediss", "redis+sentinel", "rediss+sentinel", "redis+cluster", "rediss+cluster" or "unix".',
             self::refusal('mongodb://h'),
         );
 
-        foreach (['redis://h?Bad=1' => 'Bad', 'redis://h?zone=1' => 'zone', 'mongodb://h' => 'mongodb', 'Bad://h' => 'Bad'] as $dsn => $part) {
+        foreach (['redis://h?Bad=1' => 'Bad', 'redis://h?profile=elasticache' => 'elasticache', 'mongodb://h' => 'mongodb', 'Bad://h' => 'Bad'] as $dsn => $part) {
             self::assertStringNotContainsString($part, self::refusal($dsn));
         }
     }
@@ -252,6 +296,25 @@ final class DsnTest extends TestCase
         self::assertSame(['1.3', '/ca.pem', '/c.pem', '/k.pem'], [$config->tls->minimumVersion, $config->tls->caFile, $config->tls->certFile, $config->tls->keyFile]);
     }
 
+    /** Every read preference has one name in a DSN, and a DSN without one reads from the primary (ADR-013). */
+    #[Test]
+    public function readsTheReadPreferenceAndTheClientsZone(): void
+    {
+        $names = [
+            'primary' => ReadPreference::Primary, 'prefer_replica' => ReadPreference::PreferReplica, 'replica' => ReadPreference::Replica,
+            'prefer_same_zone' => ReadPreference::PreferSameZone, 'same_zone_only' => ReadPreference::SameZoneOnly,
+        ];
+        self::assertSame(ReadPreference::cases(), array_values($names));
+
+        foreach ($names as $name => $preference) {
+            $config = ClientConfig::fromDsn('redis+cluster://h:7000?read_preference=' . $name . '&zone=sa-east-1a');
+            self::assertSame([$preference, 'sa-east-1a'], [$config->readPreference, $config->zone]);
+        }
+
+        self::assertSame('zona única', ClientConfig::fromDsn('redis+sentinel://s1/cache?zone=' . rawurlencode('zona única'))->zone);
+        self::assertSame([ReadPreference::Primary, ''], [ClientConfig::fromDsn('redis+cluster://h')->readPreference, ClientConfig::fromDsn('redis+cluster://h')->zone]);
+    }
+
     #[Test]
     public function keepsTheDefaultsTheDsnLeavesOut(): void
     {
@@ -271,6 +334,8 @@ final class DsnTest extends TestCase
     {
         yield 'protocol' => ['redis://h?protocol=4'];
         yield 'persistent' => ['redis://h?persistent=yes'];
+        yield 'a read preference by its PHP name' => ['redis+cluster://h?read_preference=PreferReplica'];
+        yield 'a zone with a line feed' => ['redis+cluster://h?zone=a%0A'];
         yield 'tls_verify' => ['rediss://h?tls_verify=partial'];
         yield 'disabled TLS verification' => ['rediss://h?tls_verify=none'];
         yield 'disabled verification on a non-TLS DSN' => ['redis://h?tls_verify=none'];

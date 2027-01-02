@@ -41,6 +41,8 @@ final class KeyExtractorTest extends TestCase
         yield 'no keys' => [$redis, ['PING'], []];
         yield 'every argument a key' => [$redis, ['DEL', 'a', 'b', 'c'], ['a', 'b', 'c']];
         yield 'keys and values alternate' => [$redis, ['MSET', 'a', '1', 'b', '2'], ['a', 'b']];
+        yield 'one key and its value' => [$redis, ['MSET', 'a', '1'], ['a']];
+        yield 'one key and its value in Valkey' => [$valkey, ['MSETNX', 'a', '1'], ['a']];
         yield 'keys before a timeout' => [$redis, ['BLPOP', 'a', 'b', '0'], ['a', 'b']];
         yield 'subcommand key' => [$redis, ['XINFO', 'STREAM', 's', 'FULL'], ['s']];
         yield 'options after the key' => [$redis, ['SET', 'k', 'v', 'GET', 'EX', '10'], ['k']];

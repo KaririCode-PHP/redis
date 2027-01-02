@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace KaririCode\Redis\Tests\Unit\Core\Connection;
 
 use KaririCode\Redis\Core\Connection\Attempt;
+use KaririCode\Redis\Enum\ReadPreference;
 use PHPUnit\Framework\Attributes\CoversClass;
 use PHPUnit\Framework\Attributes\Test;
 use PHPUnit\Framework\TestCase;
@@ -18,15 +19,15 @@ final class AttemptTest extends TestCase
     {
         $attempt = new Attempt();
 
-        self::assertSame([1, false], [$attempt->number, $attempt->idempotent]);
+        self::assertSame([1, false, ReadPreference::Primary], [$attempt->number, $attempt->idempotent, $attempt->preference]);
     }
 
     #[Test]
     public function countsTheNextAttemptOfTheSameCall(): void
     {
-        $third = new Attempt(idempotent: true)->next()->next();
+        $third = new Attempt(idempotent: true, preference: ReadPreference::Replica)->next()->next();
 
-        self::assertSame([3, true], [$third->number, $third->idempotent]);
+        self::assertSame([3, true, ReadPreference::Replica], [$third->number, $third->idempotent, $third->preference]);
         self::assertSame([2, false], [new Attempt()->next()->number, new Attempt()->next()->idempotent]);
     }
 }

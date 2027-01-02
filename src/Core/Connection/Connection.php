@@ -8,18 +8,21 @@ use Closure;
 use KaririCode\Redis\Configuration\ClientConfig;
 use KaririCode\Redis\Contract\Transport;
 use KaririCode\Redis\Core\Catalog\CommandCatalog;
+use KaririCode\Redis\Core\Catalog\ReplicaReads;
 use KaririCode\Redis\Core\Protocol\Encoder;
 use KaririCode\Redis\Core\Protocol\Parser;
 use KaririCode\Redis\Enum\ConnectionEvent;
 use KaririCode\Redis\Enum\ConnectionState;
 use KaririCode\Redis\Enum\Execution;
 use KaririCode\Redis\Enum\IoFault;
+use KaririCode\Redis\Enum\NodeRole;
 use KaririCode\Redis\Enum\Phase;
 use KaririCode\Redis\Enum\Protocol;
 use KaririCode\Redis\Enum\ServerFamily;
 use KaririCode\Redis\Exception\ClosedByPeerException;
 use KaririCode\Redis\Exception\ClusterDownException;
 use KaririCode\Redis\Exception\ClusterRedirectUnexpectedException;
+use KaririCode\Redis\Exception\CommandNotAllowedException;
 use KaririCode\Redis\Exception\CommandRejectedException;
 use KaririCode\Redis\Exception\ConnectionRefusedException;
 use KaririCode\Redis\Exception\ConnectionResetException;
@@ -81,6 +84,11 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * socket is closed and never read again, and the next exchange opens a new
  * one, so a late reply is never taken for another command's.
  *
+ * A connection to a replica (`inRole()`) refuses, before it sends anything,
+ * a command that a replica may not answer: the server may take the write
+ * and lose it (`replica-read-only no`), so the rule does not rest on the
+ * router that chose the node (ADR-013).
+ *
  * A process ID other than the one that opened the socket means `fork()`:
  * the inherited socket belongs to the parent, so the connection lets go of
  * it without a byte written or read and opens its own (ADR-008).
@@ -121,9 +129,9 @@ use KaririCode\Redis\ValueObject\ServerInfo;
  * assert($pong->value === 'PONG' && $one->value === 1 && $connection->server()?->protocol === 3);
  * ```
  *
- * References: ADR-003; ADR-005; ADR-008; ADR-009; SPEC-001 §4.5, §6, §8.5,
- * §9.1, §9.3; PHP manual, register_shutdown_function() (it runs after a
- * fatal error, which skips destructors).
+ * References: ADR-003; ADR-005; ADR-008; ADR-009; ADR-013; SPEC-001 §4.5,
+ * §6, §8.5, §9.1, §9.3; PHP manual, register_shutdown_function() (it runs
+ * after a fatal error, which skips destructors).
  *
  * @internal
  */
@@ -163,8 +171,8 @@ final class Connection
     /** Holds the connection during each exchange on a persistent socket, for the shutdown function. */
     private readonly ?ShutdownGuard $guard;
 
-    /** The role the node must answer to `ROLE` in each handshake; null when it is not checked (SPEC-001 §7.2). */
-    private ?string $role = null;
+    /** What each handshake checks of the node, or tells it (SPEC-001 §4.5). */
+    private NodeRole $role = NodeRole::Any;
 
     /** Bytes the exchange in progress has written, for its diagnostics. */
     private int $written = 0;
@@ -174,6 +182,9 @@ final class Connection
 
     /** The attempt the exchange in progress belongs to, for its diagnostics. */
     private Attempt $attempt;
+
+    /** @var list<Command> the commands written whose replies are still to read */
+    private array $pending = [];
 
     /**
      * @param Closure(): Transport $transports makes the transport of each socket the connection opens
@@ -205,15 +216,16 @@ final class Connection
     }
 
     /**
-     * A connection whose every handshake checks that the node answers
-     * `ROLE` with $role, `master` for a primary a Sentinel named, so no
-     * command reaches a node of another role (SPEC-001 §7.2).
+     * A connection to a node of a role: every handshake checks that a node
+     * a Sentinel named answers `ROLE` as one, so no command reaches a node
+     * of another role (SPEC-001 §7.2), and tells a cluster's replica to
+     * answer reads (§7.3). To a replica it sends only reads.
      *
      * @param Closure(): Transport $transports makes the transport of each socket the connection opens
      *
      * @throws InvalidOptionException when the configuration's endpoint is a Sentinel service, not a node
      */
-    public static function checkingRole(ClientConfig $config, Closure $transports, string $role): self
+    public static function inRole(NodeRole $role, ClientConfig $config, Closure $transports): self
     {
         $connection = new self($config, $transports);
         $connection->role = $role;
@@ -280,6 +292,26 @@ final class Connection
     }
 
     /**
+     * Opens the connection now, when it is not open and idle, as its next
+     * exchange would: for a router that must know whether a node answers,
+     * and in its role, before it chooses the node (SPEC-001 §7.2).
+     *
+     * @param Attempt $attempt the attempt this opening serves, which the diagnostics of a failure record
+     *
+     * @throws RedisException as open()
+     */
+    public function ready(Deadline $operation, Attempt $attempt = new Attempt()): void
+    {
+        if ($this->tidy() === ConnectionState::Ready) {
+            return;
+        }
+
+        $this->guard?->watch($this);
+        $this->open($operation, $attempt);
+        $this->guard?->release();
+    }
+
+    /**
      * Writes the commands as one batch and reads a reply for each, opening
      * the connection first when it is closed.
      *
@@ -291,12 +323,37 @@ final class Connection
      *
      * @return list<Frame> the replies, in the order of the commands; an error reply is a frame too
      *
+     * @throws CommandNotAllowedException when the node is a replica and one of the commands is not a read
      * @throws ConnectionRefusedException|HostUnresolvedException|ConnectTimedOutException|TlsHandshakeFailedException when opening fails
      * @throws WriteTimedOutException|ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
      * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
      */
     public function exchange(array $commands, Deadline $operation, array $readBudgets = [], Attempt $attempt = new Attempt()): array
     {
+        $this->send(commands: $commands, operation: $operation, attempt: $attempt);
+
+        return $this->collect(operation: $operation, readBudgets: $readBudgets);
+    }
+
+    /**
+     * The first half of exchange(): writes the commands as one batch,
+     * opening the connection first when it is closed; collect() reads
+     * their replies. Between the two, the connection is busy, so a client
+     * can write to every node of a cluster before it reads any reply
+     * (SPEC-001 §8.2); one left busy is closed before its next exchange.
+     *
+     * @param non-empty-list<Command> $commands
+     *
+     * @throws CommandNotAllowedException when the node is a replica and one of the commands is not a read
+     * @throws ConnectionRefusedException|HostUnresolvedException|ConnectTimedOutException|TlsHandshakeFailedException when opening fails
+     * @throws WriteTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
+     */
+    public function send(array $commands, Deadline $operation, Attempt $attempt = new Attempt()): void
+    {
+        if ($this->role->isReplica()) {
+            $this->refuseAllButReads($commands);
+        }
+
         $this->attempt = $attempt;
         $this->tidy();
         $this->guard?->watch($this);
@@ -304,7 +361,31 @@ final class Connection
             $this->open($operation, $attempt);
         }
 
-        return $this->released($this->roundTrip(commands: $commands, operation: $operation, readBudgets: $readBudgets));
+        $this->begin(commands: $commands, operation: $operation);
+    }
+
+    /**
+     * The second half of exchange(): reads a reply for each command send()
+     * wrote; a reply that breaks the grammar or a limit poisons the
+     * connection.
+     *
+     * @param array<int, int|null> $readBudgets as exchange() takes them
+     *
+     * @return list<Frame> the replies, in the order of the commands
+     *
+     * @throws ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
+     * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
+     */
+    public function collect(Deadline $operation, array $readBudgets = []): array
+    {
+        $replies = $this->replies(operation: $operation, readBudgets: $readBudgets);
+        if (!$this->reusable) {
+            $this->close();
+        }
+
+        $this->guard?->release();
+
+        return $replies;
     }
 
     /**
@@ -318,11 +399,16 @@ final class Connection
      *
      * @return list<Frame>|null the replies, in the order of the commands; an error reply is a frame too
      *
+     * @throws CommandNotAllowedException when the node is a replica and one of the commands is not a read
      * @throws WriteTimedOutException|ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
      * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
      */
     public function exchangeOn(int $session, array $commands, Deadline $operation): ?array
     {
+        if ($this->role->isReplica()) {
+            $this->refuseAllButReads($commands);
+        }
+
         $this->attempt = new Attempt();
         $this->tidy();
         if ($this->session() !== $session) {
@@ -330,8 +416,9 @@ final class Connection
         }
 
         $this->guard?->watch($this);
+        $this->begin(commands: $commands, operation: $operation);
 
-        return $this->released($this->roundTrip(commands: $commands, operation: $operation));
+        return $this->collect($operation);
     }
 
     /**
@@ -485,39 +572,62 @@ final class Connection
     }
 
     /**
-     * Ends an exchange whose replies were all read: closes a socket that
-     * cannot be used again and lets the shutdown function go.
+     * Keeps a command that is not a read off a replica, whatever path led
+     * it here (ADR-013).
      *
-     * @param list<Frame> $replies
+     * @param non-empty-list<Command> $commands
      *
-     * @return list<Frame>
+     * @throws CommandNotAllowedException
      */
-    private function released(array $replies): array
+    private function refuseAllButReads(array $commands): void
     {
-        if (!$this->reusable) {
-            $this->close();
+        $reads = new ReplicaReads($this->catalog);
+        foreach ($commands as $command) {
+            if (!$reads->allows($command)) {
+                throw CommandNotAllowedException::reachesAReplica($command->name);
+            }
         }
-
-        $this->guard?->release();
-
-        return $replies;
     }
 
     /**
-     * Writes the commands and reads a reply for each; a reply that breaks
-     * the grammar or a limit poisons the connection.
+     * Writes the commands and reads a reply for each, in the handshake.
      *
      * @param non-empty-list<Command> $commands
-     * @param array<int, int|null> $readBudgets as `exchange()` takes them
      *
      * @return list<Frame>
      */
-    private function roundTrip(array $commands, Deadline $operation, array $readBudgets = []): array
+    private function roundTrip(array $commands, Deadline $operation): array
+    {
+        $this->begin(commands: $commands, operation: $operation);
+
+        return $this->replies($operation);
+    }
+
+    /**
+     * Writes the commands as one batch and keeps them, whose replies come next.
+     *
+     * @param non-empty-list<Command> $commands
+     */
+    private function begin(array $commands, Deadline $operation): void
     {
         $this->written = 0;
         $this->received = 0;
         $this->write($commands, $operation);
+        $this->pending = $commands;
+    }
 
+    /**
+     * Reads a reply for each command written; a reply that breaks the
+     * grammar or a limit poisons the connection.
+     *
+     * @param array<int, int|null> $readBudgets as exchange() takes them
+     *
+     * @return list<Frame>
+     */
+    private function replies(Deadline $operation, array $readBudgets = []): array
+    {
+        $commands = $this->pending;
+        $this->pending = [];
         try {
             $replies = [];
             foreach ($commands as $index => $command) {
@@ -564,7 +674,7 @@ final class Connection
         try {
             foreach ($commands as $index => $command) {
                 if ($command->name === 'ROLE') {
-                    $this->checkRole(expected: $plan->role(), answered: $this->valueOf($command, $replies[$index]));
+                    $this->checkRole($plan, $this->valueOf($command, $replies[$index]));
                 } elseif (!$plan->isOptional($command)) {
                     $this->valueOf($command, $replies[$index]);
                 }
@@ -580,23 +690,23 @@ final class Connection
 
     /**
      * Fails the handshake when the node answered `ROLE` with another role
-     * than the one checked: a Sentinel named it with stale information, or
-     * a failover has not ended (SPEC-001 §7.2).
+     * than the one checked: a Sentinel named it with stale information, a
+     * failover has not ended, or a replica is still making its copy
+     * (SPEC-001 §7.2). The diagnostics name the role, and a replica's link
+     * state after it.
      *
      * @throws RoleMismatchException
      */
-    private function checkRole(?string $expected, mixed $answered): void
+    private function checkRole(Handshake $plan, mixed $answered): void
     {
-        $role = '';
-        if (is_array($answered) && isset($answered[0]) && is_string($answered[0])) {
-            $role = $answered[0];
-        }
-
-        if ($expected === null || $role === $expected) {
+        $words = is_array($answered) ? array_map(static fn(mixed $word): string => is_string($word) ? $word : '', $answered) : [];
+        $role = $words[0] ?? '';
+        $link = $words[3] ?? '';
+        if ($plan->isAnsweredBy(role: $role, link: $link)) {
             return;
         }
 
-        throw RoleMismatchException::notPrimary(new Diagnostics(
+        $diagnostics = new Diagnostics(
             node: $this->node(),
             phase: Phase::Handshake,
             execution: Execution::NotSent,
@@ -605,8 +715,13 @@ final class Connection
             bytesWritten: $this->written,
             bytesRead: $this->received,
             attempt: $this->attempt->number,
-            serverError: $role,
-        ));
+            serverError: trim($role . ' ' . $link),
+        );
+
+        throw match ($this->role) {
+            NodeRole::Replica => RoleMismatchException::notReplica($diagnostics),
+            default => RoleMismatchException::notPrimary($diagnostics),
+        };
     }
 
     /**
@@ -795,13 +910,16 @@ final class Connection
     }
 
     /**
-     * The key of the persistent socket, with the owner's process ID, so a
-     * child of `fork()` never takes the parent's (ADR-008); null when the
-     * configuration keeps no socket across requests.
+     * The key of the persistent socket, with the node's role, whose state
+     * the socket holds, and the owner's process ID, so a child of `fork()`
+     * never takes the parent's (ADR-008); null when the configuration
+     * keeps no socket across requests.
      */
     private function reuseKey(): ?string
     {
-        return $this->config->persistent ? 'kariricode-redis-' . $this->config->reuseKey() . '-' . (int) $this->owner : null;
+        $role = $this->role === NodeRole::Any ? '' : '-' . $this->role->name;
+
+        return $this->config->persistent ? 'kariricode-redis-' . $this->config->reuseKey() . $role . '-' . (int) $this->owner : null;
     }
 
     /** The phase of a failure: the handshake's while the connection shakes hands, else $step. */
