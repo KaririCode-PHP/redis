@@ -100,7 +100,8 @@ and a dead-letter queue, use
   [ADR-009](docs/adr/ADR-009-deadlines-and-blocking-commands.md)
 - **Batches.** A pipeline sends many commands in one round trip and keeps each
   refusal at its position. A transaction runs all its commands together, or none when
-  a watched key changed. [Typed commands](#typed-commands-and-raw-execution)
+  a watched key changed. Losing the watched connection aborts the transaction.
+  [Typed commands](#typed-commands-and-raw-execution)
 - **Lua scripts.** The script is sent once and then called by its digest.
   [Typed commands](#typed-commands-and-raw-execution)
 

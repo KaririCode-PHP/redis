@@ -308,7 +308,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
             }
         }
 
-        if ($watch !== [] && ($session === null || $session[0]->session() !== $session[1])) {
+        if ($watch !== [] && $session === null) {
             return TransactionResult::aborted();
         }
 
@@ -536,9 +536,10 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
     private function unwatched(array $session): void
     {
         [$connection, $socket] = $session;
-        if ($connection->session() === $socket) {
-            $unwatch = Command::of('UNWATCH');
-            $this->shape->ok($unwatch, $this->valueOf(connection: $connection, command: $unwatch, reply: $connection->exchange(commands: [$unwatch], operation: Deadline::in($this->config->timeouts->operationMs))[0]));
+        $unwatch = Command::of('UNWATCH');
+        $replies = $connection->exchangeOn(session: $socket, commands: [$unwatch], operation: Deadline::in($this->config->timeouts->operationMs));
+        if ($replies !== null) {
+            $this->shape->ok($unwatch, $this->valueOf(connection: $connection, command: $unwatch, reply: $replies[0]));
         }
     }
 
@@ -569,8 +570,8 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
      * reads what `EXEC` says.
      *
      * @param list<Command> $queued as sent
-     * @param array{Connection, int}|null $watching the connection that holds the `WATCH`, which alone may run the
-     *                                           transaction, or null when nothing is watched
+     * @param array{Connection, int}|null $watching the connection and the socket that hold the `WATCH`, which alone
+     *                                           may run the transaction, or null when nothing is watched
      *
      * @throws TransactionDiscardedException when the server refused a queued command
      * @throws RedisException a failure of the connection
@@ -581,7 +582,7 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
         $batch = [Command::of('MULTI'), ...$queued, $exec];
         $operation = Deadline::in($this->config->timeouts->operationMs);
         [$connection, $frames] = $watching !== null
-            ? [$watching[0], $watching[0]->exchange(commands: $batch, operation: $operation)]
+            ? [$watching[0], $watching[0]->exchangeOn(session: $watching[1], commands: $batch, operation: $operation)]
             : $this->retrying(
                 exchange: function (Attempt $attempt) use ($batch, $operation): array {
                     $connection = $this->router->primary($operation, $attempt);
@@ -591,6 +592,10 @@ final readonly class Client implements StringCommands, KeyCommands, HashCommands
                 operation: $operation,
                 attempt: new Attempt(),
             );
+        if ($frames === null) {
+            return TransactionResult::aborted();   // the socket closed and took the WATCH with it
+        }
+
         foreach (array_slice(array: $frames, offset: 1, length: count($queued)) as $index => $frame) {
             if ($frame->value instanceof ErrorReply) {
                 $connection->discarded(refused: $queued[$index], error: $frame->value);

@@ -929,6 +929,31 @@ final class ConnectionTest extends TestCase
     }
 
     #[Test]
+    public function holdsItForTheShutdownDuringAnExchangeOnTheSameSocketAsWell(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $transport = new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE, "+OK\r\n", ">2\r\n+message\r\n+news\r\n"]);
+        $busy = new Connection($config, static fn(): RecordedTransport => $transport, pushes: static function (Frame $frame): void {
+            throw new \RuntimeException('the listener failed');
+        });
+        $busy->exchange([Command::of('WATCH', 'a')], Deadline::in(5_000));
+        $session = $busy->session();
+        self::assertNotNull($session);
+        try {
+            $busy->exchangeOn(session: $session, commands: [Command::of('EXEC')], operation: Deadline::in(5_000));
+            self::fail('the listener did not throw');
+        } catch (\RuntimeException) {
+        }
+        $held = \WeakReference::create($busy);
+        unset($busy);
+        gc_collect_cycles();
+
+        self::assertNotNull($held->get(), 'held for the shutdown function, which closes its socket');
+        $held->get()->closeUnlessIdle();
+        self::assertFalse($transport->isOpen());
+    }
+
+    #[Test]
     public function closesOnlyASocketThatIsNotIdleAndOnlyInItsOwnProcess(): void
     {
         $pid = 7;

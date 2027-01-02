@@ -6,6 +6,17 @@ package uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+
+- `ParserLimits::$aggregateElements` bounds a streamed array, set or map (RESP3
+  `*?`, `~?` and `%?`) like one with a count: the reply is refused when it grows
+  beyond the limit (a pair of a map counts twice). Before, such a reply grew
+  until the memory ended.
+- A `transaction()` with `watch` is aborted when the server closed the idle
+  connection after `WATCH`, as SPEC-001 §8.3 says. The client noticed the closed
+  socket only while sending, opened a new one and committed there, without the
+  `WATCH`: a change that another client had made was overwritten.
+
 ### Documentation
 
 - The README opens with what the client is for, its use cases and its feature
