@@ -138,6 +138,40 @@ final class ClusterTransactionTest extends TestCase
         self::assertSame([6], $client->transaction(static fn(): array => [Command::of('INCR', self::KEY)], watch: [self::KEY])->replies()->values());
     }
 
+    /**
+     * The node closes the idle socket after `WATCH`, and the `WATCH` goes
+     * with it: nothing is sent, on a new socket or to another node, and the
+     * write of another client stands. The second node took the `WATCH`
+     * after `ASKING`, so the transaction would go there after one as well.
+     */
+    #[Test]
+    #[Group('fail-closed')]
+    #[TestWith([self::FIRST, false])]
+    #[TestWith([self::SECOND, true])]
+    public function abortsWhenTheNodeClosedTheIdleSocketThatHeldTheWatch(string $node, bool $isMigrating): void
+    {
+        [$client, $servers] = self::client();
+        [$other] = self::client($servers);
+        $client->set(self::KEY, '5');
+        if ($isMigrating) {
+            $servers->migrate(self::KEY, to: 2);
+        }
+
+        $sent = $opened = [];
+        $result = $client->transaction(static function () use ($other, $servers, $node, &$sent, &$opened): array {
+            $other->set(self::KEY, '9');
+            $servers->closeClientsOf($node);
+            [$sent, $opened] = [[$servers->sentTo(self::FIRST), $servers->sentTo(self::SECOND)], $servers->opened];
+
+            return [Command::of('SET', self::KEY, '4')];
+        }, watch: [self::KEY]);
+
+        self::assertTrue($result->isAborted(), 'a new socket holds no WATCH');
+        self::assertSame($sent, [$servers->sentTo(self::FIRST), $servers->sentTo(self::SECOND)], 'nothing sent after the socket closed');
+        self::assertSame($opened, $servers->opened, 'no socket opened for it');
+        self::assertSame('9', $client->get(self::KEY));
+    }
+
     /** `TRYAGAIN` and `CLUSTERDOWN` say that nothing ran: the policy decides, as for a single command (§8.5). */
     #[Test]
     public function runsAgainWhenTheNodeRefusedForItsOwnState(): void

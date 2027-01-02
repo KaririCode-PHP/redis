@@ -383,7 +383,7 @@ final class Client implements StringCommands, KeyCommands, HashCommands, ListCom
             }
         }
 
-        if ($watch !== [] && ($session === null || $session[0]->session() !== $session[1])) {
+        if ($watch !== [] && $session === null) {
             return TransactionResult::aborted();
         }
 
@@ -699,9 +699,10 @@ final class Client implements StringCommands, KeyCommands, HashCommands, ListCom
     private function unwatched(array $session): void
     {
         [$connection, $socket] = $session;
-        if ($connection->session() === $socket) {
-            $unwatch = Command::of('UNWATCH');
-            $this->shape->ok($unwatch, $this->valueOf(connection: $connection, command: $unwatch, reply: $connection->exchange(commands: [$unwatch], operation: Deadline::in($this->config->timeouts->operationMs))[0]));
+        $unwatch = Command::of('UNWATCH');
+        $replies = $connection->exchangeOn(session: $socket, commands: [$unwatch], operation: Deadline::in($this->config->timeouts->operationMs));
+        if ($replies !== null) {
+            $this->shape->ok($unwatch, $this->valueOf(connection: $connection, command: $unwatch, reply: $replies[0]));
         }
     }
 
@@ -732,8 +733,8 @@ final class Client implements StringCommands, KeyCommands, HashCommands, ListCom
      * reads what `EXEC` says.
      *
      * @param list<Command> $queued as sent
-     * @param array{Connection, int, bool}|null $watching what watched() returned, the connection that alone may run
-     *                                                    the transaction, or null when nothing is watched
+     * @param array{Connection, int, bool}|null $watching what watched() returned, the connection and the socket that
+     *                                                    alone may run the transaction, or null when nothing is watched
      *
      * @throws TransactionDiscardedException when the server refused a queued command
      * @throws RedisException a failure of the connection
@@ -770,9 +771,9 @@ final class Client implements StringCommands, KeyCommands, HashCommands, ListCom
 
     /**
      * Sends a transaction on the socket that holds its `WATCH`, once; null
-     * when the slot of its keys moved since, which leaves the `WATCH`
-     * behind with nothing run. The router hears of a failure, for the next
-     * call.
+     * with nothing run when that socket closed, which took the `WATCH` with
+     * it, or when the slot of its keys moved since, which leaves the
+     * `WATCH` behind. The router hears of a failure, for the next call.
      *
      * @param non-empty-list<Command> $batch `MULTI`, the queued commands and `EXEC`
      * @param array{Connection, int, bool} $watching what watched() returned
@@ -783,10 +784,15 @@ final class Client implements StringCommands, KeyCommands, HashCommands, ListCom
      */
     private function sentAfterWatch(array $batch, array $watching, Deadline $operation): ?array
     {
-        [$connection, , $isAsking] = $watching;
+        [$connection, $session, $isAsking] = $watching;
         $asking = $isAsking ? [Command::of('ASKING')] : [];
         try {
-            $frames = array_slice(array: $connection->exchange(commands: [...$asking, ...$batch], operation: $operation), offset: count($asking));
+            $replies = $connection->exchangeOn(session: $session, commands: [...$asking, ...$batch], operation: $operation);
+            if ($replies === null) {
+                return null;
+            }
+
+            $frames = array_slice(array: $replies, offset: count($asking));
             if ($this->cluster?->isRedirected(frames: $frames, from: $connection, operation: $operation) === true) {
                 return null;
             }

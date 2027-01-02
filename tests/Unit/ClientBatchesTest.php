@@ -396,6 +396,67 @@ final class ClientBatchesTest extends TestCase
     }
 
     #[Test]
+    #[Group('fail-closed')]
+    public function abortsWhenTheServerClosedTheIdleSocketThatHeldTheWatch(): void
+    {
+        $answers = [self::HANDSHAKE, "+OK\r\n", self::HANDSHAKE, "+OK\r\n+QUEUED\r\n*1\r\n:1\r\n"];
+        [$client, $transport] = self::client($answers);
+
+        $result = $client->transaction(static function () use ($transport): array {
+            $transport->recorded->closeByPeer();
+
+            return [Command::of('INCR', 'a')];
+        }, watch: ['a']);
+
+        self::assertTrue($result->isAborted(), 'a new socket holds no WATCH');
+        self::assertSentLast(self::frames(Command::of('WATCH', 'a')), $transport->recorded->written, 'nothing sent after WATCH');
+    }
+
+    /** The persistent socket of a server before 6.2 closes after each exchange (ADR-008), and the `WATCH` goes with it. */
+    #[Test]
+    #[Group('fail-closed')]
+    public function abortsWhenTheSocketClosedAfterTheReplyToWatch(): void
+    {
+        $noReset = "-ERR unknown command 'RESET', with args beginning with: \r\n";
+        $answers = [$noReset . self::HANDSHAKE, "+OK\r\n", $noReset . self::HANDSHAKE, "+OK\r\n+QUEUED\r\n*1\r\n:1\r\n"];
+        $transport = new WatchedTransport(new RecordedTransport(incoming: $answers));
+        $client = new Client(new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true), static fn(): WatchedTransport => $transport);
+
+        $result = $client->transaction(static fn(): array => [Command::of('INCR', 'a')], watch: ['a']);
+
+        self::assertTrue($result->isAborted());
+        self::assertSentLast(self::frames(Command::of('WATCH', 'a')), $transport->recorded->written, 'nothing sent after WATCH');
+    }
+
+    #[Test]
+    public function throwsAnErrorUnwatchRepliesWith(): void
+    {
+        [$client] = self::client([self::HANDSHAKE, "+OK\r\n", "-ERR not now\r\n"]);
+
+        $this->expectException(ServerErrorException::class);
+        $client->transaction(static fn(): array => throw new LogicException('no'), watch: ['a']);
+    }
+
+    #[Test]
+    public function doesNotOpenASocketToUnwatchWhatTheClosedOneHeld(): void
+    {
+        [$client, $transport] = self::client([self::HANDSHAKE, "+OK\r\n"]);
+
+        try {
+            $client->transaction(static function () use ($transport): array {
+                $transport->recorded->closeByPeer();
+
+                throw new LogicException('no');
+            }, watch: ['a']);
+            self::fail('the exception of $build was not thrown');
+        } catch (LogicException $e) {
+            self::assertSame('no', $e->getMessage());
+        }
+
+        self::assertSentLast(self::frames(Command::of('WATCH', 'a')), $transport->recorded->written, 'nothing sent after WATCH');
+    }
+
+    #[Test]
     public function sendsAWatchAgainWhoseReplyWasLost(): void
     {
         $closed = new IoFailure(fault: IoFault::Closed);

@@ -389,6 +389,39 @@ final class Connection
     }
 
     /**
+     * As `exchange()`, on the socket session() numbered $session and no
+     * other: null, with nothing sent, when that one is gone, one the server
+     * closed while it was idle included. What lives on a socket, a `WATCH`,
+     * went with it, and a new socket would run the commands without it
+     * (SPEC-001 §8.3).
+     *
+     * @param non-empty-list<Command> $commands
+     *
+     * @return list<Frame>|null the replies, in the order of the commands; an error reply is a frame too
+     *
+     * @throws CommandNotAllowedException when the node is a replica and one of the commands is not a read
+     * @throws WriteTimedOutException|ReadTimedOutException|ClosedByPeerException|ConnectionResetException|OperationDeadlineExceededException
+     * @throws MalformedFrameException|ReplyLimitExceededException when a reply breaks the grammar or a limit
+     */
+    public function exchangeOn(int $session, array $commands, Deadline $operation): ?array
+    {
+        if ($this->role->isReplica()) {
+            $this->refuseAllButReads($commands);
+        }
+
+        $this->attempt = new Attempt();
+        $this->tidy();
+        if ($this->session() !== $session) {
+            return null;
+        }
+
+        $this->guard?->watch($this);
+        $this->begin(commands: $commands, operation: $operation);
+
+        return $this->collect($operation);
+    }
+
+    /**
      * Readies the connection for its next exchange without writing a byte
      * and returns the state that remains: `Ready`, an idle socket of this
      * process that the server has not closed, or `Closed`. It lets go of a

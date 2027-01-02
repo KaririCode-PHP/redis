@@ -364,6 +364,9 @@ final class ParserTest extends TestCase
         yield 'blob error header' => [['bulkBytes' => 4], "!5\r\n", 'more than the 4 bytes of ParserLimits::$bulkBytes'];
         yield 'array header' => [['aggregateElements' => 3], "*4\r\n", 'more than the 3 elements of ParserLimits::$aggregateElements'];
         yield 'map pairs count twice' => [['aggregateElements' => 3], "%2\r\n", 'more than the 3 elements of ParserLimits::$aggregateElements'];
+        yield 'streamed array' => [['aggregateElements' => 1], "*?\r\n:1\r\n:2\r\n", 'more than the 1 elements of ParserLimits::$aggregateElements'];
+        yield 'streamed map' => [['aggregateElements' => 3], "%?\r\n+a\r\n:1\r\n+b\r\n:2\r\n", 'more than the 3 elements of ParserLimits::$aggregateElements'];
+        yield 'streamed set with nesting' => [['aggregateElements' => 1], "~?\r\n:1\r\n*1\r\n:2\r\n", 'more than the 1 elements of ParserLimits::$aggregateElements'];
         yield 'nesting depth' => [['depth' => 2], "*1\r\n*1\r\n*1\r\n", 'deeper than the 2 levels of ParserLimits::$depth'];
         yield 'streamed string total' => [['bulkBytes' => 5], "\$?\r\n;3\r\nabc\r\n;3\r\ndef\r\n", 'more than the 5 bytes of ParserLimits::$bulkBytes'];
         yield 'streamed string chunk' => [['bulkBytes' => 5], "\$?\r\n;6\r\n", 'more than the 5 bytes of ParserLimits::$bulkBytes'];
@@ -398,6 +401,7 @@ final class ParserTest extends TestCase
         yield 'line at the limit' => [['lineBytes' => 8], "+12345678\r\n", '12345678'];
         yield 'bulk string at the limit' => [['bulkBytes' => 4], "\$4\r\nabcd\r\n", 'abcd'];
         yield 'aggregate at the limit' => [['aggregateElements' => 4], "%2\r\n:1\r\n:2\r\n:3\r\n:4\r\n", Map::fromPairs([1, 2, 3, 4])];
+        yield 'streamed array at the limit' => [['aggregateElements' => 2], "*?\r\n:1\r\n:2\r\n.\r\n", [1, 2]];
         yield 'depth at the limit' => [['depth' => 2], "*1\r\n*1\r\n:1\r\n", [[1]]];
         yield 'streamed string at the limit' => [['bulkBytes' => 6], "\$?\r\n;3\r\nabc\r\n;3\r\ndef\r\n;0\r\n", 'abcdef'];
     }

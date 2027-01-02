@@ -233,6 +233,29 @@ final class ConnectionTest extends TestCase
         self::assertSame(['', ConnectionState::Closed], [$transport->written, $connection->state()]);
     }
 
+    /** The path of a transaction that watches keys refuses as send() does, and leaves the socket as it was (ADR-013). */
+    #[Test]
+    #[Group('fail-closed')]
+    public function sendsNothingButReadsToAReplicaOnTheSameSocketAsWell(): void
+    {
+        $transport = new RecordedTransport(incoming: [self::HANDSHAKE . "+OK\r\n", "$1\r\nv\r\n"]);
+        $connection = Connection::inRole(role: NodeRole::ClusterReplica, config: new ClientConfig(Endpoint::tcp('10.0.0.6', 6381)), transports: static fn(): RecordedTransport => $transport);
+        $connection->ready(Deadline::in(5_000));
+        $session = $connection->session();
+        self::assertNotNull($session);
+        $handshake = $transport->written;
+
+        try {
+            $connection->exchangeOn(session: $session, commands: [Command::of('GET', 'k'), Command::of('SET', 'k', 'v')], operation: Deadline::in(5_000));
+            self::fail('sent SET');
+        } catch (CommandNotAllowedException $error) {
+            self::assertStringStartsWith('[RD_4762] "SET" was not sent to a replica: ', $error->getMessage());
+        }
+
+        self::assertSame($handshake, $transport->written);
+        self::assertSame('v', ($connection->exchangeOn(session: $session, commands: [Command::of('GET', 'k')], operation: Deadline::in(5_000)) ?? [])[0]->value ?? null);
+    }
+
     /** A replica still making its copy, or a node that is no replica, fails the handshake: the router reads elsewhere. */
     #[Test]
     #[Group('fail-closed')]
@@ -1062,6 +1085,31 @@ final class ConnectionTest extends TestCase
         gc_collect_cycles();
 
         self::assertNull($released->get(), 'an idle connection is not kept alive');
+    }
+
+    #[Test]
+    public function holdsItForTheShutdownDuringAnExchangeOnTheSameSocketAsWell(): void
+    {
+        $config = new ClientConfig(endpoint: Endpoint::tcp('127.0.0.1'), persistent: true);
+        $transport = new RecordedTransport(incoming: ["+RESET\r\n" . self::HANDSHAKE, "+OK\r\n", ">2\r\n+message\r\n+news\r\n"]);
+        $busy = new Connection($config, static fn(): RecordedTransport => $transport, pushes: static function (Frame $frame): void {
+            throw new \RuntimeException('the listener failed');
+        });
+        $busy->exchange([Command::of('WATCH', 'a')], Deadline::in(5_000));
+        $session = $busy->session();
+        self::assertNotNull($session);
+        try {
+            $busy->exchangeOn(session: $session, commands: [Command::of('EXEC')], operation: Deadline::in(5_000));
+            self::fail('the listener did not throw');
+        } catch (\RuntimeException) {
+        }
+        $held = \WeakReference::create($busy);
+        unset($busy);
+        gc_collect_cycles();
+
+        self::assertNotNull($held->get(), 'held for the shutdown function, which closes its socket');
+        $held->get()->closeUnlessIdle();
+        self::assertFalse($transport->isOpen());
     }
 
     #[Test]

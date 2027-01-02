@@ -319,6 +319,9 @@ final class Parser
     private function complete(mixed $value): ?Frame
     {
         for ($top = $this->top(); $top !== null; $top = $this->top()) {
+            if ($top->isStreamed && count($top->items) >= $this->limits->aggregateElements) {
+                throw ReplyLimitExceededException::aggregateTooLarge($this->limits->aggregateElements);
+            }
             if (!$top->add($value)) {
                 return null;
             }
